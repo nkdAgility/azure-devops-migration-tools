@@ -40,6 +40,9 @@ Each test org keeps a fixed set of projects named `amte2e-pool-NN`, on `amte2e-a
   all; JSON that comes back as text is still a good answer. A write is not sent again, since it may have been applied.
   If it keeps happening, the run stops with one line naming the call and the organisation, and every lease is kept, so
   a later run can take it over once it expires. An unreadable reply is never read as an empty list or as "no lease".
+- **Renamed projects.** REST answers to a renamed project before the work item store does, and the migration tool
+  finds its project in the work item store. So a project is handed out only once a WIQL query naming it is accepted;
+  until then Azure DevOps answers "not found in hierarchy", and the pool waits up to 2 minutes.
 - **Clear.** Work items are destroyed (not left in the recycle bin; Test Cases through the test case API). Shared
   Steps and Shared Parameters can't be deleted by any REST API (only in the web portal), so they are kept as
   leftovers: retitled `amte2e-pool leftover`, moved to the area `pool-leftovers`, every link removed. Every harness

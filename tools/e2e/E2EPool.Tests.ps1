@@ -713,3 +713,42 @@ Describe "every catch that answers for a failure passes an outage on (#3351, Cod
         }
     }
 }
+
+Describe "a renamed project is ready only when the work item store knows its name (#3351, rename lag)" {
+    It "waits while the hierarchy does not know the new name, then returns" {
+        InModuleScope E2EAzDo {
+            $script:n = 0
+            Mock Start-Sleep {}
+            Mock Invoke-E2ERest { $script:n++; if ($script:n -lt 3) { throw "The project specified is not found in hierarchy." }; [pscustomobject]@{ workItems = @() } } -ParameterFilter { $Path -like "_apis/wit/wiql*" }
+            { Wait-E2EProjectInHierarchy "amte2e-x-tgt" "o" } | Should -Not -Throw
+            $script:n | Should -Be 3
+        }
+    }
+
+    It "names the project and the wait when the store never learns the name" {
+        InModuleScope E2EAzDo {
+            Mock Start-Sleep {}
+            Mock Invoke-E2ERest { throw "The project specified is not found in hierarchy." } -ParameterFilter { $Path -like "_apis/wit/wiql*" }
+            { Wait-E2EProjectInHierarchy "amte2e-x-tgt" "o" -Tries 4 -WaitSeconds 3 } | Should -Throw "Project o/amte2e-x-tgt answers by its new name, but the work item store still did not know it after 12 seconds*"
+        }
+    }
+
+    It "stops at once on an unavailable Azure DevOps" {
+        InModuleScope E2EAzDo {
+            Mock Start-Sleep {}
+            Mock Invoke-E2ERest { throw [E2EUnavailableException]::new("POST _apis/wit/wiql in o returned HTML instead of JSON; it is not sent again, as it may have been applied. Every lease is kept.") } -ParameterFilter { $Path -like "_apis/wit/wiql*" }
+            { Wait-E2EProjectInHierarchy "amte2e-x-tgt" "o" } | Should -Throw "POST _apis/wit/wiql in o returned HTML*"
+            Should -Invoke Invoke-E2ERest -Times 1 -Exactly -ParameterFilter { $Path -like "_apis/wit/wiql*" }
+        }
+    }
+
+    It "New-E2EProject returns the project only after the hierarchy wait" {
+        InModuleScope E2EAzDo {
+            Mock Request-E2EPoolProject { [pscustomobject]@{ id = "p1"; name = "amte2e-x-tgt"; PoolSlot = 1 } }
+            Mock Invoke-E2ERest { [pscustomobject]@{ value = @() } } -ParameterFilter { $Path -like "*classificationnodes*" }
+            Mock Wait-E2EProjectInHierarchy {}
+            (New-E2EProject -Name "amte2e-x-tgt" -Org "nkdagility-adomt-target").id | Should -Be "p1"
+            Should -Invoke Wait-E2EProjectInHierarchy -Times 1 -Exactly -ParameterFilter { $Name -eq "amte2e-x-tgt" }
+        }
+    }
+}

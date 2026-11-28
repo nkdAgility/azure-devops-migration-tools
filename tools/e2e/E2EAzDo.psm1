@@ -186,8 +186,28 @@ function New-E2EProject {
     $p = Request-E2EPoolProject -Name $Name -Process $Process -Org $Org
     # Classification nodes can lag a rename; wait until the project answers by its new name.
     for ($i = 0; ; $i++) {
-        try { Invoke-E2ERest "$Name/_apis/wit/classificationnodes" -Org $Org | Out-Null; return $p }
-        catch { if ($i -ge 19) { throw }; Start-Sleep -Seconds 3 }
+        try { Invoke-E2ERest "$Name/_apis/wit/classificationnodes" -Org $Org | Out-Null; break }
+        catch { Assert-E2EAvailable $_; if ($i -ge 19) { throw }; Start-Sleep -Seconds 3 }
+    }
+    Wait-E2EProjectInHierarchy $Name $Org
+    $p
+}
+
+# The migration tool finds its project by name in the work item store (TfsWorkItemMigrationClient: Store.Projects),
+# which can still list the old name for a while after REST answers to the new one (#3351: "The configured project
+# does not exist in the collection"). A WIQL query naming the project is checked against that same hierarchy, so the
+# project is ready for a migration once such a query is accepted ("not found in hierarchy" until then).
+function Wait-E2EProjectInHierarchy([string]$Name, [string]$Org, [int]$Tries = 40, [int]$WaitSeconds = 3) {
+    for ($i = 1; ; $i++) {
+        try {
+            Invoke-E2ERest "_apis/wit/wiql?`$top=1" -Org $Org -Method POST -Body @{ query = "SELECT [System.Id] FROM WorkItems WHERE [System.TeamProject] = '$($Name.Replace("'", "''"))'" } | Out-Null
+            return
+        }
+        catch {
+            Assert-E2EAvailable $_
+            if ($i -ge $Tries) { throw "Project $Org/$Name answers by its new name, but the work item store still did not know it after $($Tries * $WaitSeconds) seconds, so a migration would not find it." }
+            Start-Sleep -Seconds $WaitSeconds
+        }
     }
 }
 
