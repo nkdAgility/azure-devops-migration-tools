@@ -215,6 +215,18 @@ namespace MigrationTools.Tools
         }
 
         /// <summary>
+        /// Remaps a Test Case's Shared Steps and Shared Parameter references without migrating links, for when link
+        /// migration is disabled. Sets <see cref="HasDeferredLinks"/> when a check waits for the target's first save;
+        /// call it again after that save.
+        /// </summary>
+        public void MigrateTestCaseReferences(TfsProcessor processor, WorkItemData wiSourceL, WorkItemData wiTargetL)
+        {
+            HasDeferredLinks = false;
+            MigrateSharedSteps(processor, wiSourceL, wiTargetL);
+            MigrateSharedParameters(processor, wiSourceL, wiTargetL);
+        }
+
+        /// <summary>
         /// Migrates shared steps for test case work items, updating step references in the target work item.
         /// </summary>
         /// <param name="processor">The TFS processor performing the migration</param>
