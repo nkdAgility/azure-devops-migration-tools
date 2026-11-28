@@ -104,6 +104,8 @@ function Assert-E2EAvailable($ErrorRecord) { if ($ErrorRecord.Exception -is [E2E
 # An empty body is fine for a write (a DELETE has none) but not for a read (-Read): every read answers with JSON.
 function Test-E2EReadableReply($Reply, [switch]$Read) {
     if ($null -eq $Reply) { return -not $Read }
+    # An HTML page that is well-formed XML comes back parsed as XML, not as text; it is still not an answer.
+    if ($Reply -is [System.Xml.XmlNode]) { return $false }
     if ($Reply -isnot [string]) { return $true }
     $t = $Reply.Trim()
     if (-not $t) { return -not $Read }

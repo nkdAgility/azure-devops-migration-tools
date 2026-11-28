@@ -78,10 +78,12 @@ $progress = { param([string]$Step) "[{0:HH:mm:ss}] {1}" -f (Get-Date), $Step }
 # A seed or assert takes and reads pool projects in its own process. If Azure DevOps stayed unavailable there, its
 # log ends with the pool's one line; the next scenario would fail the same way, so the proof stops with that line.
 $stopIfUnavailable = { param([string]$Log)
-    # Every form of the pool's line (a read that kept failing, a write that is not sent again) ends like this.
-    $line = @(Select-String -Path $Log -Pattern ' returned .*Every lease is kept\.' -ErrorAction SilentlyContinue | Select-Object -Last 1)
+    # Every form of the pool's line (a read that kept failing, a write that is not sent again) ends like this. A child's
+    # error view can wrap the line ("     | " on each continuation), so the log is joined back before it is matched.
+    $text = if (Test-Path $Log) { ((Get-Content $Log -Raw) -replace '\r?\n\s*\|\s?', ' ' -replace '\r?\n', "`n") } else { '' }
+    $m = [regex]::Matches($text, '(\S+ \S+ in \S+ returned [^\n]*?Every lease is kept\.)') | Select-Object -Last 1
     # The exception type lives in the module (Import-Module does not export classes), so it is thrown there.
-    if ($line) { & (Get-Module E2EAzDo) { param($m) throw [E2EUnavailableException]::new($m) } ($line[0].Line -replace '^.*?(\S+ \S+ in \S+ returned)', '$1').Trim() }
+    if ($m) { & (Get-Module E2EAzDo) { param($msg) throw [E2EUnavailableException]::new($msg) } ($m.Groups[1].Value -replace '\s+', ' ').Trim() }
 }
 $unavailable = $false
 $failed = @(); $notCovered = @(); $scratch = @(); $processes = @(); $used = @(); $released = @(); $notReleased = @()

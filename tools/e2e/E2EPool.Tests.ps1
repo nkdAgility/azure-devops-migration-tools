@@ -752,3 +752,24 @@ Describe "a renamed project is ready only when the work item store knows its nam
         }
     }
 }
+
+Describe "an HTML page parsed as XML (#3351, Codex review)" {
+    It "is not an answer: the read retries, then stops with the clear line, and never reads as no lease" {
+        InModuleScope E2EAzDo {
+            $script:Headers = @{ Authorization = "x" }
+            Mock Start-Sleep {}
+            Mock Invoke-RestMethod { [xml]'<html><head><title>Azure DevOps</title></head><body>busy</body></html>' }
+            { Get-E2EPoolLease "p1" "nkdagility-adomt-source" } | Should -Throw "*returned HTML instead of JSON after 4 tries*"
+            Should -Invoke Invoke-RestMethod -Times 4 -Exactly
+        }
+    }
+
+    It "a parsed XML page on a write is not sent again" {
+        InModuleScope E2EAzDo {
+            $script:Headers = @{ Authorization = "x" }
+            Mock Invoke-RestMethod { [xml]'<html><body>busy</body></html>' }
+            { Invoke-E2ERest "_apis/projects/p1/teams" -Org "nkdagility-adomt-source" -Method POST -Body @{ name = "x" } } | Should -Throw "*returned HTML instead of JSON; it is not sent again*"
+            Should -Invoke Invoke-RestMethod -Times 1 -Exactly
+        }
+    }
+}
