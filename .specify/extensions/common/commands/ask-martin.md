@@ -27,6 +27,7 @@ He approves only what he has seen. Every ask says in plain words what the thing 
 **QUESTION n: a plain title, about the product**
 - **Context:** what has happened so far and where this stands, so he can answer from the message alone.
 - **What:** what is being decided, in plain words.
+- **Because:** what led to this, in one line, including a mistake of yours if that is the cause (for example "I cancelled run X by mistake").
 - **Why:** the problem it answers, as someone using the product would see it.
 - **How:** what would be built or changed, with the thing shown.
 - **Options:** each answer, lettered, and what a person would see or be able to do with it.

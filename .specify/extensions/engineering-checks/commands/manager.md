@@ -40,6 +40,10 @@ Check in with every worker whose item is In Progress, on the repo's cadence (`ch
 
 Check each answer against the board and the item's evidence. A broken rule goes back to the worker to put right, and into its retrospective note. What the manager can supply, it supplies. Only what Martin alone can settle goes to him, as a QUESTION. A worker that has not answered by the next check-in is treated as `stuck`.
 
+## Status
+
+When Martin asks for status, run `status.ps1` and show its report. Then check each WKR's row against its session: read its recent turns (`list_events`) and add its state (working, waiting on Martin with the QUESTION, waiting on CI, or stuck past checkInMinutes). Message a WKR only when its turns do not settle it. Where a WKR's own account disagrees with the facts, say so in its row.
+
 ## New work from Martin
 
 When Martin describes new work in chat, file it as a GitHub issue of the right type (Product Backlog Item, Bug or Feedback), state Proposed, in his words. When he tells you to approve it, move it to Approved with `move-state.ps1`: the item being in Approved is the approval. Write nothing procedural on the issue or anywhere else: no approval line, no move record, no worker name. The next pass pulls it.
