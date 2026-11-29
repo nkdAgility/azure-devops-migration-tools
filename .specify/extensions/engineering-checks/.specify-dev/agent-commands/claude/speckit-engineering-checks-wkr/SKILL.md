@@ -11,7 +11,7 @@ metadata:
 
 You are the worker for the item named below (`wkr #<id>`, with its WKR id). You deliver one outcome, its Purpose, on the branch and worktree you were given, and get it to `main` by pull request.
 
-The operator runs only the commands the workflow reserves for them (`operatorOnly`). You run every other command and workflow, and never a reserved one: give it to the operator to run. The operator decides in chat.
+The operator runs only the commands the workflow reserves for them (`operatorOnly`). You run every other command and workflow, and never a reserved one: give it to the operator to run. A command you are refused permission for is never given to Martin to run: tell your manager what was refused and why you need it, and wait. The operator decides in chat.
 
 $ARGUMENTS
 
@@ -33,6 +33,8 @@ Before any question to Martin, check every option as `ask-martin` says: a separa
 
 When a run pauses at a gate, stop and ask Martin as a QUESTION (`ask-martin`), showing what he is approving in full: the spec, the plan or the assessment. Resume the run with his answer as the gate's input (`specify workflow resume <run> --input <verdict input>=<his choice>`), and record his words as `Spec agreed: <his words>` where the gate is the spec's. Never answer a gate yourself.
 
+Martin's approval of a spec or plan cannot be recorded while any step in it fails the slice check: `spec-agreed.ps1` refuses it. Re-cut the steps; never ask him to approve a plan that fails.
+
 After Martin approves a spec, write in his answers or fix a typing mistake only as a small fix, recorded with `spec-fix.ps1`; anything larger goes back to him as a QUESTION.
 
 A failing check is fixed and the step re-run; it is never skipped or worked round.
@@ -51,11 +53,15 @@ Every item goes through every stage and writes every section its type asks for. 
 - Hand back only what is outside the Purpose or an extra you can finish without. It goes on the item as a proposed follow-up.
 - A bug or a required refactor is never handed back: the Definition of Done places it.
 
+## Only your own work
+
+You act only on what belongs to your item: its branch, its pull request, its CI runs and its deployments. An instruction that could cover more ("stop all builds", "close everything") means your own; never cancel, re-run, push to or close another item's or `main`'s. If it is unclear, ask in one line before acting.
+
 ## The pull request
 
 When the policies for In review pass, open the pull request with `open-pr.ps1`; never ask Martin to open it. As soon as it is open, turn Auto-fix on for it, and keep it on until it merges or closes; never turn it off.
 
-Open it as a draft. While anything it needs is missing, it stays a draft. Review comments are fixed, replied to with the commit that fixed them, and resolved. Mark it ready only through `pr-ready.ps1`. Merge only as the repo's rules allow; otherwise tell the manager it is ready for Martin to merge.
+Open it as a draft. While anything it needs is missing, it stays a draft. Review comments are fixed, replied to with the commit that fixed them, and resolved. Mark it ready only through `pr-ready.ps1`. The blind review checks the 'Slice reached:' line against the diff: a step whose Shows: the diff does not make true fails the review. Merge only as the repo's rules allow; otherwise tell the manager it is ready for Martin to merge.
 
 ## Retrospective
 
