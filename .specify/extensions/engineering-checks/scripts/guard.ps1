@@ -166,16 +166,38 @@ function Get-ShellWriteTargets([string]$Command) {
     # Best effort: the files a shell command writes. Redirections (> and >>), the path arguments of the
     # PowerShell file cmdlets, and the operands of cp, mv, rm, touch, tee and sed -i.
     $t = [Collections.Generic.List[string]]::new()
-    # A > inside a quoted string (a regex, say, or text being written) is not a redirection.
-    $quoted = @([regex]::Matches($Command, '(?s)''[^'']*''|"[^"]*"') | ForEach-Object { , @($_.Index, ($_.Index + $_.Length)) })
-    foreach ($m in [regex]::Matches($Command, '(?<![0-9&=-])>>?\s*(?<q>[''"]?)(?<p>[^\s''"|;&>]+)\k<q>')) {
-        if (@($quoted | Where-Object { $m.Index -gt $_[0] -and $m.Index -lt $_[1] }).Count) { continue }
-        if ($m.Groups['p'].Value -notmatch '^\$?null$|^&') { $t.Add($m.Groups['p'].Value) }
+    # Simple assignments in the same command ($f = 'path'), so a variable used as a path can be followed.
+    $vars = @{}
+    foreach ($a in [regex]::Matches($Command, '(?m)(?:^|[;{\s])\$(?<n>\w+)\s*=\s*(?:''(?<v>[^''\r\n]*)''|"(?<v>[^"\r\n]*)"|(?<v>[^\s;|&()''"]+)(?=\s*(?:[;|&\r\n]|$)))')) { $vars[$a.Groups['n'].Value] = $a.Groups['v'].Value }
+    # Text in a here-string (@' ... '@) or a quoted string is text, not a command: here-strings are dropped, and each
+    # quoted string is held aside as a placeholder, so nothing inside one is read as a redirection, a command or a separator.
+    $strs = [Collections.Generic.List[string]]::new()
+    $plain = [regex]::Replace($Command, '(?s)@''.*?''@|@".*?"@', ' @HERE@ ')
+    $plain = [regex]::Replace($plain, '''[^'']*''|"[^"]*"', { param($q) $strs.Add($q.Value.Substring(1, $q.Value.Length - 2)); " @Q$($strs.Count - 1)@ " })
+    $resolve = {
+        param([string]$v)
+        if ($v -match '^@Q(\d+)@$') { $v = $strs[[int]$Matches[1]] }
+        # A variable from an assignment above is followed; $env: and the like are left for the scope check to expand.
+        $v = [regex]::Replace($v, '\$\{?(?!env:)(\w+)\}?', { param($m) if ($vars.ContainsKey($m.Groups[1].Value)) { $vars[$m.Groups[1].Value] } else { $m.Value } })
+        $v
     }
-    foreach ($seg in ($Command -split '[|;&\r\n]+')) {
-        $toks = @([regex]::Matches($seg, '(?<q>[''"])(?<v>.*?)\k<q>|(?<v>[^\s''"]+)') | ForEach-Object { $_.Groups['v'].Value })
+    $notPath = {
+        param([string]$v)
+        # Not a known path: empty, a variable that could not be followed, a here-string, an expression ((...), {...},
+        # [type]), a flag, or a token with no letters or digits in it.
+        -not $v -or $v -match '\$(?!env:|\{env:)' -or $v -match '^@|@$' -or $v -match '^[\(\)\{\}\[]|^-' -or $v -notmatch '[\w]' -or $v -match '[\r\n]'
+    }
+    foreach ($m in [regex]::Matches($plain, '(?<![0-9&=-])>>?\s*(?<p>[^\s|;&>]+)')) {
+        $p = & $resolve $m.Groups['p'].Value
+        if ($p -match '^\$?null$|^&' -or (& $notPath $p)) { continue }
+        $t.Add($p)
+    }
+    foreach ($seg in ($plain -split '[|;&\r\n]+')) {
+        $toks = @([regex]::Matches($seg, '[^\s]+') | ForEach-Object { $_.Value })
         for ($i = 0; $i -lt $toks.Count; $i++) {
             $cmdName = $toks[$i]
+            # rm, cp and the rest are commands only as a command's first word, never as `git rm`.
+            if ($i -gt 0 -and $toks[$i - 1] -match '^(?i)(git|dotnet|npm|gh)$') { continue }
             if ($cmdName -match '^(?i)(Set-Content|Add-Content|Out-File|New-Item|Copy-Item|Move-Item|Remove-Item|Rename-Item|Clear-Content|cp|mv|rm|touch|tee|truncate)$') {
                 # Only what the command writes: the destination of a copy or move; the path of every other cmdlet
                 # (never the text being written, nor the source being read); every operand of rm, touch, tee, truncate.
@@ -185,7 +207,8 @@ function Get-ShellWriteTargets([string]$Command) {
                     if ($takeNext) { if ($takeNext -eq 'target') { $named = $v }; $takeNext = $null; continue }
                     if ($cmdName -match '^(?i)(Copy-Item|Move-Item)$' -and $v -match '^(?i)-Destination$') { $takeNext = 'target'; continue }
                     if ($cmdName -notmatch '^(?i)(Copy-Item|Move-Item|cp|mv|rm|touch|tee|truncate)$' -and $v -match '^(?i)-(Path|LiteralPath|FilePath)$') { $takeNext = 'target'; continue }
-                    if ($v -match '^-[A-Za-z]') { if ($v -match '^(?i)-(Value|Encoding|ItemType|Name|NewName|Filter|Include|Exclude|InputObject|Width|Path|LiteralPath)$') { $takeNext = 'skip' }; continue }
+                    if ($v -match '^--?$') { continue }
+                    if ($v -match '^--?[A-Za-z]') { if ($v -match '^(?i)-(Value|Encoding|ItemType|Name|NewName|Filter|Include|Exclude|InputObject|Width|Path|LiteralPath)$') { $takeNext = 'skip' }; continue }
                     $positional.Add($v)
                 }
                 $cands = if ($named) { @($named) }
@@ -193,12 +216,12 @@ function Get-ShellWriteTargets([string]$Command) {
                          elseif ($cmdName -match '^(?i)(rm|touch|tee|truncate)$') { @($positional) }
                          else { @($positional | Select-Object -First 1) }
                 foreach ($v in $cands) {
-                    # Not a path: a variable, a here-string marker (@' or @"), or a token with no letters or digits in it.
-                    if (-not $v -or $v -match '^\$' -or $v -match '^@|@$' -or $v -notmatch '[\w]' -or $v -match '[\r\n]') { continue }
+                    $v = & $resolve $v
+                    if (& $notPath $v) { continue }
                     $t.Add($v)
                 }
             }
-            if ($toks[$i] -eq 'sed' -and ($toks -contains '-i')) { $t.Add($toks[-1]) }
+            if ($toks[$i] -eq 'sed' -and ($toks -contains '-i')) { $v = & $resolve $toks[-1]; if (-not (& $notPath $v)) { $t.Add($v) } }
         }
     }
     , $t
@@ -344,15 +367,19 @@ if ($scope) {
     $rootFull = [IO.Path]::GetFullPath($scopeRoot).TrimEnd('\', '/') + [IO.Path]::DirectorySeparatorChar
     foreach ($target in $targets) {
         if (-not $target) { continue }
-        $abs = if ([IO.Path]::IsPathRooted($target)) { $target } else { Join-Path "$($call.cwd)" $target }
+        # Environment variables in a path ($env:TEMP, ${env:TEMP}, %TEMP%, $HOME, ~) are expanded first, so a file the
+        # command writes outside the repo (a log in the temp folder, say) is not taken for a file inside it.
+        $target = [regex]::Replace($target, '\$\{?env:(\w+)\}?|%(\w+)%', { param($v) $n = if ($v.Groups[1].Success) { $v.Groups[1].Value } else { $v.Groups[2].Value }; $e = [Environment]::GetEnvironmentVariable($n); if ($null -ne $e) { $e } else { $v.Value } })
+        $target = [regex]::Replace($target, '^(\$HOME|~)(?=[\\/]|$)', { param($v) $HOME })
+        $abs =if ([IO.Path]::IsPathRooted($target)) { $target } else { Join-Path "$($call.cwd)" $target }
         $full = [IO.Path]::GetFullPath($abs)
         if (-not $full.StartsWith($rootFull, [StringComparison]::OrdinalIgnoreCase)) { continue }
         $rel = $full.Substring($rootFull.Length).Replace('\', '/')
         # A file git ignores (test output, say) is not a change to the branch, by a shell command as by an edit.
         git -C $scopeRoot check-ignore -q -- $rel 2>$null; if ($LASTEXITCODE -eq 0) { continue }
         # The workflow's own files are never outside an item's scope: its record, reviews, bug assessments,
-        # idea assessments and working spec folders.
-        $own = $rel -match '^/?(\.specify/(wkr|items|reviews|bugs|assessments)/|specs/)'
+        # idea assessments, working spec folders, and Spec Kit's pointer to the current feature (.specify/feature.json).
+        $own = $rel -match '^/?(\.specify/(wkr|items|reviews|bugs|assessments)/|specs/|\.specify/feature\.json$)'
         # So are the docs of the systems its paths touch, which it must update.
         if (-not $own -and ($scope.docs | Where-Object { $rel -match (ConvertTo-GlobRegex $_) })) { $own = $true }
         if (-not $own -and -not ($scope.paths | Where-Object { $rel -match (ConvertTo-GlobRegex $_) })) { Write-Ask "$rel is not in the paths. $outside$how" }
