@@ -110,6 +110,18 @@ Describe "Remove-E2EObjects.ps1" {
         Should -Invoke Remove-E2EProject -Times 0 -Exactly
     }
 
+    It "stops at an outage instead of going on to release another pool project (#3351)" {
+        Mock Reset-E2EPoolProject { & (Get-Module E2EAzDo) { throw [E2EUnavailableException]::new("GET x in nkdagility-adomt-source returned HTML instead of JSON after 4 tries; Azure DevOps is unavailable. Every lease is kept.") } }
+        { & $script:Cleanup -Organisations "nkdagility-adomt-source" -All } | Should -Throw "*returned HTML instead of JSON*"
+        Should -Invoke Reset-E2EPoolProject -Times 1 -Exactly
+    }
+
+    It "with -ClearPool stops at an outage instead of going on to release another pool project (#3351)" {
+        Mock Reset-E2EPoolProject { & (Get-Module E2EAzDo) { throw [E2EUnavailableException]::new("GET x in nkdagility-adomt-source returned HTML instead of JSON after 4 tries; Azure DevOps is unavailable. Every lease is kept.") } }
+        { & $script:Cleanup -Organisations "nkdagility-adomt-source" -ClearPool } | Should -Throw "*returned HTML instead of JSON*"
+        Should -Invoke Reset-E2EPoolProject -Times 1 -Exactly
+    }
+
     It "refuses -ClearPool with -Prefix or -All" {
         { & $script:Cleanup -Organisations "nkdagility-adomt-source" -ClearPool -All } | Should -Throw "*on its own*"
     }

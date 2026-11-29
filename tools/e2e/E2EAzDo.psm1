@@ -57,14 +57,62 @@ function Invoke-E2ERest {
     # A request that never got a response (a dropped connection) is retried only when it reads: a write may have been
     # applied without its response arriving, and sending it again can do it twice (a positional relation removal, or
     # the pool's lease team, whose creation is the claim).
-    for ($try = 1; ; $try++) {
-        try { return Invoke-RestMethod @params }
+    # Dropped connections and busy replies are counted apart, so one never uses up the other's tries.
+    $call = "$Method $Path in $Org"
+    # A WIQL query is sent as a POST but only reads, so it is retried like a GET; every other POST is a write.
+    $reads = $Method -eq "GET" -or ($Method -eq "POST" -and $Path -match "(^|/)_apis/wit/wiql(\?|$)")
+    $dropped = 0; $busy = 0
+    while ($true) {
+        $why = $null
+        try { $r = Invoke-RestMethod @params }
         catch {
             $noResponse = -not $_.Exception.Response -and $_.Exception -is [System.Net.Http.HttpRequestException]
-            if (-not $noResponse -or $Method -ne "GET" -or $try -ge 3) { throw }
-            Start-Sleep -Seconds (2 * $try)
+            if ($noResponse -and $reads -and $dropped -lt 2) { $dropped++; Start-Sleep -Seconds (2 * $dropped); continue }
+            $status = if ($_.Exception.Response) { [int]$_.Exception.Response.StatusCode } else { 0 }
+            if ($status -notin $script:BusyStatuses) { throw }
+            # A busy write is not sent again either, but it is still Azure DevOps being unavailable, not a refusal.
+            if (-not $reads) { throw [E2EUnavailableException]::new("$call returned HTTP $status; it is not sent again, as it may have been applied. Every lease is kept.") }
+            $why = "HTTP $status"
         }
+        if (-not $why) {
+            # Only a DELETE may answer with nothing; every other call answers with JSON (a WIQL query is a POST, and an
+            # empty answer to it would read as "no work items").
+            if (Test-E2EReadableReply $r -Read:($Method -ne "DELETE")) { return $r }
+            # A throttle or sign-in page comes back as 200 with HTML. It is never read as an empty answer (an empty
+            # teams list would read as "no lease"). A write is not sent again: it may already have been applied.
+            $what = if ($null -eq $r -or ($r -is [string] -and -not $r.Trim())) { "an empty reply" } else { "HTML instead of JSON" }
+            if (-not $reads) { throw [E2EUnavailableException]::new("$call returned $what; it is not sent again, as it may have been applied. Every lease is kept.") }
+            $why = $what
+        }
+        $busy++
+        if ($busy -gt $script:BusyWaits.Count) { throw [E2EUnavailableException]::new("$call returned $why after $busy tries; Azure DevOps is unavailable. Every lease is kept.") }
+        Start-Sleep -Seconds $script:BusyWaits[$busy - 1]
     }
+}
+
+# Azure DevOps is busy or showing a page instead of an answer: wait and read again (4 tries in all).
+$script:BusyWaits = @(5, 15, 30)
+$script:BusyStatuses = @(429, 503)
+
+# Thrown when Azure DevOps keeps answering with HTML or busy statuses. Its message is the one line a proof shows.
+class E2EUnavailableException : System.Exception { E2EUnavailableException([string]$m) : base($m) {} }
+
+# Called first in a catch that turns a failure into an answer ($null, $false, "NOT RELEASED"): Azure DevOps being
+# unavailable is never such an answer, so it is passed on and the caller stops, keeping its leases.
+function Assert-E2EAvailable($ErrorRecord) { if ($ErrorRecord.Exception -is [E2EUnavailableException]) { throw $ErrorRecord.Exception } }
+
+# Invoke-RestMethod returns parsed JSON as objects, and returns text when it cannot parse the body. Text that is
+# JSON (an endpoint whose keys differ only in case) is readable; its callers parse it. Anything else is not.
+# An empty body is fine for a write (a DELETE has none) but not for a read (-Read): every read answers with JSON.
+function Test-E2EReadableReply($Reply, [switch]$Read) {
+    if ($null -eq $Reply) { return -not $Read }
+    # An HTML page that is well-formed XML comes back parsed as XML, not as text; it is still not an answer.
+    if ($Reply -is [System.Xml.XmlNode]) { return $false }
+    if ($Reply -isnot [string]) { return $true }
+    $t = $Reply.Trim()
+    if (-not $t) { return -not $Read }
+    if ($t[0] -notin '{', '[') { return $false }
+    try { $null = $t | ConvertFrom-Json -AsHashtable; $true } catch { $false }
 }
 
 # A project by name or id, or $null only when the service says it does not exist; any other failure is thrown, so
@@ -83,10 +131,30 @@ function Wait-E2EOperation($op, [int]$TimeoutSeconds = 600) {
     do {
         if ((Get-Date) -gt $deadline) { throw "Operation $($op.id) did not finish within $TimeoutSeconds seconds." }
         Start-Sleep -Seconds 3
-        $s = Invoke-RestMethod -Uri $op.url -Headers $script:Headers
+        $s = Invoke-E2EOperationPoll $op.url
     } while ($s.status -in "notSet", "queued", "inProgress")
     if ($s.status -ne "succeeded") { throw "Operation failed: $($s.status) $($s.resultMessage)" }
     $s
+}
+
+# One read of an operation's status, with the same waits as Invoke-E2ERest for an HTML page or a busy status.
+# Wait-E2EOperation has already checked that the url is in a test organisation.
+function Invoke-E2EOperationPoll([string]$Url) {
+    for ($try = 1; ; $try++) {
+        $why = $null
+        try { $r = Invoke-RestMethod -Uri $Url -Headers $script:Headers; if (Test-E2EReadableReply $r -Read) { return $r }; $why = "HTML instead of JSON" }
+        catch {
+            $status = if ($_.Exception.Response) { [int]$_.Exception.Response.StatusCode } else { 0 }
+            if ($status -notin $script:BusyStatuses) { throw }
+            $why = "HTTP $status"
+        }
+        # The same form as Invoke-E2ERest's line ("<method> <path> in <org> returned ..."), so a proof shows it alike.
+        if ($try -ge $script:BusyWaits.Count + 1) {
+            $u = [Uri]$Url
+            throw [E2EUnavailableException]::new("GET $($u.AbsolutePath.TrimStart('/').Split('/', 2)[1]) in $($u.Segments[1].TrimEnd('/')) returned $why after $try tries; Azure DevOps is unavailable. Every lease is kept.")
+        }
+        Start-Sleep -Seconds $script:BusyWaits[$try - 1]
+    }
 }
 
 function Get-E2EProcessId([string]$Name, [string]$Org = $script:DefaultOrg) {
@@ -122,8 +190,28 @@ function New-E2EProject {
     $p = Request-E2EPoolProject -Name $Name -Process $Process -Org $Org
     # Classification nodes can lag a rename; wait until the project answers by its new name.
     for ($i = 0; ; $i++) {
-        try { Invoke-E2ERest "$Name/_apis/wit/classificationnodes" -Org $Org | Out-Null; return $p }
-        catch { if ($i -ge 19) { throw }; Start-Sleep -Seconds 3 }
+        try { Invoke-E2ERest "$Name/_apis/wit/classificationnodes" -Org $Org | Out-Null; break }
+        catch { Assert-E2EAvailable $_; if ($i -ge 19) { throw }; Start-Sleep -Seconds 3 }
+    }
+    Wait-E2EProjectInHierarchy $Name $Org
+    $p
+}
+
+# The migration tool finds its project by name in the work item store (TfsWorkItemMigrationClient: Store.Projects),
+# which can still list the old name for a while after REST answers to the new one (#3351: "The configured project
+# does not exist in the collection"). A WIQL query naming the project is checked against that same hierarchy, so the
+# project is ready for a migration once such a query is accepted ("not found in hierarchy" until then).
+function Wait-E2EProjectInHierarchy([string]$Name, [string]$Org, [int]$Tries = 40, [int]$WaitSeconds = 3) {
+    for ($i = 1; ; $i++) {
+        try {
+            Invoke-E2ERest "_apis/wit/wiql?`$top=1" -Org $Org -Method POST -Body @{ query = "SELECT [System.Id] FROM WorkItems WHERE [System.TeamProject] = '$($Name.Replace("'", "''"))'" } | Out-Null
+            return
+        }
+        catch {
+            Assert-E2EAvailable $_
+            if ($i -ge $Tries) { throw "Project $Org/$Name answers by its new name, but the work item store still did not know it after $($Tries * $WaitSeconds) seconds, so a migration would not find it." }
+            Start-Sleep -Seconds $WaitSeconds
+        }
     }
 }
 

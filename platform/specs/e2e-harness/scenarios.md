@@ -62,3 +62,7 @@ Re-running Plans and Suites into an existing target plan adds the Test Cases mis
   kept and U+FFFE is removed (`XY`).
 - `config-user.json` (a no-op manipulator, which replaces the default; the U+FFFE Bug is not in its query) must exit 0;
   `assert.ps1 -User` checks the letters, emoji and U+FE0F are kept.
+
+### sharedsteps-3256
+
+Seeds a Shared Steps, a Shared Parameter and a Test Case that uses both. `config.json` migrates only the Test Case, and `assert.ps1` (default `-Expect Unresolved`, the shape the done-check proof runs) checks that both references keep their source ids and are reported (two warnings, two `reference-left-on-source` review rows, and the summary count). `config-all.json` then migrates all three, and `assert.ps1 -Expect Resolved` checks that the re-run points both references at the target copies. `run.ps1` does all of it in one go (seed, both runs, both assertions, then deletes the scratch projects) and exits 0 only when both pass. (#3256)

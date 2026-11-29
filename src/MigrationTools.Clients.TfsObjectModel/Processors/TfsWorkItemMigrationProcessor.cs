@@ -1201,7 +1201,9 @@ namespace MigrationTools.Processors
             {
                 CommonTools.WorkItemLink.RemoveLinks(this, sourceRevision, links.Removed, targetWorkItem);
             }
-            if (links.Added.Count > 0 || (isLastRevision && currentWi.Links.Count > 0))
+            // The last revision always runs the link checks, even with no links left, so a removed reference
+            // resolves its earlier review row.
+            if (links.Added.Count > 0 || isLastRevision)
             {
                 ProcessWorkItemLinks(sourceRevision, targetWorkItem, true);
             }
@@ -1309,6 +1311,10 @@ namespace MigrationTools.Processors
                     _reviewLog.MarkChecked(WorkItemReviewCategory.LinkLeftOnSource);
                 }
             }
+            if (targetWorkItem != null && sourceWorkItem.ToWorkItem().Links.Count == 0)
+            {
+                UnresolvedTestCaseReference.MarkCheckedWithoutLinks(_reviewLog);
+            }
             if (targetWorkItem != null && CommonTools.WorkItemLink.Enabled && sourceWorkItem.ToWorkItem().Links.Count > 0)
             {
                 TraceWriteLine(LogEventLevel.Information, "Links {SourceWorkItemLinkCount} | LinkMigrator:{LinkMigration}", new Dictionary<string, object>() { { "SourceWorkItemLinkCount", sourceWorkItem.ToWorkItem().Links.Count }, { "LinkMigration", CommonTools.WorkItemLink.Enabled } });
@@ -1319,8 +1325,7 @@ namespace MigrationTools.Processors
             }
             else if (targetWorkItem != null && sourceWorkItem.ToWorkItem().Links.Count > 0 && sourceWorkItem.Type == "Test Case")
             {
-                CommonTools.WorkItemLink.MigrateSharedSteps(this, sourceWorkItem, targetWorkItem);
-                CommonTools.WorkItemLink.MigrateSharedParameters(this, sourceWorkItem, targetWorkItem);
+                CommonTools.WorkItemLink.MigrateTestCaseReferences(this, sourceWorkItem, targetWorkItem);
             }
         }
 
@@ -1544,8 +1549,9 @@ namespace MigrationTools.Processors
                         VerifyStateStampedFieldsSaved(saved.Rev, f => saved.Fields[f].Value, stampedFields);
                         savedStamps.Add((saved.Rev, revision.Number, stampedFields));
                         CommonTools.Attachment.CleanUpAfterSave();
-                        if (CommonTools.WorkItemLink.Enabled && CommonTools.WorkItemLink.HasDeferredLinks)
+                        if (CommonTools.WorkItemLink.HasDeferredLinks)
                         {
+                            // Also set with link migration disabled, when a Test Case reference check waits for this save.
                             // A child link skipped because this item was not saved yet; now it has an id, add it.
                             // The child's conflicting parent is removed by saving the child, as before this change.
                             ProcessWorkItemLinks(currentRevisionWorkItem, targetWorkItem, false);
