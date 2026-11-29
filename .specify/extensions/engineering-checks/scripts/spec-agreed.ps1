@@ -14,6 +14,10 @@ if (-not $words) {
     Write-Error "No 'Spec agreed:' line with Martin's own words on #$id. Record what he said, then resume the run."
     exit 1
 }
+# Martin's approval cannot be recorded while any step in the plan fails the slice check: every step
+# says where a user sees or uses the result (Shows:), and names each of the repo's layers (sliceLayers) or "not needed: <reason>".
+$slice = Get-SliceProblem $text (Get-SliceLayers (Get-WorkflowConfig -Root '.'))
+if ($slice) { Write-Error "#$id's plan is not a set of vertical slices ($slice); the approval is not recorded. Re-cut the steps; never ask Martin to approve a plan that fails."; exit 1 }
 # The approval binds only the version that was presented to Martin at the review gate ("Spec presented:", written
 # when the spec is brought onto the item), and only when it was given after that presentation. An approval is bound
 # once: a later change needs a new presentation and a new "Spec agreed:" line, never a rebind.

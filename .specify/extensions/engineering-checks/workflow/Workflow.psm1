@@ -625,6 +625,36 @@ function Get-LastActivity($Item, [string]$Root = '.') {
     ($times | ForEach-Object { $_.ToUniversalTime() } | Sort-Object | Select-Object -Last 1)
 }
 
+function Get-SliceLayers($Config) {
+    # The layers are the repo's own (sliceLayers in its workflow.json); the core sets none.
+    if ($Config -and $Config.ContainsKey('sliceLayers') -and @($Config.sliceLayers).Count) { @($Config.sliceLayers) } else { @() }
+}
+
+function Get-SliceProblem([string]$Text, [string[]]$Layers = @()) {
+    # Every step under "## Vertical slice" ("### Step n: <what a customer can do>") says where a user sees or uses the
+    # result ("- Shows: <what>"), and names each of the repo's layers ("- <Layer>: <what>") or "not needed: <reason>".
+    # Returns the first problem, or $null.
+    $s = Get-Section $Text 'Vertical slice'
+    if (-not $s) { return "no 'Vertical slice' section" }
+    $steps = @([regex]::Matches($s, '(?ms)^###[ \t]+(?<h>[^\n]+)\n(?<b>.*?)(?=^###[ \t]|\z)'))
+    if (-not $steps.Count) { return "no steps ('### Step 1: <what a customer can do once it is done>')" }
+    foreach ($st in $steps) {
+        $name = $st.Groups['h'].Value.Trim(); $body = $st.Groups['b'].Value
+        $sh = [regex]::Match($body, '(?im)^[ \t]*[-*][ \t]*Shows:[ \t]*(?<v>[^\n]*)$')
+        if (-not $sh.Success) { return "${name}: no Shows line (where a user sees or uses the result)" }
+        $sv = $sh.Groups['v'].Value.Trim()
+        if (-not $sv -or $sv -match '^(?i)(tbd|todo|-|n/?a|not needed\b.*|nothing\b.*|none\b.*)$') { return "${name}: Shows is empty or 'not needed': every step is seen or used by someone" }
+        foreach ($l in $Layers) {
+            $m = [regex]::Match($body, "(?im)^[ \t]*[-*][ \t]*$([regex]::Escape($l)):[ \t]*(?<v>[^\n]*)$")
+            if (-not $m.Success) { return "${name}: no $l line" }
+            $v = $m.Groups['v'].Value.Trim()
+            if (-not $v -or $v -match '^(?i)(tbd|todo|-|n/?a)$') { return "${name}: $l is empty" }
+            if ($v -match '^(?i)not needed\b' -and $v -notmatch '^(?i)not needed:[ \t]*\S{3,}') { return "${name}: $l is 'not needed' with no reason" }
+        }
+    }
+    $null
+}
+
 function Test-Check {
     param($Check, $Item, [string]$Evidence, $Adapter, [string]$Root = '.', [switch]$SkipScripts, $Config)
     if ($Check.ContainsKey('types') -and $Check.types -and ($Item.type -notin $Check.types)) { return $null }
@@ -635,6 +665,7 @@ function Test-Check {
     }
     $ok = switch ($Check.type) {
         'pattern'         { [regex]::IsMatch($Evidence, $Check.pattern) }
+        'slice'           { $script:sliceProblem = Get-SliceProblem $Evidence (Get-SliceLayers $Config); $null -eq $script:sliceProblem }
         'section'         { $s = Get-Section $Evidence $Check.name; $null -ne $s -and $s -ne '' -and -not [regex]::IsMatch($s, '(?im)^\s*(status:\s*)?(open|tbd|todo)\b(?!\s+findings:\s*0\s*$)') }
         'frontMatter'     { $fm = Get-FrontMatter $Evidence; $null -ne $fm -and $fm.Contains($Check.field) -and @($fm[$Check.field] | Where-Object { "$_".Trim().Length -ge 3 }).Count -gt 0 }
         'wkrAssigned'     { $script:StoreRoot = $Root; [bool](Get-StoredWkr $Item.id) -or [regex]::IsMatch($Evidence, '(?m)^WKR:\s*\S') }
@@ -688,6 +719,7 @@ function Test-Check {
         default           { throw "Unknown check type '$($Check.type)'." }
     }
     if ($ok) { $null }
+    elseif ($Check.type -eq 'slice') { @{ message = ($Check.message -replace '<step>: <the layer missing or empty>', $script:sliceProblem) } }
     elseif ($Check.type -eq 'script' -and $script:lastScriptLog) {
         $l = $script:lastScriptLog; $script:lastScriptLog = $null
         @{ message = "$($Check.message) (output in $($l.path); it ends:`n$($l.tail))" }
@@ -1007,6 +1039,6 @@ function Format-AttentionList($Report) {
     $lines -join "`n"
 }
 
-Export-ModuleMember -Function Get-TopicBranch, Get-SupportedState, Get-AdoptionPlan, Format-AdoptionPlan, Invoke-AdoptionApply, Test-IsParent, Get-ItemOrder, Get-WorkflowConfig, Get-WorkflowConfigProblem, Get-OperatorOnlyMatch, Get-StateIndex, Get-PullOrder, Get-SharedDriftAt, Get-CategoryState, Get-EntryState, Test-StateFlag, Test-IsFinished, Get-StateDef, New-FileBoardAdapter, New-GitHubBoardAdapter, Get-BoardAdapter,
+Export-ModuleMember -Function Get-TopicBranch, Get-SupportedState, Get-AdoptionPlan, Format-AdoptionPlan, Invoke-AdoptionApply, Test-IsParent, Get-ItemOrder, Get-WorkflowConfig, Get-WorkflowConfigProblem, Get-OperatorOnlyMatch, Get-StateIndex, Get-PullOrder, Get-SharedDriftAt, Get-SliceLayers, Get-SliceProblem, Get-CategoryState, Get-EntryState, Test-StateFlag, Test-IsFinished, Get-StateDef, New-FileBoardAdapter, New-GitHubBoardAdapter, Get-BoardAdapter,
     Get-ItemEvidence, Get-Section, Get-ItemMoves, Get-StateSince, Test-Check, Test-Move, Move-WorkItem, Invoke-WorkflowManager, Format-AttentionList, Get-OpenQuestions, Sync-ItemWatch,
     Get-SpecAgreed, Get-SpecApprovalProblem, Resolve-SpecPath, Get-SharedSource, Get-RetroNote, Get-TextHash, Test-TextHash, Get-ItemFolder, Get-ItemRecordPath, New-ItemFolder, Get-ItemDocsMode, Get-ArtifactName, Get-ItemArtifacts, Get-ItemArtifactText, Get-ItemArtifactVersions, Get-ItemDocFiles, Publish-ItemDocs, Get-ItemDocsDrift, Get-ItemRoot, Get-StoredWorktree, Set-StoredWorktree, Get-FrontMatter, Get-OutcomeProblem, Get-SkillText, Get-SkillCopies, Get-SharedDrift

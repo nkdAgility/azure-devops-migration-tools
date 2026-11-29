@@ -192,9 +192,9 @@
           "message": "Feedback needs a 'Feature changed' section: the existing feature it changes, and what changes"
         },
         {
-          "type": "section",
+          "type": "slice",
           "name": "Vertical slice",
-          "message": "no 'Vertical slice' section: how it reaches every layer its change needs and delivers value to a customer on its own"
+          "message": "a step in 'Vertical slice' is not a vertical slice: <step>: <the layer missing or empty>. Every step says where a user sees or uses the result (Shows:) and names each of the repo's layers (sliceLayers, if it sets them) or 'not needed: <reason>'."
         },
         {
           "type": "pattern",
@@ -340,6 +340,11 @@
       "name": "OutputDone",
       "checks": [
         {
+          "type": "pattern",
+          "pattern": "(?m)^Slice reached:\\s*\\S",
+          "message": "no 'Slice reached:' line: the file in this pull request that makes each step's Shows: true, and for each of the repo's layers (sliceLayers) the file that changes it, or 'not needed: <reason>'"
+        },
+        {
           "message": "no 'Output done evidence' section",
           "name": "Output done evidence",
           "type": "section"
@@ -364,6 +369,11 @@
     "Building>In review": {
       "name": "OutputDone",
       "checks": [
+        {
+          "type": "pattern",
+          "pattern": "(?m)^Slice reached:\\s*\\S",
+          "message": "no 'Slice reached:' line: the file in this pull request that makes each step's Shows: true, and for each of the repo's layers (sliceLayers) the file that changes it, or 'not needed: <reason>'"
+        },
         {
           "message": "no 'Output done evidence' section",
           "name": "Output done evidence",
