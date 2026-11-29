@@ -33,6 +33,11 @@ Re-run repairs on already migrated items (#3326). See `platform/specs/tfs-object
   - after a ClosedDate is changed in an ordinary revision, a re-run fails that item with "stamped instead of the
     source values", exits non-zero, and logs no stack trace.
 - `-BuildOutput` runs the assert's migrations with another build, for example `main`'s, for comparison.
+  `AMTE2E_BUILD_OUTPUT` sets the default build for every `Invoke-MigrationE2E.ps1` run, so a whole proof can use
+  another build.
+- `compare-main.ps1` builds `main` in a temporary worktree and runs `proof.ps1 -Only rerun-3326` with that build,
+  then with this branch's. It exits 0 only when `main`'s run fails in rerun-3326 itself (not while giving pool projects
+  back) and the branch's run passes. It prints both exit codes.
 
 ## Not poolable
 
