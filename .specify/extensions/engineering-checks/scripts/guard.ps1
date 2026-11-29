@@ -268,7 +268,11 @@ if ($writes) {
     if ($inRepo) {
         Push-Location $dir
         try {
-            $out = gh pr view --json number,isDraft,state 2>&1
+            # gh 2.106 writes a hint to stderr after `gh pr view` on an open pull request: only stdout is JSON, and gh's
+            # error text is kept for the check below when it fails.
+            $all = gh pr view --json number,isDraft,state 2>&1
+            $out = ($all | Where-Object { $_ -isnot [System.Management.Automation.ErrorRecord] }) -join "`n"
+            if ($LASTEXITCODE -ne 0) { $out = ($all | ForEach-Object { "$_" }) -join ' ' }
             if ($LASTEXITCODE -ne 0) {
                 # No pull request, or no GitHub remote at all: nothing to mark draft.
                 if ("$out" -notmatch '(?i)no (open )?pull requests? found|no git remotes|none of the git remotes|not a git repository') {
