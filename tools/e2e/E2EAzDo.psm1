@@ -59,17 +59,19 @@ function Invoke-E2ERest {
     # the pool's lease team, whose creation is the claim).
     # Dropped connections and busy replies are counted apart, so one never uses up the other's tries.
     $call = "$Method $Path in $Org"
+    # A WIQL query is sent as a POST but only reads, so it is retried like a GET; every other POST is a write.
+    $reads = $Method -eq "GET" -or ($Method -eq "POST" -and $Path -match "(^|/)_apis/wit/wiql(\?|$)")
     $dropped = 0; $busy = 0
     while ($true) {
         $why = $null
         try { $r = Invoke-RestMethod @params }
         catch {
             $noResponse = -not $_.Exception.Response -and $_.Exception -is [System.Net.Http.HttpRequestException]
-            if ($noResponse -and $Method -eq "GET" -and $dropped -lt 2) { $dropped++; Start-Sleep -Seconds (2 * $dropped); continue }
+            if ($noResponse -and $reads -and $dropped -lt 2) { $dropped++; Start-Sleep -Seconds (2 * $dropped); continue }
             $status = if ($_.Exception.Response) { [int]$_.Exception.Response.StatusCode } else { 0 }
             if ($status -notin $script:BusyStatuses) { throw }
             # A busy write is not sent again either, but it is still Azure DevOps being unavailable, not a refusal.
-            if ($Method -ne "GET") { throw [E2EUnavailableException]::new("$call returned HTTP $status; it is not sent again, as it may have been applied. Every lease is kept.") }
+            if (-not $reads) { throw [E2EUnavailableException]::new("$call returned HTTP $status; it is not sent again, as it may have been applied. Every lease is kept.") }
             $why = "HTTP $status"
         }
         if (-not $why) {
@@ -79,7 +81,7 @@ function Invoke-E2ERest {
             # A throttle or sign-in page comes back as 200 with HTML. It is never read as an empty answer (an empty
             # teams list would read as "no lease"). A write is not sent again: it may already have been applied.
             $what = if ($null -eq $r -or ($r -is [string] -and -not $r.Trim())) { "an empty reply" } else { "HTML instead of JSON" }
-            if ($Method -ne "GET") { throw [E2EUnavailableException]::new("$call returned $what; it is not sent again, as it may have been applied. Every lease is kept.") }
+            if (-not $reads) { throw [E2EUnavailableException]::new("$call returned $what; it is not sent again, as it may have been applied. Every lease is kept.") }
             $why = $what
         }
         $busy++

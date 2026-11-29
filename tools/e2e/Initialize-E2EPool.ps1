@@ -42,7 +42,7 @@ $agile = "adcc42ab-9882-485e-a3ed-7678f01f66bc"
 function Test-AgileBased($Project, [string]$Org) {
     $id = Get-E2EProjectProcessId $Project.id $Org
     if ($id -eq $agile) { return $true }
-    $proc = try { Invoke-E2ERest "_apis/work/processes/$id" -Org $Org } catch { $null }
+    $proc = try { Invoke-E2ERest "_apis/work/processes/$id" -Org $Org } catch { Assert-E2EAvailable $_; $null }
     $proc -and $proc.parentProcessTypeId -eq $agile
 }
 
@@ -80,7 +80,7 @@ foreach ($org in $Organisations) {
             "renamed $org/$($p.name) -> $org/$new"
             $taken += $slot; $renamed++
         }
-        catch { "FAILED $org/$($p.name): $($_.Exception.Message)"; try { Remove-E2EPoolLease $p.id $org } catch {}; $failed = $true }
+        catch { Assert-E2EAvailable $_; "FAILED $org/$($p.name): $($_.Exception.Message)"; try { Remove-E2EPoolLease $p.id $org } catch { Assert-E2EAvailable $_ }; $failed = $true }
     }
     $after = @((Invoke-E2ERest "_apis/projects?`$top=1000" -Org $org).value).Count
     $pool = @(Get-E2EPoolProject -Org $org).Count

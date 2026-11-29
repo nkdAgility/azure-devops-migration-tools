@@ -645,7 +645,7 @@ Describe "busy and empty replies to writes (#3351, CodeRabbit review)" {
             $script:Headers = @{ Authorization = "x" }
             Mock Start-Sleep {}
             Mock Invoke-RestMethod { "" }
-            { Get-E2EProjectWorkItemIds "p1" "nkdagility-adomt-source" } | Should -Throw "POST p1/_apis/wit/wiql*returned an empty reply; it is not sent again*"
+            { Get-E2EProjectWorkItemIds "p1" "nkdagility-adomt-source" } | Should -Throw "POST p1/_apis/wit/wiql*returned an empty reply after 4 tries; Azure DevOps is unavailable*"
         }
     }
 
@@ -769,6 +769,37 @@ Describe "an HTML page parsed as XML (#3351, Codex review)" {
             $script:Headers = @{ Authorization = "x" }
             Mock Invoke-RestMethod { [xml]'<html><body>busy</body></html>' }
             { Invoke-E2ERest "_apis/projects/p1/teams" -Org "nkdagility-adomt-source" -Method POST -Body @{ name = "x" } } | Should -Throw "*returned HTML instead of JSON; it is not sent again*"
+            Should -Invoke Invoke-RestMethod -Times 1 -Exactly
+        }
+    }
+}
+
+Describe "WIQL queries are reads (#3351, CodeRabbit review)" {
+    It "a WIQL query answered with HTML is retried like a read, then returns the JSON" {
+        InModuleScope E2EAzDo {
+            $script:Headers = @{ Authorization = "x" }; $script:n = 0
+            Mock Start-Sleep {}
+            Mock Invoke-RestMethod { $script:n++; if ($script:n -lt 3) { "<html>busy</html>" } else { [pscustomobject]@{ workItems = @([pscustomobject]@{ id = 7 }) } } }
+            @(Get-E2EProjectWorkItemIds "p1" "nkdagility-adomt-source") | Should -Be @(7)
+            Should -Invoke Invoke-RestMethod -Times 3 -Exactly
+        }
+    }
+
+    It "the hierarchy check retries a WIQL query answered with HTML" {
+        InModuleScope E2EAzDo {
+            $script:Headers = @{ Authorization = "x" }; $script:n = 0
+            Mock Start-Sleep {}
+            Mock Invoke-RestMethod { $script:n++; if ($script:n -lt 2) { "<html>busy</html>" } else { [pscustomobject]@{ workItems = @() } } }
+            { Wait-E2EProjectInHierarchy "amte2e-x-tgt" "nkdagility-adomt-target" } | Should -Not -Throw
+            Should -Invoke Invoke-RestMethod -Times 2 -Exactly
+        }
+    }
+
+    It "any other POST answered with HTML is still not sent again" {
+        InModuleScope E2EAzDo {
+            $script:Headers = @{ Authorization = "x" }
+            Mock Invoke-RestMethod { "<html>busy</html>" }
+            { Invoke-E2ERest "p1/_apis/wit/classificationnodes/Areas" -Org "nkdagility-adomt-target" -Method POST -Body @{ name = "x" } } | Should -Throw "*it is not sent again*"
             Should -Invoke Invoke-RestMethod -Times 1 -Exactly
         }
     }
