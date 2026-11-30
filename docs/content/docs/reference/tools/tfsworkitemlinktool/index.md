@@ -174,7 +174,7 @@ Which work items are migrated, and so which links can be added, is set by the pr
 
 **Cross-Project Link Problems:**
 
-- Links to work items outside the migration are skipped until those items are migrated too
+- Links to work items outside the migration are currently skipped until those items are migrated too
 - Check permissions for cross-project link creation
 - Ensure referenced projects exist in target system
 - Validate cross-project work item ID mappings
