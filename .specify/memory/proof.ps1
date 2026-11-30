@@ -200,7 +200,8 @@ foreach ($d in Get-ChildItem tools/e2e/scenarios -Directory) {
     if ($_.Exception.GetType().Name -eq 'E2EUnavailableException') { $unavailable = $true }
     throw
 } finally {
-    if ($unavailable) { & $progress "Azure DevOps unavailable: pool projects kept leased; give them back later with tools/e2e/Remove-E2EObjects.ps1 -Prefix amte2e-$Item-" }
+    # Every project this run keeps leased is named (#3369); the STOPPED line with the outage still follows from the trap.
+    if ($unavailable) { Get-E2EPoolKeptReport -Orgs $poolOrgs -Owner $poolRun -Item $Item | ForEach-Object { & $progress $_ } }
     else {
         # Give back every pool project this run holds, whatever else happened above. Each is cleared and renamed back.
         & $progress "giving pool projects back"

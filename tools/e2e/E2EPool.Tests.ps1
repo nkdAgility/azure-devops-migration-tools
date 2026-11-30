@@ -804,3 +804,150 @@ Describe "WIQL queries are reads (#3351, CodeRabbit review)" {
         }
     }
 }
+
+Describe "Clear-E2EPoolProject waits for the repo listing to be the new repo, by id (#3369)" {
+    BeforeEach {
+        InModuleScope E2EAzDo {
+            $env:AMTE2E_POOL_OWNER = "4242:runA"
+            $script:oldRepo = [pscustomobject]@{ id = "old1"; name = "amte2e-pool-01"; defaultBranch = "refs/heads/main" }
+            $script:newRepo = [pscustomobject]@{ id = "new1"; name = "amte2e-pool-new-abc123" }
+            $script:listings = [System.Collections.Generic.Queue[object]]::new()
+            Mock Assert-E2EPoolLeaseHeld {}
+            Mock Invoke-E2ERest { [pscustomobject]@{ id = "p1"; name = "amte2e-pool-01"; defaultTeam = @{ id = "t0" } } } -ParameterFilter { $Path -eq "_apis/projects/p1" }
+            Mock Invoke-E2ERest { $script:newRepo } -ParameterFilter { $Path -eq "p1/_apis/git/repositories" -and $Method -eq "POST" }
+            Mock Invoke-E2ERest {} -ParameterFilter { $Method -eq "DELETE" }
+            Mock Get-E2EList { @() }
+            Mock Get-E2EList { if ($script:listings.Count -gt 1) { $script:listings.Dequeue() } else { $script:listings.Peek() } } -ParameterFilter { $Path -eq "p1/_apis/git/repositories" }
+            Mock Get-E2EProjectWorkItemIds { @() }
+            Mock Get-E2EDashboards { @() }
+            Mock Get-E2EQueryItems { @() }
+            Mock Get-E2EChildNodes { [pscustomobject]@{ Root = @{ id = 1 }; Children = @() } }
+            Mock Test-E2EPoolClear { @() }
+            Mock Start-Sleep {}
+        }
+    }
+
+    It "returns as soon as the listing is exactly the new repo, after the deleted one lingers" {
+        InModuleScope E2EAzDo {
+            $script:listings.Enqueue(@($script:oldRepo))
+            1..3 | ForEach-Object { $script:listings.Enqueue(@($script:oldRepo, $script:newRepo)) }
+            $script:listings.Enqueue(@($script:newRepo))
+            { Clear-E2EPoolProject "p1" "o" } | Should -Not -Throw
+            Should -Invoke Start-Sleep -Times 3 -Exactly -ParameterFilter { $Seconds -eq 5 }
+            Should -Invoke Invoke-E2ERest -Times 1 -Exactly -ParameterFilter { $Path -eq "p1/_apis/git/repositories/old1" -and $Method -eq "DELETE" }
+        }
+    }
+
+    It "fails loudly, naming the stale repo and the time waited, when the deleted repo stays listed" {
+        InModuleScope E2EAzDo {
+            $script:listings.Enqueue(@($script:oldRepo))
+            $script:listings.Enqueue(@($script:oldRepo, $script:newRepo))
+            $e = { Clear-E2EPoolProject "p1" "o" } | Should -Throw -PassThru
+            $e.Exception.Message | Should -BeLike "*stale repo amte2e-pool-01 (old1)*after 300s*lease is kept*"
+            Should -Invoke Test-E2EPoolClear -Times 0 -Exactly
+            Should -Invoke Start-Sleep -Times 60 -Exactly
+        }
+    }
+
+    It "does not take an empty listing as done" {
+        InModuleScope E2EAzDo {
+            $script:listings.Enqueue(@($script:oldRepo))
+            $script:listings.Enqueue(@())
+            { Clear-E2EPoolProject "p1" "o" } | Should -Throw "*lists no repo*new repo new1 is not listed*after 300s*"
+        }
+    }
+
+    It "does not take a listing of one other repo as done" {
+        InModuleScope E2EAzDo {
+            $script:listings.Enqueue(@($script:oldRepo))
+            $script:listings.Enqueue(@($script:oldRepo))
+            { Clear-E2EPoolProject "p1" "o" } | Should -Throw "*stale repo amte2e-pool-01 (old1)*new repo new1 is not listed*"
+        }
+    }
+
+    It "an outage while waiting stops the clear as an outage" {
+        InModuleScope E2EAzDo {
+            $script:listings.Enqueue(@($script:oldRepo))
+            $script:n = 0
+            Mock Get-E2EList { $script:n++; if ($script:n -gt 1) { throw [E2EUnavailableException]::new("GET p1/_apis/git/repositories in o returned HTML instead of JSON after 4 tries; Azure DevOps is unavailable. Every lease is kept.") }; @($script:oldRepo) } -ParameterFilter { $Path -eq "p1/_apis/git/repositories" }
+            $e = { Clear-E2EPoolProject "p1" "o" } | Should -Throw -PassThru
+            $e.Exception | Should -BeOfType [E2EUnavailableException]
+        }
+    }
+}
+
+Describe "Get-E2EPoolInventory names the repo it could not read (#3369)" {
+    BeforeEach {
+        InModuleScope E2EAzDo {
+            Mock Invoke-E2ERest { [pscustomobject]@{ id = "p1"; name = "amte2e-x"; defaultTeam = @{ id = "t0" } } } -ParameterFilter { $Path -eq "_apis/projects/p1" }
+            Mock Get-E2EList { @() }
+            Mock Get-E2EProjectWorkItemIds { @() }
+            Mock Get-E2EChildNodes { [pscustomobject]@{ Root = @{ id = 1 }; Children = @() } }
+            Mock Get-E2EPoolLeftoverProblems { @() }
+            Mock Get-E2EQueryItems { @() }
+            Mock Get-E2EDashboards { @() }
+        }
+    }
+
+    It "reports repoRefs=-1 with the repo id and the error when its refs cannot be read" {
+        InModuleScope E2EAzDo {
+            Mock Get-E2EList { @([pscustomobject]@{ id = "old1"; name = "gone" }) } -ParameterFilter { $Path -eq "p1/_apis/git/repositories" }
+            Mock Get-E2EList { throw "TF401019: The Git repository with name or identifier old1 does not exist" } -ParameterFilter { $Path -eq "p1/_apis/git/repositories/old1/refs" }
+            $why = @{}
+            $inv = Get-E2EPoolInventory "p1" "o" -Why $why
+            $inv.repoRefs | Should -Be -1
+            $inv.reposNotOne | Should -Be 0
+            $why.repoRefs | Should -BeLike "*gone (old1)*TF401019*"
+            @(Test-E2EPoolClear "p1" "o") | Should -Be @("repoRefs=-1 (repo gone (old1) could not be read: TF401019: The Git repository with name or identifier old1 does not exist)")
+        }
+    }
+
+    It "names the listed repos when the listing does not hold exactly one" {
+        InModuleScope E2EAzDo {
+            Mock Get-E2EList { @([pscustomobject]@{ id = "old1"; name = "gone" }, [pscustomobject]@{ id = "new1"; name = "fresh" }) } -ParameterFilter { $Path -eq "p1/_apis/git/repositories" }
+            $why = @{}
+            (Get-E2EPoolInventory "p1" "o" -Why $why).repoRefs | Should -Be -1
+            $why.repoRefs | Should -Be "the listing holds 2 repos: gone (old1), fresh (new1)"
+        }
+    }
+
+    It "a cleared project still reads 0 everywhere, so the numeric contract is unchanged" {
+        InModuleScope E2EAzDo {
+            Mock Get-E2EList { @([pscustomobject]@{ id = "new1"; name = "fresh" }) } -ParameterFilter { $Path -eq "p1/_apis/git/repositories" }
+            @(Test-E2EPoolClear "p1" "o").Count | Should -Be 0
+        }
+    }
+
+    It "an outage while reading refs still stops the check" {
+        InModuleScope E2EAzDo {
+            Mock Get-E2EList { @([pscustomobject]@{ id = "old1"; name = "gone" }) } -ParameterFilter { $Path -eq "p1/_apis/git/repositories" }
+            Mock Get-E2EList { throw [E2EUnavailableException]::new("GET refs in o returned HTML instead of JSON after 4 tries; Azure DevOps is unavailable. Every lease is kept.") } -ParameterFilter { $Path -like "*/refs" }
+            $e = { Get-E2EPoolInventory "p1" "o" } | Should -Throw -PassThru
+            $e.Exception | Should -BeOfType [E2EUnavailableException]
+        }
+    }
+}
+
+Describe "Get-E2EPoolKeptReport names the projects an outage leaves leased (#3369)" {
+    It "lists every held project in each org, then the -Prefix hint" {
+        InModuleScope E2EAzDo {
+            Mock Get-E2EPoolProject { @([pscustomobject]@{ Org = $Org; Id = "p3"; Name = "amte2e-3326-p1-wicore-src"; Slot = 3 }) } -ParameterFilter { $Org -eq "src" -and $Owner -eq "proof-3326-r1" }
+            Mock Get-E2EPoolProject { @() } -ParameterFilter { $Org -eq "tgt" }
+            $lines = @(Get-E2EPoolKeptReport -Orgs "src", "tgt" -Owner "proof-3326-r1" -Item 3326)
+            $lines | Should -Be @(
+                "Azure DevOps unavailable: pool projects kept leased:"
+                "  src/amte2e-3326-p1-wicore-src (pool slot amte2e-pool-03)"
+                "  tgt: none"
+                "give them back later with tools/e2e/Remove-E2EObjects.ps1 -Prefix amte2e-3326-")
+        }
+    }
+
+    It "says it could not list them when the listing fails too, keeps the hint and does not throw" {
+        InModuleScope E2EAzDo {
+            Mock Get-E2EPoolProject { throw [E2EUnavailableException]::new("GET _apis/projects in src returned HTML instead of JSON after 4 tries; Azure DevOps is unavailable. Every lease is kept.") }
+            $lines = @(Get-E2EPoolKeptReport -Orgs "src" -Owner "r" -Item 3326)
+            $lines[1] | Should -BeLike "  src: could not list them (GET _apis/projects in src returned HTML*"
+            $lines[-1] | Should -Be "give them back later with tools/e2e/Remove-E2EObjects.ps1 -Prefix amte2e-3326-"
+        }
+    }
+}
