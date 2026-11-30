@@ -20,8 +20,10 @@ A release definition keeps its artifacts, and each one is pointed at the target 
 Fields of the artifact that the tool does not model are kept, and the link back to the source build is removed.
 
 A release definition is not created when one of its artifacts cannot be mapped: an Azure Artifacts feed (feeds are not
-migrated), a Build or Git artifact from another project, or an artifact whose build definition, repository or service
-connection is not in the target. The tool logs an error naming the release definition, the artifact's alias, its
+migrated), a Build or Git artifact from another project, a Build artifact whose default version is pinned to one build
+run (build runs are not migrated), or an artifact whose build definition, repository or service connection is not in
+the target. The target project's id is read from the project itself, so a project with no Git repositories works. Build
+definitions are read only when a release has a Build artifact, and repositories only when one has a Git artifact. The tool logs an error naming the release definition, the artifact's alias, its
 type and the reason; the definition counts as skipped and the run fails.
 
 Release triggers are not migrated.
