@@ -528,6 +528,21 @@ Describe "replies that are not JSON: limits and lease safety (#3351 review)" {
         }
     }
 
+    It "a dropped connection is an outage: a write is not sent again, a read stops after 3 tries" {
+        InModuleScope E2EAzDo {
+            $script:Headers = @{ Authorization = "x" }
+            Mock Start-Sleep {}
+            Mock Invoke-RestMethod { throw [System.Net.Http.HttpRequestException]::new("forcibly closed") }
+            $e = $null; try { Invoke-E2ERest "_apis/wit/workitems/`$Bug" -Org "nkdagility-adomt-source" -Method POST -Body @() } catch { $e = $_.Exception }
+            $e.GetType().Name | Should -Be "E2EUnavailableException"
+            $e.Message | Should -BeLike "*connection was dropped*not sent again*"
+            Should -Invoke Invoke-RestMethod -Times 1 -Exactly
+            $e = $null; try { Invoke-E2ERest "_apis/projects" -Org "nkdagility-adomt-source" } catch { $e = $_.Exception }
+            $e.GetType().Name | Should -Be "E2EUnavailableException"
+            $e.Message | Should -BeLike "*connection was dropped*after 3 tries*"
+        }
+    }
+
     It "an empty body on a read is not an empty answer; on a write it is fine" {
         InModuleScope E2EAzDo {
             $script:Headers = @{ Authorization = "x" }

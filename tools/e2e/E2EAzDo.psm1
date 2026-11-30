@@ -68,6 +68,9 @@ function Invoke-E2ERest {
         catch {
             $noResponse = -not $_.Exception.Response -and $_.Exception -is [System.Net.Http.HttpRequestException]
             if ($noResponse -and $reads -and $dropped -lt 2) { $dropped++; Start-Sleep -Seconds (2 * $dropped); continue }
+            # A dropped connection is Azure DevOps being unavailable, not a refusal: the run stops, keeping its leases.
+            if ($noResponse -and -not $reads) { throw [E2EUnavailableException]::new("$call returned no response (the connection was dropped); it is not sent again, as it may have been applied. Every lease is kept.") }
+            if ($noResponse) { throw [E2EUnavailableException]::new("$call returned no response (the connection was dropped) after $($dropped + 1) tries; Azure DevOps is unavailable. Every lease is kept.") }
             $status = if ($_.Exception.Response) { [int]$_.Exception.Response.StatusCode } else { 0 }
             if ($status -notin $script:BusyStatuses) { throw }
             # A busy write is not sent again either, but it is still Azure DevOps being unavailable, not a refusal.
