@@ -24,7 +24,7 @@ The tool is essential for maintaining work item relationships that define projec
 The TFS Work Item Link Tool operates during work item relationship migration:
 
 1. **Link Discovery**: Identifies all work item links and relationships in source system
-2. **Link Type Mapping**: Maps link types from source to target system equivalents
+2. **Link Type Check**: Keeps the source link type; a link is added only when its type exists in the target
 3. **Relationship Migration**: Migrates links while preserving relationship integrity
 4. **Cross-Project Links**: Handles links that span multiple projects or collections
 5. **Link Validation**: Validates that migrated links maintain proper relationships
@@ -62,7 +62,7 @@ Common scenarios where the TFS Work Item Link Tool is essential:
 - **Dependency Management**: Maintaining predecessor-successor and dependency links
 - **Traceability Links**: Preserving test-requirement and other traceability relationships
 - **Cross-Project References**: Handling links between work items in different projects
-- **Custom Link Types**: Migrating organization-specific work item relationship types
+- **Custom Link Types**: Migrating organization-specific relationship types, once the same link types exist in the target
 
 ## Configuration Structure
 
@@ -78,155 +78,60 @@ Common scenarios where the TFS Work Item Link Tool is essential:
 
 {{< class-sample sample="defaults" >}}
 
-### Basic Examples
+### Link Types Are Not Mapped
 
-The TFS Work Item Link Tool provides configuration options for link migration:
+The tool has no setting to map, rename, filter or exclude link types. A link keeps its source link type, and it is migrated only when that link type exists in the target. Otherwise it is skipped with a warning, and the skip is recorded in the review log:
 
-```json
-{
-  "TfsWorkItemLinkTool": {
-    "Enabled": true,
-    "MigrateLinks": true,
-    "SaveAfterEachLinkIsAdded": false,
-    "FilterWorkItemTypes": [],
-    "LinkMappings": {
-      "System.LinkTypes.Hierarchy": "System.LinkTypes.Hierarchy",
-      "System.LinkTypes.Dependency": "System.LinkTypes.Dependency"
-    }
-  }
-}
-```
+`[SKIP] Unable to migrate Link because type <name> does not exist in the target project.`
 
-### Complex Examples
+To migrate links of a custom link type, create the same link type in the target before the migration.
 
-#### Complete Link Migration
+### Examples
 
-Migrate all link types with comprehensive mapping:
+Migrate links with the default settings:
 
 ```json
 {
   "TfsWorkItemLinkTool": {
     "Enabled": true,
-    "MigrateLinks": true,
-    "SaveAfterEachLinkIsAdded": true,
-    "FilterWorkItemTypes": ["Epic", "Feature", "User Story", "Bug", "Task"],
-    "LinkMappings": {
-      "System.LinkTypes.Hierarchy": "System.LinkTypes.Hierarchy",
-      "System.LinkTypes.Dependency": "System.LinkTypes.Dependency",
-      "System.LinkTypes.Related": "System.LinkTypes.Related",
-      "Microsoft.VSTS.TestCase.SharedSteps": "Microsoft.VSTS.TestCase.SharedSteps",
-      "Microsoft.VSTS.Common.TestedBy": "Microsoft.VSTS.Common.TestedBy"
-    },
-    "ExcludeLinkTypes": [],
-    "ProcessCrossProjectLinks": true
+    "FilterIfLinkCountMatches": true,
+    "SaveAfterEachLinkIsAdded": false
   }
 }
 ```
 
-#### Selective Link Migration
-
-Migrate only specific link types:
+Save the work item after each link is added. This makes many more saves to the target, so it is slower; it is ignored while `TfsWorkItemMigrationProcessor` replays revisions:
 
 ```json
 {
   "TfsWorkItemLinkTool": {
     "Enabled": true,
-    "MigrateLinks": true,
-    "SaveAfterEachLinkIsAdded": false,
-    "FilterWorkItemTypes": ["Epic", "Feature", "User Story"],
-    "LinkMappings": {
-      "System.LinkTypes.Hierarchy": "System.LinkTypes.Hierarchy"
-    },
-    "ExcludeLinkTypes": ["System.LinkTypes.Related"],
-    "ProcessCrossProjectLinks": false
+    "FilterIfLinkCountMatches": true,
+    "SaveAfterEachLinkIsAdded": true
   }
 }
 ```
 
-## Common Scenarios
-
-### Hierarchical Structure Migration
-
-Preserve parent-child relationships in work item hierarchies:
+Check the links of every work item, even when the source and the target have the same number of links:
 
 ```json
 {
   "TfsWorkItemLinkTool": {
     "Enabled": true,
-    "MigrateLinks": true,
-    "SaveAfterEachLinkIsAdded": false,
-    "LinkMappings": {
-      "System.LinkTypes.Hierarchy": "System.LinkTypes.Hierarchy"
-    },
-    "FilterWorkItemTypes": ["Epic", "Feature", "User Story", "Task"]
+    "FilterIfLinkCountMatches": false,
+    "SaveAfterEachLinkIsAdded": false
   }
 }
 ```
 
-### Dependency Link Migration
-
-Focus on dependency and successor relationships:
-
-```json
-{
-  "TfsWorkItemLinkTool": {
-    "Enabled": true,
-    "MigrateLinks": true,
-    "SaveAfterEachLinkIsAdded": true,
-    "LinkMappings": {
-      "System.LinkTypes.Dependency": "System.LinkTypes.Dependency",
-      "System.LinkTypes.Successor": "System.LinkTypes.Successor"
-    }
-  }
-}
-```
-
-### Test Case Link Migration
-
-Preserve test case relationships and coverage:
-
-```json
-{
-  "TfsWorkItemLinkTool": {
-    "Enabled": true,
-    "MigrateLinks": true,
-    "SaveAfterEachLinkIsAdded": true,
-    "FilterWorkItemTypes": ["Test Case", "User Story", "Bug"],
-    "LinkMappings": {
-      "Microsoft.VSTS.Common.TestedBy": "Microsoft.VSTS.Common.TestedBy",
-      "Microsoft.VSTS.TestCase.SharedSteps": "Microsoft.VSTS.TestCase.SharedSteps",
-      "System.LinkTypes.Related": "System.LinkTypes.Related"
-    }
-  }
-}
-```
-
-### Cross-Project Link Handling
-
-Handle links that span multiple projects:
-
-```json
-{
-  "TfsWorkItemLinkTool": {
-    "Enabled": true,
-    "MigrateLinks": true,
-    "SaveAfterEachLinkIsAdded": true,
-    "ProcessCrossProjectLinks": true,
-    "CrossProjectLinkStrategy": "CreateReference",
-    "LinkMappings": {
-      "System.LinkTypes.Hierarchy": "System.LinkTypes.Hierarchy",
-      "System.LinkTypes.Related": "System.LinkTypes.Related"
-    }
-  }
-}
-```
+Which work items are migrated, and so which links can be added, is set by the processor's `WIQLQuery`, not by this tool.
 
 ## Good Practices
 
 ### Link Migration Strategy
 
 - **Analyze Link Types**: Understand all link types used in your source system
-- **Map Link Types**: Create comprehensive mappings between source and target link types
+- **Create Link Types First**: Create any custom link types in the target before the migration, because link types are not mapped
 - **Hierarchy Preservation**: Ensure parent-child relationships are maintained
 - **Testing Approach**: Test link migration with small batches first
 
@@ -234,7 +139,7 @@ Handle links that span multiple projects:
 
 - **Batch Processing**: Consider batch size for link processing performance
 - **Save Strategy**: Use `SaveAfterEachLinkIsAdded` judiciously for performance. It is ignored while `TfsWorkItemMigrationProcessor` replays revisions, because links are then saved with the revision where they were added or removed in the source.
-- **Filter Work Items**: Use work item type filters to reduce processing scope
+- **Narrow the Query**: Narrow the processor's `WIQLQuery` to reduce processing scope
 - **Cross-Project Impact**: Consider performance impact of cross-project link processing
 
 ### Data Integrity
@@ -251,27 +156,25 @@ Handle links that span multiple projects:
 **Links Not Migrated:**
 
 - Verify the tool is enabled (`"Enabled": true`)
-- Check that `MigrateLinks` is set to true
-- Ensure link type mappings are correctly configured
+- Check the log for `[SKIP]` warnings, which name the link and the reason
+- Make sure the linked work items are migrated too (widen `WIQLQuery`)
 - Verify source work items have links to migrate
 
-**Link Type Mapping Problems:**
+**Links Skipped Because of Their Link Type:**
 
-- Check that target system supports the mapped link types
-- Verify link type reference names are correct
-- Ensure custom link types exist in target system
-- Test link type mappings with sample work items
+- Look for `[SKIP] Unable to migrate Link because type <name> does not exist in the target project.`
+- Create that link type in the target with the same reference name, then re-run
 
 **Performance Issues:**
 
 - Consider disabling `SaveAfterEachLinkIsAdded` for better performance
-- Use work item type filters to reduce processing scope
+- Narrow the processor's `WIQLQuery` to reduce processing scope
 - Monitor memory usage during link processing
 - Break large link migrations into smaller batches
 
 **Cross-Project Link Problems:**
 
-- Verify `ProcessCrossProjectLinks` setting matches requirements
+- Links to work items outside the migration are skipped until those items are migrated too
 - Check permissions for cross-project link creation
 - Ensure referenced projects exist in target system
 - Validate cross-project work item ID mappings
@@ -280,7 +183,7 @@ Handle links that span multiple projects:
 
 **Hierarchy Problems:**
 
-- Verify parent-child relationships are correctly mapped
+- Verify parent-child relationships are preserved
 - Check for circular references in work item hierarchies
 - Ensure hierarchy link types are supported in target
 - Test hierarchy navigation after migration
