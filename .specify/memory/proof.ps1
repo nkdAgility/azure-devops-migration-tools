@@ -95,12 +95,12 @@ $env:AMTE2E_POOL_ITEM = $Item
 Import-Module (Join-Path $PWD 'tools/e2e/E2EAzDo.psm1') -Force -WarningAction SilentlyContinue
 $poolOrgs = @('nkdagility-adomt-source', 'nkdagility-adomt-target')
 # Azure DevOps stayed unavailable (#3351): the pool's one line is the whole report, after the finally below has run.
-trap { if ($_.Exception.GetType().Name -eq 'E2EUnavailableException') { "STOPPED: $($_.Exception.Message)"; exit 1 }; break }
+trap { $running.Dispose(); if ($_.Exception.GetType().Name -eq 'E2EUnavailableException') { "STOPPED: $($_.Exception.Message)"; exit 1 }; break }
 # What this invocation creates outside the pool is recorded here (by pid as well as run id), so it deletes only that.
 $env:AMTE2E_CREATED_LOG = Join-Path ([IO.Path]::GetTempPath()) "amte2e-created-$Item-$RunId-$PID.log"
 # A run id already in use (passed again with -RunId, or drawn twice) is refused, so no two runs share a name.
 $inUse = @($(foreach ($org in $poolOrgs) { @(Get-E2EProjects -Org $org -Prefix "amte2e-$Item-p$RunId-").name; @(Get-E2EProcesses -Org $org -Prefix "amte2e-$Item-p$RunId-").name }) | Where-Object { $_ })
-if ($inUse) { Write-Error "run id $RunId is already in use (found: $($inUse -join ', ')); give another -RunId"; exit 1 }
+if ($inUse) { $running.Dispose(); Write-Error "run id $RunId is already in use (found: $($inUse -join ', ')); give another -RunId"; exit 1 }
 # Renews this run's leases before each long step (migration, assertions), so they do not expire mid-scenario.
 $renewPool = { foreach ($org in $poolOrgs) { foreach ($h in @(Get-E2EPoolProject -Org $org -Owner $poolRun)) { Set-E2EPoolLease $h.Id $org -Renew } } }
 $releasePool = {
@@ -169,7 +169,8 @@ foreach ($d in Get-ChildItem tools/e2e/scenarios -Directory) {
         pwsh -NoProfile -File tools/e2e/Initialize-E2EEnvironment.ps1 -Process $p *>&1 | Tee-Object -FilePath (Join-Path $work "$($d.Name).log") -Append
         if ($LASTEXITCODE -ne 0) { $initFailed = $true }
     }
-    if ($initFailed) { $failed += "$($d.Name) (creating its scratch process)"; continue }
+    # Azure DevOps unavailable while the scratch process was being set up stops the proof, as for a seed (#3362).
+    if ($initFailed) { & $stopIfUnavailable (Join-Path $work "$($d.Name).log"); $failed +="$($d.Name) (creating its scratch process)"; continue }
     $cfgText = Get-Content $config -Raw
     foreach ($k in ($defaults.Keys | Sort-Object { $defaults[$_].Length } -Descending)) { $cfgText = $cfgText.Replace($defaults[$k], $names[$k]) }
     $cfgFile = Join-Path $work "$($d.Name).json"
@@ -200,6 +201,9 @@ foreach ($d in Get-ChildItem tools/e2e/scenarios -Directory) {
     if ($_.Exception.GetType().Name -eq 'E2EUnavailableException') { $unavailable = $true }
     throw
 } finally {
+    # The guard is let go of here, not only when the process ends, so a proof run inside an existing PowerShell
+    # session does not hold the worktree after it has finished (#3362).
+    $running.Dispose()
     if ($unavailable) { & $progress "Azure DevOps unavailable: pool projects kept leased; give them back later with tools/e2e/Remove-E2EObjects.ps1 -Prefix amte2e-$Item-" }
     else {
         # Give back every pool project this run holds, whatever else happened above. Each is cleared and renamed back.

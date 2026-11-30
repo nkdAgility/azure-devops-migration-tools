@@ -90,8 +90,9 @@ function Invoke-E2ERest {
     }
 }
 
-# Azure DevOps is busy or showing a page instead of an answer: wait and read again (4 tries in all).
-$script:BusyWaits = @(5, 15, 30)
+# Azure DevOps is busy or showing a page instead of an answer: wait and read again (6 tries, about 3¾ minutes in
+# all), so a proof rides out a short outage (#3362). After that the run stops with the one line, keeping every lease.
+$script:BusyWaits = @(15, 30, 60, 60, 60)
 $script:BusyStatuses = @(429, 503)
 
 # Thrown when Azure DevOps keeps answering with HTML or busy statuses. Its message is the one line a proof shows.

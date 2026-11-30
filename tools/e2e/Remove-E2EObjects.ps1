@@ -42,6 +42,13 @@ Assert-E2EName $Prefix
 "field filter: " + $(if ($fieldFilter) { $fieldFilter } else { "none (prefix '$Prefix' owns no fields)" })
 
 $verb = if ($WhatIfPreference) { "would delete" } else { "deleted" }
+# The projects on a process: every project Azure DevOps lists on it, and every leased pool project whose process it is.
+function Get-E2EProcessUsers($Process, [string]$Org) {
+    if (-not $Process.typeId) { throw "Process $Org/$($Process.name) has no id, so who uses it cannot be read." }
+    $on = @((Invoke-E2ERest "_apis/work/processes/$($Process.typeId)?`$expand=projects" -Org $Org).projects | ForEach-Object name)
+    $leased = @(Get-E2EPoolProject -Org $Org -All | Where-Object Lease | Where-Object { (Get-E2EProjectProcessId $_.Id $Org) -eq $Process.typeId } | ForEach-Object Name)
+    @($on + $leased | Where-Object { $_ } | Sort-Object -Unique)
+}
 function Get-ScopedFields([string]$Org) { if ($fieldFilter) { @(Get-E2EFields -Org $Org) | Where-Object { $_.referenceName -match $fieldFilter } } }
 $leftovers = @()
 foreach ($org in $Organisations) {
@@ -70,20 +77,31 @@ foreach ($org in $Organisations) {
         foreach ($p in $bin) {
             if (-not $PSCmdlet.ShouldProcess("$org/$($p.name)", "Destroy recycled project")) { "$verb recycled project $org/$($p.name)"; continue }
             try { Wait-E2EOperation (Invoke-E2ERest "_apis/projects/$($p.id)?hardDelete=true" -Org $org -Method DELETE -ApiVersion "7.1-preview.4") | Out-Null; "destroyed recycled project $org/$($p.name)" }
-            catch { $leftovers += "project $org/$($p.name): soft-deleted, in the recycle bin until Azure DevOps purges it ($(($_.ErrorDetails.Message | ConvertFrom-Json -ErrorAction SilentlyContinue).message))" }
+            catch { Assert-E2EAvailable $_; $leftovers += "project $org/$($p.name): soft-deleted, in the recycle bin until Azure DevOps purges it ($(($_.ErrorDetails.Message | ConvertFrom-Json -ErrorAction SilentlyContinue).message))" }
         }
-    } catch { "recycle bin not listed for $($org): $($_.Exception.Message)" }
+    } catch { Assert-E2EAvailable $_; "recycle bin not listed for $($org): $($_.Exception.Message)" }
     foreach ($pr in @(Get-E2EProcesses -Org $org -Prefix $Prefix)) {
         if (-not $PSCmdlet.ShouldProcess("$org/$($pr.name)", "Delete process")) { "$verb process $org/$($pr.name)"; continue }
-        # Projects deleted moments ago can still hold the process, so retry before reporting it.
+        # A process another run's pool project is on, or was on until its give-back, must stay (#3362): deleting it
+        # leaves that project's work items with a type Azure DevOps cannot find (VS402805). It is deleted by a later
+        # clean-up, so it is not a leftover.
+        $users = @(Get-E2EProcessUsers $pr $org)
+        if ($users.Count) { "kept process $org/$($pr.name): in use by $($users -join ', ')"; continue }
+        # Projects deleted moments ago can still hold the process, so an "in use" answer is retried before it is
+        # reported. Azure DevOps being unavailable stops the run, and the delete is never sent again.
         for ($try = 1; ; $try++) {
             try { Remove-E2EProcess $pr.name -Org $org; "deleted process $org/$($pr.name)"; break }
-            catch { if ($try -ge 4) { $leftovers += "process $org/$($pr.name): $(($_.ErrorDetails.Message | ConvertFrom-Json -ErrorAction SilentlyContinue).message)"; break }; Start-Sleep -Seconds 15 }
+            catch {
+                Assert-E2EAvailable $_
+                $why = "$(($_.ErrorDetails.Message | ConvertFrom-Json -ErrorAction SilentlyContinue).message)"
+                if ($try -ge 4 -or $why -notmatch "in use|being used|used by|project") { $leftovers += "process $org/$($pr.name): $(if ($why) { $why } else { $_.Exception.Message })"; break }
+                Start-Sleep -Seconds 15
+            }
         }
     }
     foreach ($f in @(Get-ScopedFields $org)) {
         if (-not $PSCmdlet.ShouldProcess("$org/$($f.referenceName)", "Delete field")) { "$verb field $org/$($f.referenceName)"; continue }
-        try { Remove-E2EField $f.referenceName -Org $org; "deleted field $org/$($f.referenceName)" } catch { $leftovers += "field $org/$($f.referenceName): $(($_.ErrorDetails.Message | ConvertFrom-Json -ErrorAction SilentlyContinue).message)" }
+        try { Remove-E2EField $f.referenceName -Org $org; "deleted field $org/$($f.referenceName)" } catch { Assert-E2EAvailable $_; $leftovers += "field $org/$($f.referenceName): $(($_.ErrorDetails.Message | ConvertFrom-Json -ErrorAction SilentlyContinue).message)" }
     }
     if (-not $WhatIfPreference) {
         $remaining = @(Get-E2EProjects -Org $org -Prefix $Prefix | Where-Object { -not (Get-E2EPoolSlot $_.name) }).name + @(Get-E2EProcesses -Org $org -Prefix $Prefix).name + @(Get-ScopedFields $org).referenceName | Where-Object { $_ }

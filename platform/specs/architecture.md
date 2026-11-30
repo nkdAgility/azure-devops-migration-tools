@@ -275,7 +275,7 @@ Discovers and documents:
 
 **Path:** `tools/e2e/Remove-E2EObjects.ps1`
 
-**Purpose:** Cleans up e2e scratch objects in the test organisations: gives back the pool projects (`amte2e-pool`, never deleted), then deletes inherited processes and `Custom.amte2e*` fields, in that order, and lists leftovers.
+**Purpose:** Cleans up e2e scratch objects in the test organisations: gives back the pool projects (`amte2e-pool`, never deleted), then deletes inherited processes and `Custom.amte2e*` fields, in that order, and lists leftovers. A process that a project or a leased pool project is still on is kept (`kept process …: in use by …`) for a later clean-up, so another run's proof is never broken; an unavailable Azure DevOps stops it with one line, and no delete is sent again.
 
 **Usage:**
 ```powershell
