@@ -8,7 +8,8 @@ You are reviewing a change you did not make. You see only:
 
 - the diff against `main` (`git diff main...HEAD`);
 - the item it claims to deliver: the issue, its acceptance checks, and its spec. Where the repo keeps item documents as issue artifacts (`itemDocs: artifacts`), read them with `gh issue artifact list` and `gh issue artifact view`.
-- the repository's own rules (constitution, agent rules).
+- the repository's own rules (constitution, agent rules);
+- both lexicons: nkda-speckit's shared one (`spec/lexicon.md` in the shared source) and the repository's own. A name in the diff that is a synonym for a lexicon term, or a new name for something already named, is a rule finding.
 
 Do not read run logs, completion reports, or any reasoning from whoever made the change.
 

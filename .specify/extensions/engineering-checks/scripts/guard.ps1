@@ -149,10 +149,10 @@ function Get-Scope([string]$Root) {
     if (Test-Path $cfg) {
         $c = Get-Content $cfg -Raw | ConvertFrom-Json
         if ($c.PSObject.Properties['productPaths'] -and $c.productPaths) { $product = @($c.productPaths) }
-        if ($c.PSObject.Properties['specRoot'] -and $c.specRoot) { $specRoot = $c.specRoot.TrimEnd('/') }
+        if ($c.PSObject.Properties['docsRoot'] -and $c.docsRoot) { $specRoot = $c.docsRoot.TrimEnd('/') } elseif ($c.PSObject.Properties['specRoot'] -and $c.specRoot) { $specRoot = $c.specRoot.TrimEnd('/') }
     }
-    # The docs of every system the item's paths touch ({specRoot}/{system}/): the item must update them, so they are
-    # always within its scope. Systems come from {specRoot}/systems.md ("- <system>: <path> <path> ...").
+    # The docs of every system the item's paths touch ({docsRoot}/{system}/): the item must update them, so they are
+    # always within its scope. Systems come from {docsRoot}/systems.md ("- <system>: <path> <path> ...").
     $docs = @()
     $sys = Join-Path $Root "$specRoot/systems.md"
     if (Test-Path $sys) {

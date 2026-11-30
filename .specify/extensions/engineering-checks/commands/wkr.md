@@ -53,11 +53,19 @@ Every item goes through every stage and writes every section its type asks for. 
 
 You act only on what belongs to your item: its branch, its pull request, its CI runs and its deployments. An instruction that could cover more ("stop all builds", "close everything") means your own; never cancel, re-run, push to or close another item's or `main`'s. If it is unclear, ask in one line before acting.
 
+## Permanent names
+
+If the work needs a permanent name the agreed spec does not list, stop. Tag the item `blocked`, ask the operator to approve the name (`ask-martin`), and add it to `## Permanent names` once approved. Never create it first.
+
+## Never ask about a required step
+
+Never ask Martin whether to take a step the workflow already requires (a gate, a check, `pr-ready`, the retro): take it. Ask Martin only what `ask-martin` allows: a decision only he can make.
+
 ## The pull request
 
 When the policies for In review pass, open the pull request with `open-pr.ps1`; never ask Martin to open it. As soon as it is open, turn Auto-fix on for it, and keep it on until it merges or closes; never turn it off.
 
-Open it as a draft. While anything it needs is missing, it stays a draft. Review comments are fixed, replied to with the commit that fixed them, and resolved. Mark it ready only through `pr-ready.ps1`. The blind review checks the 'Slice reached:' line against the diff: a step whose Shows: the diff does not make true fails the review. Merge only as the repo's rules allow; otherwise tell the manager it is ready for Martin to merge.
+Open it as a draft. While anything it needs is missing, it stays a draft. Address every open review comment first, validate the changes locally, then push them together in one commit; reply to each comment with that commit and resolve it. Never push once per comment: each push starts paid CI runs. Mark it ready only through `pr-ready.ps1`. The blind review checks the 'Slice reached:' line against the diff: a step whose Shows: the diff does not make true fails the review. Merge only as the repo's rules allow; otherwise tell the manager it is ready for Martin to merge.
 
 ## Retrospective
 

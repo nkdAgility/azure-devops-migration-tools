@@ -18,6 +18,8 @@ if (-not $words) {
 # says where a user sees or uses the result (Shows:), and names each of the repo's layers (sliceLayers) or "not needed: <reason>".
 $slice = Get-SliceProblem $text (Get-SliceLayers (Get-WorkflowConfig -Root '.'))
 if ($slice) { Write-Error "#$id's plan is not a set of vertical slices ($slice); the approval is not recorded. Re-cut the steps; never ask Martin to approve a plan that fails."; exit 1 }
+# Every permanent name is approved with the pre-build spec: the section must be there, listing them or saying "None".
+if (-not (Get-Section $text 'Permanent names')) { Write-Error "#$id has no 'Permanent names' section (each name that cannot easily be changed later, or 'None'); the approval is not recorded. Add it and present the spec again."; exit 1 }
 # The approval binds only the version that was presented to Martin at the review gate ("Spec presented:", written
 # when the spec is brought onto the item), and only when it was given after that presentation. An approval is bound
 # once: a later change needs a new presentation and a new "Spec agreed:" line, never a rebind.

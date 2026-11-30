@@ -56,9 +56,14 @@ function Test-IsFinished($Config, [string]$State) { $d = $Config.states | Where-
 # The position of a state in an order, whatever the case of its name (a board's "building" is the order's "Building"); -1 if absent.
 function Get-StateIndex($Order, [string]$State) { $o = @($Order); for ($k = 0; $k -lt $o.Count; $k++) { if ("$($o[$k])" -ieq $State) { return $k } }; -1 }
 
-function Test-IsParent($Item) { $Item.type -eq 'Package' -or ($Item.ContainsKey('children') -and @($Item.children).Count -gt 0) }
+function Test-IsParent($Item) { $Item.type -in 'Package', 'Work package' -or ($Item.ContainsKey('children') -and @($Item.children).Count -gt 0) }
 
-function Get-ItemOrder($Config, $Item) { if ((Test-IsParent $Item) -and $Config.ContainsKey('parentOrder')) { $Config.parentOrder } else { $Config.order } }
+# A work package that groups several options: by default ("children") each option writes its own pre-build spec
+# while the parent waits for them. With "groupedWorkPackage": "one-spec" the parent carries one pre-build spec, a
+# section per option, and flows through the main order itself; its options do not move on their own, they follow it.
+function Test-OneSpec($Config) { $Config.ContainsKey('groupedWorkPackage') -and "$($Config.groupedWorkPackage)" -eq 'one-spec' }
+
+function Get-ItemOrder($Config, $Item) { if ((Test-IsParent $Item) -and $Config.ContainsKey('parentOrder') -and -not (Test-OneSpec $Config)) { $Config.parentOrder } else { $Config.order } }
 
 function Get-StateDef($Config, [string]$Name) {
     $s = $Config.states | Where-Object { $_.name -eq $Name } | Select-Object -First 1
@@ -966,10 +971,20 @@ function Invoke-WorkflowManager {
         }
     }
 
+    # One pre-build spec per grouped work package: its options follow it and never move or get pulled on their own.
+    $grouped = @{}
+    if (Test-OneSpec $Config) {
+        foreach ($p in @(& $Adapter.GetItems | Where-Object { Test-IsParent $_ })) {
+            $pf = & $Adapter.GetItem $p.id
+            foreach ($c in @($pf['children'])) { $grouped["$c"] = $p.id }
+        }
+    }
+
     # 1. Move work forward where its policy passes (script checks are left to the run itself).
     foreach ($item in @(& $Adapter.GetItems)) {
+        if ($grouped.ContainsKey("$($item.id)")) { continue }
         $def = Get-StateDef $Config $item.state
-        $parentReady = (Test-IsParent $item) -and (Test-StateFlag $Config $item.state 'parentsSplit')
+        $parentReady = (Test-IsParent $item) -and (Test-StateFlag $Config $item.state 'parentsSplit') -and -not (Test-OneSpec $Config)
         if (($def.kind -notin 'work', 'wait-children' -and -not $parentReady) -or $item.tags -contains $blocked) { continue }
         $full = & $Adapter.GetItem $item.id
         $iorder = Get-ItemOrder $Config $full
@@ -1001,7 +1016,7 @@ function Invoke-WorkflowManager {
         $next = Get-StateDef $Config $order[$i + 1]
         $all = @(& $Adapter.GetItems)
         $free = if ($next.wipLimit) { $next.wipLimit - @($all | Where-Object { $_.state -eq $next.name }).Count } else { [int]::MaxValue }
-        foreach ($cand in @(Get-PullOrder $Config @($all | Where-Object { $_.state -eq $w.name -and $_.tags -notcontains $blocked -and -not ((Test-StateFlag $Config $w.name 'parentsSplit') -and (Test-IsParent $_)) }))) {
+        foreach ($cand in @(Get-PullOrder $Config @($all | Where-Object { $_.state -eq $w.name -and $_.tags -notcontains $blocked -and -not $grouped.ContainsKey("$($_.id)") -and -not ((Test-StateFlag $Config $w.name 'parentsSplit') -and (Test-IsParent $_) -and -not (Test-OneSpec $Config)) }))) {
             # An Expedite item is pulled even into a full state; the others wait for a free slot.
             if ($free -le 0 -and -not ($Config.tags.expedite -and @($cand.tags) -contains $Config.tags.expedite)) { break }
             # Which worker owns an item is kept in the board state (an older "WKR:" line on the item still counts).
@@ -1022,15 +1037,27 @@ function Invoke-WorkflowManager {
         }
     }
 
+    # 2b. The options of a one-spec work package take its state.
+    if ($grouped.Count) {
+        $byId = @{}; foreach ($x in @(& $Adapter.GetItems)) { $byId["$($x.id)"] = $x }
+        foreach ($cid in @($grouped.Keys)) {
+            $c = $byId[$cid]; $p = $byId["$($grouped[$cid])"]
+            if (-not $c -or -not $p -or $c.state -eq $p.state) { continue }
+            if (-not $WhatIf) { & $Adapter.SetState $c $p.state }
+            $report.moves += @{ id = $c.id; from = $c.state; to = $p.state; shift = "follows work package #$($p.id)" }
+        }
+    }
+
     # 3. Watchdog and attention list.
     foreach ($item in @(& $Adapter.GetItems)) {
         $def = Get-StateDef $Config $item.state
         $since = Get-StateSince $item
         $waited = [math]::Round(($Now - $since.ToUniversalTime()).TotalHours, 1)
         if ($item.tags -contains $blocked) { $report.attention += @{ kind = 'blocked'; id = $item.id; state = $item.state; waitedHours = $waited } }
-        elseif ($def.kind -eq 'wait-martin' -or ((Test-IsParent $item) -and (Test-StateFlag $Config $item.state 'parentsSplit'))) { $report.attention += @{ kind = 'decision'; id = $item.id; state = $item.state; waitedHours = $waited } }
+        elseif ($def.kind -eq 'wait-martin' -or ((Test-IsParent $item) -and (Test-StateFlag $Config $item.state 'parentsSplit') -and -not (Test-OneSpec $Config))) { $report.attention += @{ kind = 'decision'; id = $item.id; state = $item.state; waitedHours = $waited } }
         foreach ($oq in @(Get-OpenQuestions (Get-ItemEvidence $item $Root))) { $report.attention += @{ kind = 'question'; id = $item.id; question = $oq.id; state = $item.state } }
-        if ($def.kind -eq 'work' -and $def.stuckAfterMinutes -and $item.tags -notcontains $blocked) {
+        # The options of a one-spec work package have no worker of their own: its worker is watched, not them.
+        if ($def.kind -eq 'work' -and $def.stuckAfterMinutes -and $item.tags -notcontains $blocked -and -not $grouped.ContainsKey("$($item.id)")) {
             $idle = ($Now - (Get-LastActivity $item $Root)).TotalMinutes
             if ($idle -gt $def.stuckAfterMinutes) {
                 $restarts = @(Get-ItemMoves $item | Where-Object { $_['restart'] }).Count

@@ -1,5 +1,5 @@
 {
-  "specRoot": "docs/specs",
+  "docsRoot": "docs/specs",
   "$comment": "The approved engineering Definition of Workflow (spec/definition-of-workflow-engineering.md) as data. A repo copies this to .specify/memory/workflow.json as a template. The four categories are the core: every repo has at least one state in each, and exactly one in Completed and one in Removed. The states are the repo's own: it may rename, remove or add them. A state flagged editsCode may change product code; a state flagged parentsSplit holds parents until Martin approves their split. WIP limits and stuckAfterMinutes are placeholders until Martin sets them.",
   "validatingBeforeMerge": true,
   "checkInMinutes": 30,
@@ -190,6 +190,11 @@
             "Feedback"
           ],
           "message": "Feedback needs a 'Feature changed' section: the existing feature it changes, and what changes"
+        },
+        {
+          "type": "section",
+          "name": "Permanent names",
+          "message": "the item needs a 'Permanent names' section: every name it creates that cannot easily be changed later (resource names, tables and columns, API routes, MCP tool names, package IDs, configuration keys, public URLs, issue types and fields), one line each with what it names and why, or 'None'"
         },
         {
           "type": "slice",

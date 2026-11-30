@@ -2,7 +2,7 @@
 $ErrorActionPreference = 'Stop'
 $rec = Join-Path $PSScriptRoot 'record.ps1'
 $root = 'docs/specs'
-if (Test-Path .specify/memory/workflow.json) { $c = Get-Content .specify/memory/workflow.json -Raw | ConvertFrom-Json; if ($c.PSObject.Properties['specRoot'] -and $c.specRoot) { $root = $c.specRoot.TrimEnd('/') } }
+if (Test-Path .specify/memory/workflow.json) { $c = Get-Content .specify/memory/workflow.json -Raw | ConvertFrom-Json; $dr = if ($c.PSObject.Properties['docsRoot'] -and $c.docsRoot) { $c.docsRoot } elseif ($c.PSObject.Properties['specRoot'] -and $c.specRoot) { $c.specRoot }; if ($dr) { $root = "$dr".TrimEnd('/') } }
 Import-Module (Join-Path $PSScriptRoot '..\workflow\Workflow.psm1') -Force
 $id = (Get-Content .specify/items/current.json -Raw | ConvertFrom-Json).number
 # The spec in the item's own folder (specs/<issue>-<name>/spec.md); else the newest spec under specs/.

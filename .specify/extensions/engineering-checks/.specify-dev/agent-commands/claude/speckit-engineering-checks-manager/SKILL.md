@@ -32,9 +32,15 @@ The pass prints a report:
 - **`stuck`**: an item with no movement past its hang time. Restart its worker once; if it is still stuck, bring it to Martin.
 - **`attention`**: what waits on Martin. Ask him, as QUESTIONs.
 
+After a pull request that changes the shared files merges, update the main checkout to origin/main before the next pass: the guard runs from it.
+
 Run a pass when Martin asks, when a worker reports or is blocked, and when an item changes on the board. Never more workers than the WIP limits allow: the pass enforces them; do not start workers it did not ask for.
 
 Every open pull request of a worker has Auto-fix on. If one is off, tell that worker to turn it on.
+
+## Keep watch
+
+Start every worker as your own linked session (`start_session`), so each turn it ends reaches you. While any item is In Progress, never end a turn without a wakeup scheduled for your next check-in (`checkInMinutes`); on each wakeup, check every worker as in Checking in. A worker found idle with work it can do is told to continue at once.
 
 ## Checking in
 
