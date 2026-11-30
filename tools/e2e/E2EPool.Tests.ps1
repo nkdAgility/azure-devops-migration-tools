@@ -811,7 +811,8 @@ Describe "Assert-E2EPoolOffProcess (#3362)" {
             Mock Start-Sleep {}
             Mock Get-E2EProcessId { "agile-id" }
             Mock Invoke-E2ERest { [pscustomobject]@{ value = @([pscustomobject]@{ name = "Bug" }, [pscustomobject]@{ name = "Task" }) } } -ParameterFilter { $Path -like "_apis/work/processes/*/workitemtypes" }
-            Mock Get-E2EWiql { @([pscustomobject]@{ id = 1 }, [pscustomobject]@{ id = 2 }) }
+            # Called with the project id (a GUID), as the pool does; a harness-name check on it would refuse it.
+            Mock Invoke-E2ERest { [pscustomobject]@{ workItems = @([pscustomobject]@{ id = 1 }, [pscustomobject]@{ id = 2 }) } } -ParameterFilter { $Path -like "*/_apis/wit/wiql*" -and $Method -eq "POST" }
         }
     }
 
@@ -823,7 +824,7 @@ Describe "Assert-E2EPoolOffProcess (#3362)" {
                 $t = if ($script:reads -lt 3) { "Old Bug" } else { "Bug" }
                 [pscustomobject]@{ value = @([pscustomobject]@{ fields = @{ 'System.WorkItemType' = $t } }, [pscustomobject]@{ fields = @{ 'System.WorkItemType' = "Task" } }) }
             } -ParameterFilter { $Path -like "_apis/wit/workitems?ids=*" }
-            { Assert-E2EPoolOffProcess "p1" "amte2e-agile" "org" } | Should -Not -Throw
+            { Assert-E2EPoolOffProcess "2f412c3a-ff84-4a15-a3af-57a032c071de" "amte2e-agile" "org" } | Should -Not -Throw
             $script:reads | Should -Be 3
         }
     }
@@ -836,7 +837,7 @@ Describe "Assert-E2EPoolOffProcess (#3362)" {
                 if ($script:reads -eq 1) { throw "VS402805: Cannot find work item type with reference name 'amte2e-x-process.Bug'" }
                 [pscustomobject]@{ value = @([pscustomobject]@{ fields = @{ 'System.WorkItemType' = "Bug" } }) }
             } -ParameterFilter { $Path -like "_apis/wit/workitems?ids=*" }
-            { Assert-E2EPoolOffProcess "p1" "amte2e-agile" "org" } | Should -Not -Throw
+            { Assert-E2EPoolOffProcess "2f412c3a-ff84-4a15-a3af-57a032c071de" "amte2e-agile" "org" } | Should -Not -Throw
             $script:reads | Should -Be 2
         }
     }
@@ -844,14 +845,14 @@ Describe "Assert-E2EPoolOffProcess (#3362)" {
     It "throws one line naming the project and the types left when they never move" {
         InModuleScope E2EAzDo {
             Mock Invoke-E2ERest { [pscustomobject]@{ value = @([pscustomobject]@{ fields = @{ 'System.WorkItemType' = "Old Bug" } }) } } -ParameterFilter { $Path -like "_apis/wit/workitems?ids=*" }
-            { Assert-E2EPoolOffProcess "p1" "amte2e-agile" "org" -Tries 3 } | Should -Throw "*p1*Old Bug*lease is kept*"
+            { Assert-E2EPoolOffProcess "2f412c3a-ff84-4a15-a3af-57a032c071de" "amte2e-agile" "org" -Tries 3 } | Should -Throw "*2f412c3a*Old Bug*lease is kept*"
         }
     }
 
     It "passes an outage on" {
         InModuleScope E2EAzDo {
             Mock Invoke-E2ERest { throw [E2EUnavailableException]::new("GET x returned HTTP 503 after 6 tries") } -ParameterFilter { $Path -like "_apis/wit/workitems?ids=*" }
-            { Assert-E2EPoolOffProcess "p1" "amte2e-agile" "org" } | Should -Throw "*HTTP 503*"
+            { Assert-E2EPoolOffProcess "2f412c3a-ff84-4a15-a3af-57a032c071de" "amte2e-agile" "org" } | Should -Throw "*HTTP 503*"
             Should -Invoke Invoke-E2ERest -Times 1 -ParameterFilter { $Path -like "_apis/wit/workitems?ids=*" }
         }
     }

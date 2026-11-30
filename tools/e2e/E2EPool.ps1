@@ -400,7 +400,8 @@ function Assert-E2EPoolOffProcess([string]$ProjectId, [string]$Process, [string]
     $left = @()
     for ($i = 0; ; $i++) {
         try {
-            $ids = @(Get-E2EWiql $ProjectId "SELECT [System.Id] FROM WorkItems WHERE [System.TeamProject] = @project" $Org | ForEach-Object id)
+            # By project id (Get-E2EWiql takes only harness names), and with no leftover filter: leftovers count too.
+            $ids = @((Invoke-E2ERest "$ProjectId/_apis/wit/wiql?`$top=20000" -Org $Org -Method POST -Body @{ query = "SELECT [System.Id] FROM WorkItems WHERE [System.TeamProject] = @project" }).workItems | ForEach-Object id)
             $types = @(for ($b = 0; $b -lt $ids.Count; $b += 200) {
                 $chunk = $ids[$b..([Math]::Min($b + 199, $ids.Count - 1))] -join ","
                 (Invoke-E2ERest "_apis/wit/workitems?ids=$chunk&fields=System.WorkItemType" -Org $Org).value | ForEach-Object { $_.fields.'System.WorkItemType' }
