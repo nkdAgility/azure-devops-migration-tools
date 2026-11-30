@@ -813,6 +813,16 @@ Describe "Assert-E2EPoolOffProcess (#3362)" {
             Mock Invoke-E2ERest { [pscustomobject]@{ value = @([pscustomobject]@{ name = "Bug" }, [pscustomobject]@{ name = "Task" }) } } -ParameterFilter { $Path -like "_apis/work/processes/*/workitemtypes" }
             # Called with the project id (a GUID), as the pool does; a harness-name check on it would refuse it.
             Mock Invoke-E2ERest { [pscustomobject]@{ workItems = @([pscustomobject]@{ id = 1 }, [pscustomobject]@{ id = 2 }) } } -ParameterFilter { $Path -like "*/_apis/wit/wiql*" -and $Method -eq "POST" }
+            Mock Invoke-E2ERest { [pscustomobject]@{ value = @(
+                [pscustomobject]@{ referenceName = "Microsoft.BugCategory"; workItemTypes = @([pscustomobject]@{ name = "Bug" }) },
+                [pscustomobject]@{ referenceName = "Microsoft.HiddenCategory"; workItemTypes = @([pscustomobject]@{ name = "Shared Steps" }, [pscustomobject]@{ name = "Shared Parameter" }) }) } } -ParameterFilter { $Path -like "*/_apis/wit/workitemtypecategories" }
+        }
+    }
+
+    It "counts the shared system types (Shared Steps, Shared Parameter) as on the process" {
+        InModuleScope E2EAzDo {
+            Mock Invoke-E2ERest { [pscustomobject]@{ value = @([pscustomobject]@{ fields = @{ 'System.WorkItemType' = "Shared Steps" } }, [pscustomobject]@{ fields = @{ 'System.WorkItemType' = "Shared Parameter" } }) } } -ParameterFilter { $Path -like "_apis/wit/workitems?ids=*" }
+            { Assert-E2EPoolOffProcess "2f412c3a-ff84-4a15-a3af-57a032c071de" "amte2e-agile" "org" -Tries 1 } | Should -Not -Throw
         }
     }
 

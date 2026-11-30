@@ -397,6 +397,11 @@ function Assert-E2EPoolOffProcess([string]$ProjectId, [string]$Process, [string]
     $typeId = Get-E2EProcessId $Process $Org
     if (-not $typeId) { throw "Process '$Process' not found in $Org." }
     $want = @((Invoke-E2ERest "_apis/work/processes/$typeId/workitemtypes" -Org $Org).value | ForEach-Object name)
+    # The process lists only the types it can customise. The system types every process shares (Shared Steps, Shared
+    # Parameter, Code Review, Feedback) are in the project's hidden category, so they count as on the process too.
+    $hidden = (Invoke-E2ERest "$ProjectId/_apis/wit/workitemtypecategories" -Org $Org).value |
+        Where-Object referenceName -eq 'Microsoft.HiddenCategory'
+    $want += @($hidden.workItemTypes | ForEach-Object name)
     $left = @()
     for ($i = 0; ; $i++) {
         try {
