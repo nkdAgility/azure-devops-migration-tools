@@ -446,6 +446,9 @@ function Request-E2EPoolProject {
             Clear-E2EPoolProject $c.Id $Org
             Switch-E2EPoolProcess $c.Id $Process $Org
             Rename-E2EPoolProject $c.Id $Name $Org
+            # The tool's work item store can trail a rename by more than fifteen minutes on one slot (#3366): a slot
+            # whose store does not list the new name in time fails here, so it is released and the next one taken.
+            Wait-E2EProjectInStore $Name $Org
             Set-E2EPoolLease $c.Id $Org -Renew
             return (Invoke-E2ERest "_apis/projects/$($c.Id)" -Org $Org) | Add-Member -NotePropertyName PoolSlot -NotePropertyValue $c.Slot -PassThru -Force
         }

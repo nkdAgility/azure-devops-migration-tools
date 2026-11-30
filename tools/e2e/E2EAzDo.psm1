@@ -199,14 +199,14 @@ function New-E2EProject {
 
 # The migration tool finds its project by name in the work item store (TfsWorkItemMigrationClient: Store.Projects),
 # which can still list the old name for a while after REST answers to the new one (#3351: "The configured project
-# does not exist in the collection"). First a WIQL query naming the project must be accepted ("not found in hierarchy"
-# until then). WIQL alone is not enough (#3366): the object model's project list can trail it by more than six
-# minutes, so the wait then asks the tool's own store, through StoreProbe, until it lists the name.
-function Wait-E2EProjectInHierarchy([string]$Name, [string]$Org, [int]$Tries = 40, [int]$WaitSeconds = 3, [int]$StoreTimeoutSeconds = 900, [int]$StoreWaitSeconds = 15) {
+# does not exist in the collection"). A WIQL query naming the project must be accepted ("not found in hierarchy"
+# until then). WIQL alone is not enough (#3366): the object model's project list can trail it by more than fifteen
+# minutes, so the pool's take also waits on the tool's own store (Wait-E2EProjectInStore, in Request-E2EPoolProject).
+function Wait-E2EProjectInHierarchy([string]$Name, [string]$Org, [int]$Tries = 40, [int]$WaitSeconds = 3) {
     for ($i = 1; ; $i++) {
         try {
             Invoke-E2ERest "_apis/wit/wiql?`$top=1" -Org $Org -Method POST -Body @{ query = "SELECT [System.Id] FROM WorkItems WHERE [System.TeamProject] = '$($Name.Replace("'", "''"))'" } | Out-Null
-            break
+            return
         }
         catch {
             Assert-E2EAvailable $_
@@ -214,19 +214,19 @@ function Wait-E2EProjectInHierarchy([string]$Name, [string]$Org, [int]$Tries = 4
             Start-Sleep -Seconds $WaitSeconds
         }
     }
-    Wait-E2EProjectInStore $Name $Org $StoreTimeoutSeconds $StoreWaitSeconds
 }
 
 # Waits until the migration tool's work item store lists $Name, each try a fresh StoreProbe process (so a stale
 # in-process cache never answers). A probe error (exit 2) is retried like "not listed"; the last answer is reported.
-function Wait-E2EProjectInStore([string]$Name, [string]$Org, [int]$TimeoutSeconds = 900, [int]$WaitSeconds = 15) {
+# The pool's take gives each slot $TimeoutSeconds (5 minutes) and, on a timeout, releases it and takes the next.
+function Wait-E2EProjectInStore([string]$Name, [string]$Org, [int]$TimeoutSeconds = 300, [int]$WaitSeconds = 15) {
     Write-Host "Waiting for the work item store in $Org to list $Name (up to $TimeoutSeconds seconds)."
     $start = Get-Date
     for ($i = 1; ; $i++) {
         $r = Invoke-E2EStoreProbe $Name $Org
         if ($r.ExitCode -eq 0) { Write-Host "The work item store in $Org lists $Name (try $i, $([int]((Get-Date) - $start).TotalSeconds) s)."; return }
         if (((Get-Date) - $start).TotalSeconds -ge $TimeoutSeconds) {
-            throw "Project $Org/$Name answers to WIQL, but the work item store still did not list it after $TimeoutSeconds seconds, so a migration would not find it. Last probe (exit $($r.ExitCode)): $($r.Output)"
+            throw "The work item store in $Org still did not list $Name after $TimeoutSeconds seconds, so a migration would not find it. Last probe (exit $($r.ExitCode)): $($r.Output)"
         }
         Start-Sleep -Seconds $WaitSeconds
     }
