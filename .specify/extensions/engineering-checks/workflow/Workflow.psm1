@@ -538,13 +538,22 @@ function Get-SkillText([string]$Extension, [string]$CommandFile) {
     "---`nname: $name`ndescription: $desc`ncompatibility: Requires spec-kit project structure with .specify/ directory`nmetadata:`n  author: nkdAgility`n  source: ${Extension}:commands/$(Split-Path $CommandFile -Leaf)`n---`n" + $m.Groups[2].Value
 }
 
+function Resolve-SkillsFolder([string]$Path) {
+    # A skills folder may be a link (the Hub's .claude/skills points at platform/capabilities/skills). Its target is
+    # resolved against the link's own folder, not the current directory, so files under it can be read.
+    $i = Get-Item $Path -Force -ErrorAction SilentlyContinue
+    if (-not $i -or -not $i.LinkType -or -not $i.Target) { return $Path }
+    $t = "$(@($i.Target)[0])"
+    if ([IO.Path]::IsPathRooted($t)) { $t } else { [IO.Path]::GetFullPath((Join-Path (Split-Path $Path -Parent) $t)) }
+}
+
 function Get-SkillCopies([string]$Target, [string]$Extension, [string]$Name) {
     # Every generated copy of one skill in a target repo: the extension's .specify-dev/agent-commands/<agent>/ copy,
     # and each agent's own skills folder (a dot folder at the repo root). Copies that are links are left out.
     $found = @(Get-ChildItem (Join-Path $Target ".specify/extensions/$Extension/.specify-dev/agent-commands") -Directory -ErrorAction SilentlyContinue |
         ForEach-Object { Join-Path $_.FullName "$Name/SKILL.md" })
     $found += @(Get-ChildItem $Target -Directory -Force -Filter '.*' -ErrorAction SilentlyContinue |
-        ForEach-Object { Join-Path $_.FullName "skills/$Name/SKILL.md" })
+        ForEach-Object { Join-Path (Resolve-SkillsFolder (Join-Path $_.FullName 'skills')) "$Name/SKILL.md" })
     @($found | Where-Object { (Test-Path $_) -and -not (((Get-Content $_ -Raw) -replace "`r`n", "`n") -match '^\.\./') })
 }
 
@@ -930,7 +939,10 @@ function Invoke-AdoptionApply {
     param($Config, $Adapter, [object[]]$Plan, [string]$Root = '.')
     foreach ($p in $Plan) {
         $item = & $Adapter.GetItem $p.id
-        if ($item.state -ne $p.new) {
+        # A new issue reads as its category's first state from the built-in Status before its state field is set,
+        # so an item whose state field is empty is set even when it already reads as the planned state.
+        $unset = $item -is [System.Collections.IDictionary] -and $item.Contains('stateSet') -and -not $item['stateSet']
+        if ($item.state -ne $p.new -or $unset) {
             $rec = [ordered]@{ from = $item.state; to = $p.new; shift = 'Adopted'; at = (Get-Date).ToUniversalTime().ToString('o'); reason = "adopted from $(if ($p.old) { $p.old } else { 'no old state' })" }
             & $Adapter.SetState $item $p.new
             Add-StoredMove $item.id $rec
@@ -1093,4 +1105,4 @@ function Format-AttentionList($Report) {
 
 Export-ModuleMember -Function Get-TopicBranch, Get-SupportedState, Get-AdoptionPlan, Format-AdoptionPlan, Invoke-AdoptionApply, Test-IsParent, Get-ItemOrder, Get-WorkflowConfig, Get-WorkflowConfigProblem, Get-OperatorOnlyMatch, Get-StateIndex, Get-PullOrder, Get-SharedDriftAt, Get-SliceLayers, Get-SliceProblem, Get-CategoryState, Get-EntryState, Test-StateFlag, Test-IsFinished, Get-StateDef, New-FileBoardAdapter, New-GitHubBoardAdapter, Get-BoardAdapter,
     Get-ItemEvidence, Get-Section, Get-ItemMoves, Get-StateSince, Test-Check, Test-Move, Move-WorkItem, Invoke-WorkflowManager, Format-AttentionList, Get-OpenQuestions, Sync-ItemWatch,
-    Get-SpecAgreed, Get-SpecApprovalProblem, Resolve-SpecPath, Get-SharedSource, Get-RetroNote, Get-TextHash, Test-TextHash, Get-ItemFolder, Get-ItemRecordPath, New-ItemFolder, Get-ItemDocsMode, Get-ArtifactName, Get-ItemArtifacts, Get-ItemArtifactText, Get-ItemArtifactVersions, Get-ItemDocFiles, Publish-ItemDocs, Get-ItemDocsDrift, Restore-ItemDocs, Get-ItemRoot, Get-StoredWorktree, Set-StoredWorktree, Get-FrontMatter, Get-OutcomeProblem, Get-SkillText, Get-SkillCopies, Get-SharedDrift
+    Get-SpecAgreed, Get-SpecApprovalProblem, Resolve-SpecPath, Get-SharedSource, Get-RetroNote, Get-TextHash, Test-TextHash, Get-ItemFolder, Get-ItemRecordPath, New-ItemFolder, Get-ItemDocsMode, Get-ArtifactName, Get-ItemArtifacts, Get-ItemArtifactText, Get-ItemArtifactVersions, Get-ItemDocFiles, Publish-ItemDocs, Get-ItemDocsDrift, Restore-ItemDocs, Get-ItemDocsRepoArgs, Get-LastActivity, Get-StoredWkr, Get-ItemRoot, Get-StoredWorktree, Set-StoredWorktree, Get-FrontMatter, Get-OutcomeProblem, Get-SkillText, Get-SkillCopies, Resolve-SkillsFolder, Get-SharedDrift

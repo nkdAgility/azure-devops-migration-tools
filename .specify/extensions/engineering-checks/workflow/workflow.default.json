@@ -48,7 +48,7 @@
       "stuckAfterMinutes": 240
     },
     {
-      "name": "Ready to specify",
+      "name": "Refined",
       "parentsSplit": true,
       "category": "Proposed",
       "kind": "wait",
@@ -63,7 +63,7 @@
       "stuckAfterMinutes": 240
     },
     {
-      "name": "Ready to build",
+      "name": "Specified",
       "category": "In Progress",
       "kind": "wait-martin",
       "wipLimit": null,
@@ -119,9 +119,9 @@
     "Proposed",
     "Approved",
     "Refining",
-    "Ready to specify",
+    "Refined",
     "Specifying",
-    "Ready to build",
+    "Specified",
     "Building",
     "Validating",
     "In review",
@@ -131,9 +131,9 @@
     "Proposed",
     "Approved",
     "Refining",
-    "Ready to specify",
+    "Refined",
     "Specifying",
-    "Ready to build",
+    "Specified",
     "Building",
     "In review",
     "Validating",
@@ -154,7 +154,7 @@
         }
       ]
     },
-    "Refining>Ready to specify": {
+    "Refining>Refined": {
       "name": "Understood",
       "checks": [
         {
@@ -203,7 +203,7 @@
         },
         {
           "type": "pattern",
-          "pattern": "(?m)^WP approved:\\s*\\S",
+          "pattern": "(?m)^WP approved:[ \\t]*\\S",
           "message": "no 'WP approved:' line with Martin's words approving the WP as written"
         },
         {
@@ -218,7 +218,7 @@
         }
       ]
     },
-    "Ready to specify>Specifying": {
+    "Refined>Specifying": {
       "name": "Pulled",
       "records": "started",
       "checks": [
@@ -228,8 +228,8 @@
         }
       ]
     },
-    "Specifying>Ready to build": {
-      "name": "Ready to build",
+    "Specifying>Specified": {
+      "name": "Specified",
       "checks": [
         {
           "type": "section",
@@ -310,7 +310,7 @@
         }
       ]
     },
-    "Ready to build>Building": {
+    "Specified>Building": {
       "name": "Ready",
       "checks": [
         {
@@ -480,7 +480,7 @@
         }
       ]
     },
-    "Ready to specify>Delivering": {
+    "Refined>Delivering": {
       "name": "SplitApproved",
       "records": "started",
       "checks": [
@@ -519,7 +519,7 @@
     "Proposed",
     "Approved",
     "Refining",
-    "Ready to specify",
+    "Refined",
     "Delivering",
     "Closed"
   ],
