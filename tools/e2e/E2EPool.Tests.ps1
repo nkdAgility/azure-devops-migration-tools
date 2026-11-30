@@ -720,8 +720,65 @@ Describe "a renamed project is ready only when the work item store knows its nam
             $script:n = 0
             Mock Start-Sleep {}
             Mock Invoke-E2ERest { $script:n++; if ($script:n -lt 3) { throw "The project specified is not found in hierarchy." }; [pscustomobject]@{ workItems = @() } } -ParameterFilter { $Path -like "_apis/wit/wiql*" }
+            Mock Invoke-E2EStoreProbe { [pscustomobject]@{ ExitCode = 0; Output = "listed" } }
             { Wait-E2EProjectInHierarchy "amte2e-x-tgt" "o" } | Should -Not -Throw
             $script:n | Should -Be 3
+        }
+    }
+
+    It "after WIQL passes, returns once the work item store lists the name (#3366)" {
+        InModuleScope E2EAzDo {
+            Mock Start-Sleep {}; Mock Write-Host {}
+            Mock Invoke-E2ERest { [pscustomobject]@{ workItems = @() } } -ParameterFilter { $Path -like "_apis/wit/wiql*" }
+            Mock Invoke-E2EStoreProbe { [pscustomobject]@{ ExitCode = 0; Output = "listed" } }
+            { Wait-E2EProjectInHierarchy "amte2e-x-tgt" "o" } | Should -Not -Throw
+            Should -Invoke Invoke-E2EStoreProbe -Times 1 -Exactly -ParameterFilter { $Name -eq "amte2e-x-tgt" -and $Org -eq "o" }
+        }
+    }
+
+    It "asks the store again while it does not list the name, and retries a probe error (#3366)" {
+        InModuleScope E2EAzDo {
+            $script:p = 0
+            Mock Start-Sleep {}; Mock Write-Host {}
+            Mock Invoke-E2ERest { [pscustomobject]@{ workItems = @() } } -ParameterFilter { $Path -like "_apis/wit/wiql*" }
+            Mock Invoke-E2EStoreProbe { $script:p++; [pscustomobject]@{ ExitCode = @(3, 2, 3, 0)[$script:p - 1]; Output = "x" } }
+            { Wait-E2EProjectInHierarchy "amte2e-x-tgt" "o" } | Should -Not -Throw
+            $script:p | Should -Be 4
+        }
+    }
+
+    It "fails with the store's last answer when it never lists the name (#3366)" {
+        InModuleScope E2EAzDo {
+            Mock Start-Sleep {}; Mock Write-Host {}
+            Mock Invoke-E2ERest { [pscustomobject]@{ workItems = @() } } -ParameterFilter { $Path -like "_apis/wit/wiql*" }
+            Mock Invoke-E2EStoreProbe { [pscustomobject]@{ ExitCode = 3; Output = "It lists: amte2e-pool-01" } }
+            { Wait-E2EProjectInHierarchy "amte2e-x-tgt" "o" -StoreTimeoutSeconds 0 } | Should -Throw "Project o/amte2e-x-tgt answers to WIQL, but the work item store still did not list it after 0 seconds*Last probe (exit 3): It lists: amte2e-pool-01"
+        }
+    }
+
+    It "reports a probe that keeps erroring (#3366)" {
+        InModuleScope E2EAzDo {
+            Mock Start-Sleep {}; Mock Write-Host {}
+            Mock Invoke-E2ERest { [pscustomobject]@{ workItems = @() } } -ParameterFilter { $Path -like "_apis/wit/wiql*" }
+            Mock Invoke-E2EStoreProbe { [pscustomobject]@{ ExitCode = 2; Output = "StoreProbe failed: x" } }
+            { Wait-E2EProjectInHierarchy "amte2e-x-tgt" "o" -StoreTimeoutSeconds 0 } | Should -Throw "*Last probe (exit 2): StoreProbe failed: x"
+        }
+    }
+
+    It "never asks the store before WIQL passes (#3366)" {
+        InModuleScope E2EAzDo {
+            Mock Start-Sleep {}
+            Mock Invoke-E2ERest { throw "The project specified is not found in hierarchy." } -ParameterFilter { $Path -like "_apis/wit/wiql*" }
+            Mock Invoke-E2EStoreProbe { [pscustomobject]@{ ExitCode = 0; Output = "listed" } }
+            { Wait-E2EProjectInHierarchy "amte2e-x-tgt" "o" -Tries 2 } | Should -Throw
+            Should -Invoke Invoke-E2EStoreProbe -Times 0 -Exactly
+        }
+    }
+
+    It "refuses to probe an organisation that is not a test organisation (#3366)" {
+        InModuleScope E2EAzDo {
+            Mock Get-E2EStoreProbePath { "x.exe" }
+            { Invoke-E2EStoreProbe "amte2e-x" "contoso" } | Should -Throw "Organisation 'contoso' is not a test organisation."
         }
     }
 
@@ -790,6 +847,7 @@ Describe "WIQL queries are reads (#3351, CodeRabbit review)" {
             $script:Headers = @{ Authorization = "x" }; $script:n = 0
             Mock Start-Sleep {}
             Mock Invoke-RestMethod { $script:n++; if ($script:n -lt 2) { "<html>busy</html>" } else { [pscustomobject]@{ workItems = @() } } }
+            Mock Invoke-E2EStoreProbe { [pscustomobject]@{ ExitCode = 0; Output = "listed" } }
             { Wait-E2EProjectInHierarchy "amte2e-x-tgt" "nkdagility-adomt-target" } | Should -Not -Throw
             Should -Invoke Invoke-RestMethod -Times 2 -Exactly
         }
