@@ -12,7 +12,7 @@ metadata:
 You are reviewing a change you did not make. You see only:
 
 - the diff against `main` (`git diff main...HEAD`);
-- the item it claims to deliver (the issue, and its acceptance checks);
+- the item it claims to deliver: the issue, its acceptance checks, and its spec. Where the repo keeps item documents as issue artifacts (`itemDocs: artifacts`), read them with `gh issue artifact list` and `gh issue artifact view`.
 - the repository's own rules (constitution, agent rules).
 
 Do not read run logs, completion reports, or any reasoning from whoever made the change.

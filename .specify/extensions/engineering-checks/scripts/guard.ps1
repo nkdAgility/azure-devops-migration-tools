@@ -124,7 +124,13 @@ function Get-Scope([string]$Root) {
     $folder = Get-ChildItem (Join-Path $Root 'specs') -Directory -Filter "$id-*" -ErrorAction SilentlyContinue | Select-Object -First 1
     $wkrRel = if ($folder) { "specs/$($folder.Name)/item.md" } else { ".specify/wkr/$id.md" }
     $wkr = Join-Path $Root $wkrRel
-    if (-not (Test-Path $wkr)) { return $null }
+    if (-not (Test-Path $wkr)) {
+        # Where the record is kept as issue artifacts, a worktree without its local copy has a scope it cannot see:
+        # that is not "no opinion". restore-item-docs.ps1 brings the copy back.
+        $wfp = Join-Path $Root '.specify/memory/workflow.json'
+        if ((Test-Path $wfp) -and "$((Get-Content $wfp -Raw | ConvertFrom-Json).itemDocs)" -eq 'artifacts') { return @{ id = $id; missing = $true } }
+        return $null
+    }
     $lines = [IO.File]::ReadAllLines($wkr)
     $start = [array]::IndexOf(($lines | ForEach-Object { $_.Trim() }), '---')
     if ($start -lt 0) { return $null }
@@ -224,7 +230,14 @@ function Get-ShellWriteTargets([string]$Command) {
             if ($toks[$i] -eq 'sed' -and ($toks -contains '-i')) { $v = & $resolve $toks[-1]; if (-not (& $notPath $v)) { $t.Add($v) } }
         }
     }
-    , $t
+    # Environment variables in a path ($env:TEMP, ${env:TEMP}, %TEMP%, $HOME, ~) are expanded here, for every caller,
+    # so a file the command writes outside the repo (a folder in the temp folder, say) is not taken for one inside it.
+    $x = [Collections.Generic.List[string]]::new()
+    foreach ($p in $t) {
+        $p = [regex]::Replace($p, '\$\{?env:(\w+)\}?|%(\w+)%', { param($v) $n = if ($v.Groups[1].Success) { $v.Groups[1].Value } else { $v.Groups[2].Value }; $e = [Environment]::GetEnvironmentVariable($n); if ($null -ne $e) { $e } else { $v.Value } })
+        $x.Add([regex]::Replace($p, '^(\$HOME|~)(?=[\\/]|$)', { param($v) $HOME }))
+    }
+    , $x
 }
 # Draft until ready: a pull request is marked ready only through pr-ready.ps1, is always opened as a draft,
 # and is marked draft before any edit on its branch. This runs before the scope check below, so an edit that is
@@ -369,13 +382,12 @@ if ($scope) {
     if ($call.tool_name -match '^(Write|Edit|MultiEdit|NotebookEdit)$') { $targets = @(if ($inputs.file_path) { [string]$inputs.file_path } elseif ($inputs.notebook_path) { [string]$inputs.notebook_path }) }
     elseif ($isShell) { $targets = @(Get-ShellWriteTargets $cmd) }
     $rootFull = [IO.Path]::GetFullPath($scopeRoot).TrimEnd('\', '/') + [IO.Path]::DirectorySeparatorChar
+    $restore = "#$($scope.id)'s record is kept on its issue and there is no local copy here, so its scope cannot be checked. Run .specify/extensions/engineering-checks/scripts/restore-item-docs.ps1 first."
+    $buildCmd = '(?i)\bdotnet\s+(build|test|run|publish|pack)\b|\bmsbuild\b|\bproof\.ps1\b|\bInvoke-MigrationE2E\.ps1\b|\bInvoke-Pester\b|\bnpm\s+(run|test)\b|\bBuild\.ps1\b'
+    if ($scope.missing -and $isShell -and $cmd -match $buildCmd) { Write-Ask $restore }
     foreach ($target in $targets) {
         if (-not $target) { continue }
-        # Environment variables in a path ($env:TEMP, ${env:TEMP}, %TEMP%, $HOME, ~) are expanded first, so a file the
-        # command writes outside the repo (a log in the temp folder, say) is not taken for a file inside it.
-        $target = [regex]::Replace($target, '\$\{?env:(\w+)\}?|%(\w+)%', { param($v) $n = if ($v.Groups[1].Success) { $v.Groups[1].Value } else { $v.Groups[2].Value }; $e = [Environment]::GetEnvironmentVariable($n); if ($null -ne $e) { $e } else { $v.Value } })
-        $target = [regex]::Replace($target, '^(\$HOME|~)(?=[\\/]|$)', { param($v) $HOME })
-        $abs =if ([IO.Path]::IsPathRooted($target)) { $target } else { Join-Path "$($call.cwd)" $target }
+        $abs = if ([IO.Path]::IsPathRooted($target)) { $target } else { Join-Path "$($call.cwd)" $target }
         $full = [IO.Path]::GetFullPath($abs)
         if (-not $full.StartsWith($rootFull, [StringComparison]::OrdinalIgnoreCase)) { continue }
         $rel = $full.Substring($rootFull.Length).Replace('\', '/')
@@ -385,10 +397,10 @@ if ($scope) {
         # idea assessments, working spec folders, and Spec Kit's pointer to the current feature (.specify/feature.json).
         $own = $rel -match '^/?(\.specify/(wkr|items|reviews|bugs|assessments)/|specs/|\.specify/feature\.json$)'
         # So are the docs of the systems its paths touch, which it must update.
+        if (-not $own -and $scope.missing) { Write-Ask "$rel cannot be checked against the paths. $restore" }
         if (-not $own -and ($scope.docs | Where-Object { $rel -match (ConvertTo-GlobRegex $_) })) { $own = $true }
         if (-not $own -and -not ($scope.paths | Where-Object { $rel -match (ConvertTo-GlobRegex $_) })) { Write-Ask "$rel is not in the paths. $outside$how" }
     }
-    $buildCmd = '(?i)\bdotnet\s+(build|test|run|publish|pack)\b|\bmsbuild\b|\bproof\.ps1\b|\bInvoke-MigrationE2E\.ps1\b|\bInvoke-Pester\b|\bnpm\s+(run|test)\b|\bBuild\.ps1\b'
     if ($isShell -and $cmd -match $buildCmd) {
         $touchesProduct = $scope.paths | Where-Object { $g = $_; $scope.product | Where-Object { Test-GlobsOverlap $g $_ } }
         if (-not $touchesProduct) { Write-Ask "A build, test or end-to-end run, but the paths include no product code ($($scope.product -join ', ')). $outside$how" }

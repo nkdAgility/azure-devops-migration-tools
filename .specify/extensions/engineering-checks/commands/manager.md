@@ -42,7 +42,7 @@ Check each answer against the board and the item's evidence. A broken rule goes 
 
 ## Status
 
-When Martin asks for status, run `status.ps1` and show its report. Then check each WKR's row against its session: read its recent turns (`list_events`) and add its state (working, waiting on Martin with the QUESTION, waiting on CI, or stuck past checkInMinutes). Message a WKR only when its turns do not settle it. Where a WKR's own account disagrees with the facts, say so in its row.
+When Martin asks for status, run `status.ps1` and show its report. Then check each WKR's row against its session: read its recent turns (`list_events`) and add its state (working, waiting on Martin with the QUESTION, waiting on CI, or stuck past checkInMinutes). Message a WKR only when its turns do not settle it. Where a WKR's own account disagrees with the facts, say so in its row. Never show the report with a `(not checked)` row: check that WKR first.
 
 ## New work from Martin
 

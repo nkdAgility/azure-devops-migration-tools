@@ -323,6 +323,31 @@ function Get-ItemDocsDrift([string]$Root = '.', $Id) {
     } finally { Pop-Location }
 }
 
+function Restore-ItemDocs([string]$Root = '.', $Id, [string]$Title) {
+    # In "artifacts" mode, writes each artifact on the item's issue into the local working copy (a new worktree has
+    # none, since the folder is never in git). A local file that differs is left alone and reported, never overwritten.
+    # Returns @{ restored; kept }.
+    $res = @{ restored = @(); kept = @() }
+    if ((Get-ItemDocsMode $Root) -ne 'artifacts') { return $res }
+    $arts = @(Get-ItemArtifacts $Root $Id)
+    if (-not $arts.Count) { return $res }
+    $folder = New-ItemFolder $Root $Id $Title
+    $placeholder = "# #$Id $Title"
+    foreach ($a in $arts) {
+        $text = ConvertTo-DocText (Get-ItemArtifactText $Root $Id $a.name)
+        $path = Join-Path $folder $a.name
+        if (Test-Path $path) {
+            $cur = ConvertTo-DocText ([IO.File]::ReadAllText($path))
+            if ($cur -eq $text) { continue }
+            # The record New-ItemFolder just wrote is a placeholder, not work: the issue's copy replaces it.
+            if ($cur -ne $placeholder) { $res.kept += $a.name; continue }
+        }
+        [IO.File]::WriteAllText($path, $text + "`n")
+        $res.restored += $a.name
+    }
+    $res
+}
+
 function New-ItemFolder([string]$Root = '.', $Id, [string]$Title) {
     # Creates specs/<issue>-<name>/ with item.md, the name taken from the issue's title. Returns the folder.
     $existing = Get-ItemFolder $Root $Id
@@ -1041,4 +1066,4 @@ function Format-AttentionList($Report) {
 
 Export-ModuleMember -Function Get-TopicBranch, Get-SupportedState, Get-AdoptionPlan, Format-AdoptionPlan, Invoke-AdoptionApply, Test-IsParent, Get-ItemOrder, Get-WorkflowConfig, Get-WorkflowConfigProblem, Get-OperatorOnlyMatch, Get-StateIndex, Get-PullOrder, Get-SharedDriftAt, Get-SliceLayers, Get-SliceProblem, Get-CategoryState, Get-EntryState, Test-StateFlag, Test-IsFinished, Get-StateDef, New-FileBoardAdapter, New-GitHubBoardAdapter, Get-BoardAdapter,
     Get-ItemEvidence, Get-Section, Get-ItemMoves, Get-StateSince, Test-Check, Test-Move, Move-WorkItem, Invoke-WorkflowManager, Format-AttentionList, Get-OpenQuestions, Sync-ItemWatch,
-    Get-SpecAgreed, Get-SpecApprovalProblem, Resolve-SpecPath, Get-SharedSource, Get-RetroNote, Get-TextHash, Test-TextHash, Get-ItemFolder, Get-ItemRecordPath, New-ItemFolder, Get-ItemDocsMode, Get-ArtifactName, Get-ItemArtifacts, Get-ItemArtifactText, Get-ItemArtifactVersions, Get-ItemDocFiles, Publish-ItemDocs, Get-ItemDocsDrift, Get-ItemRoot, Get-StoredWorktree, Set-StoredWorktree, Get-FrontMatter, Get-OutcomeProblem, Get-SkillText, Get-SkillCopies, Get-SharedDrift
+    Get-SpecAgreed, Get-SpecApprovalProblem, Resolve-SpecPath, Get-SharedSource, Get-RetroNote, Get-TextHash, Test-TextHash, Get-ItemFolder, Get-ItemRecordPath, New-ItemFolder, Get-ItemDocsMode, Get-ArtifactName, Get-ItemArtifacts, Get-ItemArtifactText, Get-ItemArtifactVersions, Get-ItemDocFiles, Publish-ItemDocs, Get-ItemDocsDrift, Restore-ItemDocs, Get-ItemRoot, Get-StoredWorktree, Set-StoredWorktree, Get-FrontMatter, Get-OutcomeProblem, Get-SkillText, Get-SkillCopies, Get-SharedDrift
