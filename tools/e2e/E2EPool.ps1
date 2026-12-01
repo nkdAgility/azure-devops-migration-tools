@@ -356,6 +356,11 @@ function Clear-E2EPoolProject([string]$ProjectId, [string]$Org) {
         # A deleted repo can stay in the listing for a moment; wait until only the new one is there.
         for ($i = 0; $i -lt 20 -and @(Get-E2EList "$pr/_apis/git/repositories" $Org).Count -gt 1; $i++) { Start-Sleep -Seconds 3 }
     }
+    # The project is never renamed (#3366), so the one repo takes the project's name here; seeds find it by that name.
+    $repos = @(Get-E2EList "$pr/_apis/git/repositories" $Org)
+    if ($repos.Count -eq 1 -and $repos[0].name -ne $p.name) {
+        Invoke-E2EStep { Invoke-E2ERest "$pr/_apis/git/repositories/$($repos[0].id)" -Org $Org -Method PATCH -Body @{ name = $p.name } } "repo rename $($repos[0].name)" $e
+    }
     foreach ($x in Get-E2EList "$pr/_apis/git/recycleBin/repositories" $Org) { Invoke-E2EStep { Invoke-E2ERest "$pr/_apis/git/recycleBin/repositories/$($x.id)" -Org $Org -Method DELETE } "recycled repo $($x.name)" $e }
 
     if ($e.Count) { throw "Could not clear $Org/$($p.name):`n  " + ($e -join "`n  ") }

@@ -362,6 +362,21 @@ Describe "clearing work items" {
         }
     }
 
+    It "names the project's one repo after the project, since the project is never renamed (#3366)" {
+        InModuleScope E2EAzDo {
+            Mock Assert-E2EPoolLeaseHeld {}
+            Mock Get-E2EProjectWorkItemIds { @() }
+            Mock Get-E2EChildNodes { @{ Root = @{ id = 1 }; Children = @() } }
+            Mock Get-E2EDashboards { @() }
+            Mock Get-E2EQueryItems { @() }
+            Mock Test-E2EPoolClear { @() }
+            Mock Get-E2EList { if ($Path -eq "pid/_apis/git/repositories") { @([pscustomobject]@{ id = "r1"; name = "amte2e-pool-new-abc123" }) } else { @() } }
+            Mock Invoke-E2ERest { if ($Path -eq "_apis/projects/pid") { [pscustomobject]@{ id = "pid"; name = "amte2e-pool-07"; defaultTeam = @{ id = "t" } } } }
+            Clear-E2EPoolProject "pid" "o"
+            Should -Invoke Invoke-E2ERest -Times 1 -Exactly -ParameterFilter { $Path -eq "pid/_apis/git/repositories/r1" -and $Method -eq "PATCH" -and $Body.name -eq "amte2e-pool-07" }
+        }
+    }
+
     It "leaves leftovers out of queries" {
         Get-E2EPoolLeftoverFilter | Should -Be "NOT ([System.Title] = 'amte2e-pool leftover' AND [System.WorkItemType] IN ('Shared Steps','Shared Parameter'))"
     }
