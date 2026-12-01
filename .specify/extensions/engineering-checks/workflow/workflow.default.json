@@ -232,6 +232,11 @@
       "name": "Specified",
       "checks": [
         {
+          "type": "slice",
+          "name": "Vertical slice",
+          "message": "a step in 'Vertical slice' is not a vertical slice: <step>: <the layer missing or empty>. Every step says where a user sees or uses the result (Shows:) and names each of the repo's layers (sliceLayers, if it sets them) or 'not needed: <reason>'."
+        },
+        {
           "type": "section",
           "name": "Outcome checks",
           "message": "no 'Outcome checks' section (system, command and pass for each)"
