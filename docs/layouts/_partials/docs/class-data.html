@@ -9,7 +9,7 @@
   {{ $pathParts := split $cleanPath "." }}
 
   {{/* Navigate through the nested data structure */}}
-  {{ $data = index .Site.Data $cleanPath }}
+  {{ $data = index hugo.Data $cleanPath }}
 {{ end }}
 
 {{ if $data }}
