@@ -23,8 +23,8 @@
               {{/* Page title */}}
               <div class="docs-header mb-4">
                 <h1 class="docs-title">{{ .Title }}</h1>
-                {{ if .Params.description }}
-                  <p class="docs-description text-muted">{{ .Params.description | markdownify }}</p>
+                {{ if .Description }}
+                  <p class="docs-description text-muted">{{ .Description | markdownify }}</p>
                 {{ end }}
               </div>
 
