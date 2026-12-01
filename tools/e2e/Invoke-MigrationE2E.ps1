@@ -69,10 +69,12 @@ foreach ($name in $endpointNames) {
     if (-not (Get-E2EProjectOrNull $endpoint.Project $org)) { $labels[$endpoint.Project] = $org }
 }
 if ($labels.Count) {
-    $resolved = Resolve-E2EPoolName -Labels @($labels.Keys) -Org @($labels.Values | Sort-Object -Unique)
+    $text = Get-Content $configPath -Raw
+    # Other projects a config names only in maps (a seed's second source project, such as amte2e-fields-old) are labels too.
+    $named = @([regex]::Matches($text, 'amte2e-[A-Za-z0-9-]*[A-Za-z0-9]') | ForEach-Object Value | Sort-Object -Unique | Where-Object { -not $labels.Contains($_) })
+    $resolved = Resolve-E2EPoolName -Labels (@($labels.Keys) + $named)
     $missing = @($labels.Keys | Where-Object { -not $resolved.Contains($_) })
     if ($missing) { throw "Project(s) $($missing -join ', ') named in $configPath do not exist and no pool project is held under that label. Run the scenario's seed first." }
-    $text = Get-Content $configPath -Raw
     foreach ($l in ($resolved.Keys | Sort-Object Length -Descending)) { $text = $text.Replace($l, $resolved[$l].Name); Write-Host "Project $l is pool project $($resolved[$l].Org)/$($resolved[$l].Name)." }
     $configPath = Join-Path ([IO.Path]::GetTempPath()) ("amt-e2e-config-" + [Guid]::NewGuid().ToString("N").Substring(0, 8) + ".json")
     $text | Set-Content $configPath -Encoding utf8
