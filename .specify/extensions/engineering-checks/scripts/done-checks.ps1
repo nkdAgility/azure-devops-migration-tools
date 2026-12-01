@@ -37,10 +37,33 @@ if (-not $touchesProduct) {
     exit 0
 }
 
-foreach ($k in 'build','test','proof') {
-    if (-not $cfg.$k) { Write-Error "done-checks.json has no '$k' command."; exit 1 }
-    "== ${k}: $($cfg.$k)"
-    pwsh -NoProfile -Command $cfg.$k
-    if ($LASTEXITCODE -ne 0) { Write-Error "$k failed."; exit 1 }
+# One full run per commit. A clean worktree's commit that has already passed is not run again, and a run already
+# going on the same commit (advance.ps1's, say, when open-pr.ps1 calls pr-ready.ps1) is waited for, not repeated,
+# so the proof never runs twice at once on the same commit. Uncommitted changes always get a fresh run.
+$head = (git rev-parse HEAD).Trim()
+$clean = -not ((git status --porcelain) -join '')
+$state = (git rev-parse --git-path 'nkda-done-checks').Trim()
+New-Item -ItemType Directory -Force $state | Out-Null
+$passFile = Join-Path $state "$head.passed"
+$lockFile = Join-Path $state "$head.lock"
+if ($clean) {
+    while (Test-Path $lockFile) {
+        $owner = Get-Content $lockFile -Raw -ErrorAction SilentlyContinue
+        if (-not ($owner -and (Get-Process -Id ([int]$owner) -ErrorAction SilentlyContinue))) { Remove-Item $lockFile -Force -ErrorAction SilentlyContinue; break }
+        "== a full run on $($head.Substring(0, 7)) is already going (process $owner): waiting for it rather than starting a second one"
+        Start-Sleep -Seconds 30
+    }
+    if (Test-Path $passFile) { "== build, test and proof already passed on $($head.Substring(0, 7)): not run again"; exit 0 }
+    try { [IO.File]::WriteAllText($lockFile, "$PID") } catch { }
 }
-exit 0
+try {
+    foreach ($k in 'build','test','proof') {
+        if (-not $cfg.$k) { Write-Error "done-checks.json has no '$k' command."; exit 1 }
+        "== ${k}: $($cfg.$k)"
+        pwsh -NoProfile -Command $cfg.$k
+        if ($LASTEXITCODE -ne 0) { Write-Error "$k failed."; exit 1 }
+    }
+    if ($clean) { Set-Content $passFile (Get-Date).ToUniversalTime().ToString('o') }
+    exit 0
+}
+finally { if ($clean) { Remove-Item $lockFile -Force -ErrorAction SilentlyContinue } }

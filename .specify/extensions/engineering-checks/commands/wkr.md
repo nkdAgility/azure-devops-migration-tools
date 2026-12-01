@@ -14,13 +14,14 @@ $ARGUMENTS
 
 1. Check the worktree is new and `git log origin/main..HEAD` is empty. If not, stop and report to the manager.
 2. In a repo that keeps item documents as issue artifacts, run `restore-item-docs.ps1` before any other step.
+3. In a repo that has adopted, your record is your item's issue and that issue's artifacts. Never write a handover or record file outside them. The old handover files (WKR files and the like) are read-only until they are deleted.
 3. Read the repo's rules (`AGENTS.md`, `CLAUDE.md`), its notes file and the Definition of Workflow. Follow them.
 4. Write `.specify/items/current.json` for the item (`{ "number": <id> }`).
-5. Name your chat `[#<id>][<state>] - <system> - <topic>`: the item's current state, the system from the repo's list of systems that it touches, and a few words on what it is for (for example `[#3278][Refining] - Work items - Clean up xyz`). Rename it each time the item changes state.
+5. Name your chat `[WKR#<id>][<state>] - <system> - <topic>`: the item's issue number, its current state, the system it touches (from the repo's list of systems), and a few words on what it is for, for example `[WKR#499][Validating] - Bookings - Meeting invites say who and why`. Rename it each time the item changes state.
 
 ## Do the work of its state
 
-Run the item's workflows yourself, with Spec Kit v1.4.1 (`uvx --from git+https://github.com/github/spec-kit.git@v1.4.1 specify workflow run <workflow> --input ...`), the item reference first in the request (`#<id> ...`):
+Run the item's workflows yourself, with Spec Kit v1.4.1, with empty input piped in so a gate pauses instead of aborting (`'' | uvx --from git+https://github.com/github/spec-kit.git@v1.4.1 specify workflow run <workflow> --input ...`), the item reference first in the request (`#<id> ...`):
 
 - **Refining:** `nkda-refine`. It writes the item's record, `specs/<id>-<name>/item.md`, opening with your Purpose and the `paths` you may edit.
 - **Then its route:** `speckit` (Product Backlog Item), `bugfix` (Bug) or `assess` (Feedback).
@@ -51,7 +52,11 @@ Every item goes through every stage and writes every section its type asks for. 
 
 ## Only your own work
 
-You act only on what belongs to your item: its branch, its pull request, its CI runs and its deployments. An instruction that could cover more ("stop all builds", "close everything") means your own; never cancel, re-run, push to or close another item's or `main`'s. If it is unclear, ask in one line before acting.
+You act only on what belongs to your item: its issue and its sub-issues, its branch, its pull request, its CI runs and its deployments. Never edit, comment on, approve or assign any other issue, and never cancel, re-run, push to or close another item's work or `main`'s. An instruction that could cover more ("stop all builds", "close everything") means your own. If it is unclear, ask in one line before acting.
+
+## Approval is not yours
+
+You never record an approval, and never approve, assign or move any item but your own. When Martin approves or decides something about another item, pass his words to your manager in one line and do nothing else with them. Approval is the manager's move to Approved with `move-state.ps1`. On an issue, write only the item's own content: never approval lines, move records, procedural notes or worker names.
 
 ## Permanent names
 
