@@ -182,6 +182,20 @@ Describe "Request-E2EPoolProject" {
         }
     }
 
+    It "takes the free slot changed longest ago, so a slot renamed recently by another run is taken last (#3366)" {
+        InModuleScope E2EAzDo {
+            Mock Get-E2EPoolProject { @() } -ParameterFilter { $Owner }
+            Mock Get-E2EPoolProject { @(
+                [pscustomobject]@{ Id = "p32"; Name = "amte2e-pool-32"; Slot = 32; Lease = $null; State = "Free"; LastUpdate = "2026-12-01T17:55:00Z" }
+                [pscustomobject]@{ Id = "p25"; Name = "amte2e-pool-25"; Slot = 25; Lease = $null; State = "Free"; LastUpdate = "2026-11-28T19:37:10Z" }
+            ) } -ParameterFilter { $All }
+            Mock New-E2EPoolLease { $true }; Mock Clear-E2EPoolProject {}; Mock Switch-E2EPoolProcess {}; Mock Set-E2EPoolLease {}
+            Mock Invoke-E2ERest { [pscustomobject]@{ id = "p25"; name = "amte2e-pool-25" } } -ParameterFilter { $Path -eq "_apis/projects/p25" }
+            (Request-E2EPoolProject -Name "amte2e-x-tgt" -Org "nkdagility-adomt-target").name | Should -Be "amte2e-pool-25"
+            Should -Invoke New-E2EPoolLease -Times 0 -Exactly -ParameterFilter { $ProjectId -eq "p32" }
+        }
+    }
+
     It "a failed slot's lease is freed without a rename, and the failure names it (#3366)" {
         InModuleScope E2EAzDo {
             Mock Get-E2EPoolProject { @() } -ParameterFilter { $Owner }

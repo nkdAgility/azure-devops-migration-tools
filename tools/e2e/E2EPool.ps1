@@ -167,7 +167,7 @@ function Get-E2EPoolProject {
         $slot = if ($lease -and $lease.Slot) { $lease.Slot } else { Get-E2EPoolSlot $p.name }
         if (-not $slot) { continue }
         if ($Owner -and (-not $lease -or $lease.Run -ne $Owner)) { continue }
-        [pscustomobject]@{ Org = $Org; Id = $p.id; Name = $p.name; Slot = $slot; Lease = $lease; State = Get-E2EPoolLeaseState $lease }
+        [pscustomobject]@{ Org = $Org; Id = $p.id; Name = $p.name; Slot = $slot; Lease = $lease; State = Get-E2EPoolLeaseState $lease; LastUpdate = $p.lastUpdateTime }
     }
 }
 
@@ -450,7 +450,11 @@ function Request-E2EPoolProject {
     # before use, would bring the lag back.
     $all = @(Get-E2EPoolProject -Org $Org -All)
     $pool = @($all | Where-Object { Get-E2EPoolSlot $_.Name })
-    $candidates = @($pool | Where-Object State -eq "Free") + @($pool | Where-Object State -in "Expired", "Orphaned")
+    # Oldest change first: a project renamed recently (a run on an older harness, a give-back of a project from before
+    # #3366, or Initialize-E2EPool.ps1) can still be missing from the tool's work item store under its pool name, so it
+    # is taken last. This orders the slots; it adds no wait.
+    $oldest = { if ($_.LastUpdate) { [datetime]$_.LastUpdate } else { [datetime]::MinValue } }
+    $candidates = @($pool | Where-Object State -eq "Free" | Sort-Object $oldest) + @($pool | Where-Object State -in "Expired", "Orphaned" | Sort-Object $oldest)
     $errors = @()
     foreach ($c in $candidates) {
         if ($c.State -ne "Free" -and -not (Remove-E2EPoolStaleLease $c.Id $c.Lease $Org)) { continue }

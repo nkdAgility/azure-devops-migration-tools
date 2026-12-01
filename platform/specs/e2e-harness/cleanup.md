@@ -19,7 +19,7 @@ Each test org keeps a fixed set of projects named `amte2e-pool-NN`, on `amte2e-a
   under its own name, `amte2e-pool-NN`. It never renames it (#3366): the migration tool's work item store can trail a
   rename by many minutes. `<name>` is recorded in the lease as its label; the seed uses the returned name, and asking
   again for a label the run holds returns the same project, switched to the process asked for. `Resolve-E2EPoolName`
-  finds the pool project for a label in either test org. If no project can be claimed, it fails and names every lease's
+  finds the pool project for a label in either test org. Free slots are taken oldest change first, so a slot another run has just renamed (an older harness, a give-back of a project from before #3366, or Initialize-E2EPool.ps1) is taken last; this orders the slots and adds no wait. If no project can be claimed, it fails and names every lease's
   holder and expiry; it never creates a project. A slot that fails part-way has its lease freed and the next slot is
   tried, at most three; if the lease cannot be freed, it is kept until it expires. A crashed run's project from before
   #3366, still under an old scenario name, is not taken: clean-up renames it back first. The switch is confirmed by the process and by the project offering
