@@ -74,9 +74,9 @@ if ($ask) { $ask | ForEach-Object { "- $($_.wkr) #$($_.item): $((@($_.questions)
 "## WIP: $(@($wip) -join ' · ') · waiting in $($entry -join ', '): $queued"
 "## Paid runs going: $($runs.Count)$(if ($runs) { ' (' + (($runs | ForEach-Object { "$($_.name) on $($_.headBranch)" }) -join '; ') + ')' })"
 ''
-'| WKR | WP | Item | State (for) | Doing | Last activity | PR | CI | Next step |'
+'| WKR | WP | Item | State (for) | Worker state | Last activity | PR | CI | Worker''s next step |'
 '|---|---|---|---|---|---|---|---|---|'
 foreach ($r in ($rows | Sort-Object { $_.wkr }, { [int]$_.item })) {
-    "| $($r.wkr) | $($r.wp) | #$($r.item) $($r.title) | $($r.state) ($($r.inState)) | _manager_ | $($r.lastSeen) | $($r.pr) | $($r.ci) | _manager_ |"
+    "| $($r.wkr) | $($r.wp) | #$($r.item) $($r.title) | $($r.state) ($($r.inState)) | (not checked) | $($r.lastSeen) | $($r.pr) | $($r.ci) | (not checked) |"
 }
 exit 0

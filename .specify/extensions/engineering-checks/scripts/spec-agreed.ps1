@@ -1,14 +1,14 @@
 # After Martin approves at the review gate: the item must carry his own words, "Spec agreed: <his words>",
 # written by the WKR from what he said. A fixed or empty line does not count. Fails the step otherwise.
 # It then binds the approval to the spec he saw: "Spec version: <path> sha256 <hash>" of the working spec named in
-# the item's Spec section. The Ready to build>Building check refuses if that file has changed since, so a revised spec
+# the item's Spec section. The Specified>Building check refuses if that file has changed since, so a revised spec
 # needs his approval again.
 $ErrorActionPreference = 'Stop'
 $id = (Get-Content .specify/items/current.json -Raw | ConvertFrom-Json).number
 Import-Module (Join-Path $PSScriptRoot '..\workflow\Workflow.psm1') -Force
 $wkr = Get-ItemRecordPath '.' $id
 $text = if (Test-Path $wkr) { (Get-Content $wkr -Raw) -replace "`r`n", "`n" } else { '' }
-# The same rule as the Ready to build>Building check (specAgreed): the last line, Martin's own words.
+# The same rule as the Specified>Building check (specAgreed): the last line, Martin's own words.
 $words = Get-SpecAgreed $text
 if (-not $words) {
     Write-Error "No 'Spec agreed:' line with Martin's own words on #$id. Record what he said, then resume the run."
@@ -18,6 +18,8 @@ if (-not $words) {
 # says where a user sees or uses the result (Shows:), and names each of the repo's layers (sliceLayers) or "not needed: <reason>".
 $slice = Get-SliceProblem $text (Get-SliceLayers (Get-WorkflowConfig -Root '.'))
 if ($slice) { Write-Error "#$id's plan is not a set of vertical slices ($slice); the approval is not recorded. Re-cut the steps; never ask Martin to approve a plan that fails."; exit 1 }
+# Every permanent name is approved with the pre-build spec: the section must be there, listing them or saying "None".
+if (-not (Get-Section $text 'Permanent names')) { Write-Error "#$id has no 'Permanent names' section (each name that cannot easily be changed later, or 'None'); the approval is not recorded. Add it and present the spec again."; exit 1 }
 # The approval binds only the version that was presented to Martin at the review gate ("Spec presented:", written
 # when the spec is brought onto the item), and only when it was given after that presentation. An approval is bound
 # once: a later change needs a new presentation and a new "Spec agreed:" line, never a rebind.

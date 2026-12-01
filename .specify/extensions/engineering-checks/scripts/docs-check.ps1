@@ -1,4 +1,4 @@
-# Output Done, docs reconciled: every system the change touches has its {specRoot}/{system}/ (default docs/specs/)
+# Output Done, docs reconciled: every system the change touches has its {docsRoot}/{system}/ (default docs/specs/)
 # updated to describe what this item added (named on the item under "## Docs updated", with a phrase the doc must
 # contain), or is marked unchanged with a reason that was in the spec Martin approved ("Docs unchanged: <system>:
 # <reason>"); and no discrepancy is left open. The item's folder is removed later, before the PR is marked ready.
@@ -19,7 +19,7 @@ if (-not (Get-SpecApprovalProblem $normRecord '.')) {
 $failures = [Collections.Generic.List[string]]::new()
 $root = 'docs/specs'
 $cfgPath = '.specify/memory/workflow.json'
-if (Test-Path $cfgPath) { $c = Get-Content $cfgPath -Raw | ConvertFrom-Json; if ($c.PSObject.Properties['specRoot'] -and $c.specRoot) { $root = $c.specRoot.TrimEnd('/') } }
+if (Test-Path $cfgPath) { $c = Get-Content $cfgPath -Raw | ConvertFrom-Json; $dr = if ($c.PSObject.Properties['docsRoot'] -and $c.docsRoot) { $c.docsRoot } elseif ($c.PSObject.Properties['specRoot'] -and $c.specRoot) { $c.specRoot }; if ($dr) { $root = "$dr".TrimEnd('/') } }
 $changed = foreach ($d in @(@('--name-only', "$Base...HEAD"), @('--name-only'), @('--name-only', '--cached'))) {
     $out = @(git diff @d)
     if ($LASTEXITCODE -ne 0) { Write-Error "git diff $($d -join ' ') failed; the changed files are not known."; exit 1 }
