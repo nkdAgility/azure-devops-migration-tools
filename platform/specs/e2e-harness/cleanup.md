@@ -2,7 +2,10 @@
 
 `tools/e2e/Remove-E2EObjects.ps1` cleans up e2e scratch objects in the test organisations: it gives back the pool
 projects first, then deletes the inherited processes they used, then `Custom.amte2e*` fields. Processes in use and
-fields in use can't be deleted, which is why it works in that order. It lists whatever is left.
+fields in use can't be deleted, which is why it works in that order. It lists whatever is left. With
+`-Prefix amte2e-<issue>-` (or `amt<issue>-`) it gives back the pool projects named with the prefix and also those whose
+lease records that issue: a take that fails part-way leaves its lease on a project still named `amte2e-pool-NN`, and
+while that lease stays the processes it used can't be deleted (`VS1300700`).
 
 It never deletes a project. A deleted project stays in the organisation's recycle bin for about 28 days and counts
 toward the 1,000-project limit all that time (hard delete is refused with `VS800076`), which is how the target org
