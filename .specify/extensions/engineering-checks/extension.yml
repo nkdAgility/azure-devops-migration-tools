@@ -51,7 +51,7 @@ provides:
       description: "Assess a Feedback item and recommend what it becomes"
     - name: speckit.engineering-checks.adopt-docs
       file: commands/adopt-docs.md
-      description: "Adoption: plan the move of this repo's source-of-truth docs into the repo's spec root (specRoot in .specify/memory/workflow.json, default docs/specs/)"
+      description: "Adoption: plan the move of this repo's source-of-truth docs into the repo's post-build docs folder (docsRoot in .specify/memory/workflow.json, default docs/specs/)"
     - name: speckit.engineering-checks.guard
       file: commands/guard.md
       description: "Blocks pushes to main and hand edits to run state"
@@ -64,6 +64,9 @@ provides:
     - name: speckit.engineering-checks.auto-advance
       file: commands/auto-advance.md
       description: "Moves an item on as soon as its evidence meets the exit policy for its state"
+    - name: speckit.engineering-checks.chat-name
+      file: commands/chat-name.md
+      description: "Asks a worker to rename its chat to [WKR#<id>][<state>] - <system> - <topic> when the title does not match"
     - name: speckit.engineering-checks.wkr
       file: commands/wkr.md
       description: "Be the worker (WKR) for one item: take it through its workflow to a merged PR, asking Martin only what is his to decide"
@@ -75,6 +78,9 @@ events:
   post_tool_use:
     command: speckit.engineering-checks.auto-advance
     timeout: 60
+  stop:
+    command: speckit.engineering-checks.chat-name
+    timeout: 30
 
 tags:
   - "engineering"

@@ -269,6 +269,24 @@ namespace MigrationTools.Endpoints
             return await httpResponse.Content.ReadAsAsync<WorkItemPicklist>();
         }
 
+        /// <summary>
+        /// Reads this endpoint's project, for its id. Unlike reading it from a repository, this works for a project
+        /// with no Git repositories (#3268).
+        /// </summary>
+        /// <returns>The project, or null if the service did not return it; the failure has been logged.</returns>
+        public async Task<Project> GetProjectAsync()
+        {
+            var url = RestUrlHelper.AppendSegment(Options.Organisation.TrimEnd('/') + "/_apis/projects", Options.Project);
+            var client = GetHttpClient(url, "api-version=6.0");
+            var httpResponse = await client.GetAsync(client.BaseAddress);
+            if (!httpResponse.IsSuccessStatusCode)
+            {
+                Log.LogError("Failed to read project [{Project}] from [{Endpoint}].\r\nUrl: GET {Url}\r\nResponse Code:{StatusCode}\r\n{ErrorText}", Options.Project, Options.Name, httpResponse.RequestMessage.RequestUri, httpResponse.StatusCode, await httpResponse.Content.ReadAsStringAsync());
+                return null;
+            }
+            return await httpResponse.Content.ReadAsAsync<Project>();
+        }
+
         /// <returns>
         /// ReadSucceeded is false when the service could not answer; Field is null when the field does not exist.
         /// </returns>

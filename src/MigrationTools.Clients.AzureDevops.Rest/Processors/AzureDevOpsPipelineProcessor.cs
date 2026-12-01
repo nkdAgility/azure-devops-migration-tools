@@ -429,14 +429,23 @@ namespace MigrationTools.Processors
             {
                 return definitions;
             }
-            var sourceRepositories = await Source.GetApiDefinitionsAsync<GitRepository>(queryForDetails: false);
-            var targetRepositories = (await Target.GetApiDefinitionsAsync<GitRepository>(queryForDetails: false)).ToList();
-            var targetProject = targetRepositories.Select(r => r.Project).FirstOrDefault(p => p?.Id is not null);
+            var artifacts = definitions.SelectMany(d => d.Artifacts ?? Array.Empty<Artifact>()).ToList();
+            bool HasType(string type) => artifacts.Any(a => string.Equals(a.Type, type, StringComparison.OrdinalIgnoreCase));
+            // Read only what the selected artifacts need: build definitions are not read for releases without a
+            // Build artifact, nor repositories for releases without a Git artifact.
+            var sourceRepositories = HasType(ReleaseArtifactMap.GitType) ? await Source.GetApiDefinitionsAsync<GitRepository>(queryForDetails: false) : Enumerable.Empty<GitRepository>();
+            var targetRepositories = HasType(ReleaseArtifactMap.GitType) ? (await Target.GetApiDefinitionsAsync<GitRepository>(queryForDetails: false)).ToList() : new List<GitRepository>();
+            var buildMappings = (buildPipelineMappings ?? Enumerable.Empty<Mapping>()).ToList();
+            if (HasType(ReleaseArtifactMap.BuildType))
+            {
+                buildMappings.AddRange(await MatchBuildDefinitionsByNameAsync());
+            }
+            var targetProject = HasType(ReleaseArtifactMap.BuildType) || HasType(ReleaseArtifactMap.GitType) ? await Target.GetProjectAsync() : null;
             var targets = new ReleaseArtifactTargets
             {
                 SourceProjectName = Source.Options.Project,
                 TargetProject = targetProject is null ? null : new ArtifactSourceDefinitionUrl { Id = targetProject.Id, Name = targetProject.Name },
-                BuildDefinitionMappings = (buildPipelineMappings ?? Enumerable.Empty<Mapping>()).Concat(await MatchBuildDefinitionsByNameAsync()).ToList(),
+                BuildDefinitionMappings = buildMappings,
                 SourceRepositories = sourceRepositories,
                 TargetRepositories = targetRepositories,
                 RepositoryNameMaps = Options.RepositoryNameMaps,

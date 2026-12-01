@@ -25,16 +25,22 @@ The operator runs only the commands the workflow reserves for them (`operatorOnl
 
 The pass prints a report:
 
-- **`start-wkr`** (an item pulled with no worker yet): start a new session for it with `wkr #<id>` and its WKR id, in a worktree of its own on a new branch from `origin/main` (`topic/<id>-<short name>`). In the desktop app this is a side session; elsewhere a subagent. Name it `[#<id>][<state>] - <system> - <topic>`: the system from the repo's list of systems that the item touches, and a few words on what it is for (for example `[#3278][Refining] - Work items - Clean up xyz`).
+- **`start-wkr`** (an item pulled with no worker yet): start a new session for it with `wkr #<id>` and its WKR id, in a worktree of its own on a new branch from `origin/main` (`topic/<id>-<short name>`). In the desktop app this is a side session; elsewhere a subagent. Name it `[WKR#<id>][<state>] - <system> - <topic>`: the item's issue number, its current state, the system it touches (from the repo's list of systems), and a few words on what it is for, for example `[WKR#499][Validating] - Bookings - Meeting invites say who and why`.
 - **`resume-wkr`** (an item pulled that already has a worker): send that worker a message to continue, or start it again if its session is gone.
 - **`moves`**: items moved on because their policy passed. Say which.
 - **`failing`**: items whose policy for the next state does not pass yet, with what is missing. Where `changed` is true, send that item's worker the list: it does every part it can, and brings only what needs Martin to him.
 - **`stuck`**: an item with no movement past its hang time. Restart its worker once; if it is still stuck, bring it to Martin.
 - **`attention`**: what waits on Martin. Ask him, as QUESTIONs.
 
+After a pull request that changes the shared files merges, update the main checkout to origin/main before the next pass: the guard runs from it.
+
 Run a pass when Martin asks, when a worker reports or is blocked, and when an item changes on the board. Never more workers than the WIP limits allow: the pass enforces them; do not start workers it did not ask for.
 
 Every open pull request of a worker has Auto-fix on. If one is off, tell that worker to turn it on.
+
+## Keep watch
+
+Start every worker as your own linked session (`start_session`), so each turn it ends reaches you. While any item is In Progress, never end a turn without a wakeup scheduled for your next check-in (`checkInMinutes`); on each wakeup, check every worker as in Checking in. A worker found idle with work it can do is told to continue at once.
 
 ## Checking in
 
@@ -47,7 +53,7 @@ Check each answer against the board and the item's evidence. A broken rule goes 
 
 ## Status
 
-When Martin asks for status, run `status.ps1` and show its report. Then check each WKR's row against its session: read its recent turns (`list_events`) and add its state (working, waiting on Martin with the QUESTION, waiting on CI, or stuck past checkInMinutes). Message a WKR only when its turns do not settle it. Where a WKR's own account disagrees with the facts, say so in its row.
+When Martin asks for status, run `status.ps1` and show its report. Then check each WKR's row against its session: read its recent turns (`list_events`) and add its state (working, waiting on Martin with the QUESTION, waiting on CI, or stuck past checkInMinutes). Message a WKR only when its turns do not settle it. Where a WKR's own account disagrees with the facts, say so in its row. Never show the report with a `(not checked)` row: check that WKR first.
 
 ## New work from Martin
 

@@ -1,5 +1,5 @@
 {
-  "specRoot": "docs/specs",
+  "docsRoot": "docs/specs",
   "$comment": "The approved engineering Definition of Workflow (spec/definition-of-workflow-engineering.md) as data. A repo copies this to .specify/memory/workflow.json as a template. The four categories are the core: every repo has at least one state in each, and exactly one in Completed and one in Removed. The states are the repo's own: it may rename, remove or add them. A state flagged editsCode may change product code; a state flagged parentsSplit holds parents until Martin approves their split. WIP limits and stuckAfterMinutes are placeholders until Martin sets them.",
   "validatingBeforeMerge": true,
   "checkInMinutes": 30,
@@ -48,7 +48,7 @@
       "stuckAfterMinutes": 240
     },
     {
-      "name": "Ready to specify",
+      "name": "Refined",
       "parentsSplit": true,
       "category": "Proposed",
       "kind": "wait",
@@ -63,7 +63,7 @@
       "stuckAfterMinutes": 240
     },
     {
-      "name": "Ready to build",
+      "name": "Specified",
       "category": "In Progress",
       "kind": "wait-martin",
       "wipLimit": null,
@@ -119,9 +119,9 @@
     "Proposed",
     "Approved",
     "Refining",
-    "Ready to specify",
+    "Refined",
     "Specifying",
-    "Ready to build",
+    "Specified",
     "Building",
     "Validating",
     "In review",
@@ -131,9 +131,9 @@
     "Proposed",
     "Approved",
     "Refining",
-    "Ready to specify",
+    "Refined",
     "Specifying",
-    "Ready to build",
+    "Specified",
     "Building",
     "In review",
     "Validating",
@@ -154,7 +154,7 @@
         }
       ]
     },
-    "Refining>Ready to specify": {
+    "Refining>Refined": {
       "name": "Understood",
       "checks": [
         {
@@ -192,13 +192,18 @@
           "message": "Feedback needs a 'Feature changed' section: the existing feature it changes, and what changes"
         },
         {
+          "type": "section",
+          "name": "Permanent names",
+          "message": "the item needs a 'Permanent names' section: every name it creates that cannot easily be changed later (resource names, tables and columns, API routes, MCP tool names, package IDs, configuration keys, public URLs, issue types and fields), one line each with what it names and why, or 'None'"
+        },
+        {
           "type": "slice",
           "name": "Vertical slice",
           "message": "a step in 'Vertical slice' is not a vertical slice: <step>: <the layer missing or empty>. Every step says where a user sees or uses the result (Shows:) and names each of the repo's layers (sliceLayers, if it sets them) or 'not needed: <reason>'."
         },
         {
           "type": "pattern",
-          "pattern": "(?m)^WP approved:\\s*\\S",
+          "pattern": "(?m)^WP approved:[ \\t]*\\S",
           "message": "no 'WP approved:' line with Martin's words approving the WP as written"
         },
         {
@@ -213,7 +218,7 @@
         }
       ]
     },
-    "Ready to specify>Specifying": {
+    "Refined>Specifying": {
       "name": "Pulled",
       "records": "started",
       "checks": [
@@ -223,9 +228,14 @@
         }
       ]
     },
-    "Specifying>Ready to build": {
-      "name": "Ready to build",
+    "Specifying>Specified": {
+      "name": "Specified",
       "checks": [
+        {
+          "type": "slice",
+          "name": "Vertical slice",
+          "message": "a step in 'Vertical slice' is not a vertical slice: <step>: <the layer missing or empty>. Every step says where a user sees or uses the result (Shows:) and names each of the repo's layers (sliceLayers, if it sets them) or 'not needed: <reason>'."
+        },
         {
           "type": "section",
           "name": "Outcome checks",
@@ -305,7 +315,7 @@
         }
       ]
     },
-    "Ready to build>Building": {
+    "Specified>Building": {
       "name": "Ready",
       "checks": [
         {
@@ -475,7 +485,7 @@
         }
       ]
     },
-    "Ready to specify>Delivering": {
+    "Refined>Delivering": {
       "name": "SplitApproved",
       "records": "started",
       "checks": [
@@ -514,7 +524,7 @@
     "Proposed",
     "Approved",
     "Refining",
-    "Ready to specify",
+    "Refined",
     "Delivering",
     "Closed"
   ],

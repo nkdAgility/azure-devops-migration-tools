@@ -25,6 +25,19 @@
           }
         ]
       }
+    ],
+    "Stop": [
+      {
+        "matcher": "*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"${CLAUDE_PROJECT_DIR}/.specify/events.py\" speckit.engineering-checks.chat-name stop 30",
+            "__speckit_event__": true,
+            "timeout": 35
+          }
+        ]
+      }
     ]
   },
   "permissions": {

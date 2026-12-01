@@ -48,6 +48,28 @@ namespace MigrationTools.Processors.Tests
         }
 
         [TestMethod, TestCategory("L0")]
+        public void Apply_BuildPinnedToSpecificRun_ReportsWhyAndLeavesItUnchanged()
+        {
+            var artifact = Artifact("Build", "21", "build");
+            artifact.DefinitionReference.DefaultVersionType = new ArtifactSourceDefinitionUrl { Id = "specificVersionType" };
+            artifact.DefinitionReference.DefaultVersionSpecific = new ArtifactSourceDefinitionUrl { Id = "1234", Name = "20261101.1" };
+
+            var reason = ReleaseArtifactMap.Apply(artifact, Targets());
+
+            StringAssert.Contains(reason, "pinned to build \"20261101.1\"");
+            Assert.AreEqual("src-project:21", artifact.SourceId);
+        }
+
+        [TestMethod, TestCategory("L0")]
+        public void Apply_BuildOnLatestVersion_IsMapped()
+        {
+            var artifact = Artifact("Build", "21", "build");
+            artifact.DefinitionReference.DefaultVersionType = new ArtifactSourceDefinitionUrl { Id = "latestType" };
+
+            Assert.IsNull(ReleaseArtifactMap.Apply(artifact, Targets()));
+        }
+
+        [TestMethod, TestCategory("L0")]
         public void Apply_BuildNotInTarget_ReportsWhy()
         {
             var artifact = Artifact("Build", "99", "missing");

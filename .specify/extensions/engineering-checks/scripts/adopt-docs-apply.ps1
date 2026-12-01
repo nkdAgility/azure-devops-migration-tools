@@ -3,7 +3,7 @@
 $ErrorActionPreference = 'Stop'
 $plan = '.specify/adopt/docs-plan.md'
 $root = 'docs/specs'
-if (Test-Path .specify/memory/workflow.json) { $c = Get-Content .specify/memory/workflow.json -Raw | ConvertFrom-Json; if ($c.PSObject.Properties['specRoot'] -and $c.specRoot) { $root = $c.specRoot.TrimEnd('/') } }
+if (Test-Path .specify/memory/workflow.json) { $c = Get-Content .specify/memory/workflow.json -Raw | ConvertFrom-Json; $dr = if ($c.PSObject.Properties['docsRoot'] -and $c.docsRoot) { $c.docsRoot } elseif ($c.PSObject.Properties['specRoot'] -and $c.specRoot) { $c.specRoot }; if ($dr) { $root = "$dr".TrimEnd('/') } }
 if (-not (Test-Path $plan)) { Write-Error "$plan was not written."; exit 1 }
 $t = (Get-Content $plan -Raw) -replace "`r`n", "`n"
 $moves = [regex]::Matches($t, '(?m)^\s*git mv\s+(\S+)\s+(\S+)\s*$')

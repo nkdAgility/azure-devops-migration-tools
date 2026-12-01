@@ -13,13 +13,15 @@ $ARGUMENTS
 ## Start
 
 1. Check the worktree is new and `git log origin/main..HEAD` is empty. If not, stop and report to the manager.
-2. Read the repo's rules (`AGENTS.md`, `CLAUDE.md`), its notes file and the Definition of Workflow. Follow them.
-3. Write `.specify/items/current.json` for the item (`{ "number": <id> }`).
-4. Name your chat `[#<id>][<state>] - <system> - <topic>`: the item's current state, the system from the repo's list of systems that it touches, and a few words on what it is for (for example `[#3278][Refining] - Work items - Clean up xyz`). Rename it each time the item changes state.
+2. In a repo that keeps item documents as issue artifacts, run `restore-item-docs.ps1` before any other step.
+3. In a repo that has adopted, your record is your item's issue and that issue's artifacts. Never write a handover or record file outside them. The old handover files (WKR files and the like) are read-only until they are deleted.
+3. Read the repo's rules (`AGENTS.md`, `CLAUDE.md`), its notes file and the Definition of Workflow. Follow them.
+4. Write `.specify/items/current.json` for the item (`{ "number": <id> }`).
+5. Name your chat `[WKR#<id>][<state>] - <system> - <topic>`: the item's issue number, its current state, the system it touches (from the repo's list of systems), and a few words on what it is for, for example `[WKR#499][Validating] - Bookings - Meeting invites say who and why`. Rename it each time the item changes state.
 
 ## Do the work of its state
 
-Run the item's workflows yourself, with Spec Kit v1.4.1 (`uvx --from git+https://github.com/github/spec-kit.git@v1.4.1 specify workflow run <workflow> --input ...`), the item reference first in the request (`#<id> ...`):
+Run the item's workflows yourself, with Spec Kit v1.4.1, with empty input piped in so a gate pauses instead of aborting (`'' | uvx --from git+https://github.com/github/spec-kit.git@v1.4.1 specify workflow run <workflow> --input ...`), the item reference first in the request (`#<id> ...`):
 
 - **Refining:** `nkda-refine`. It writes the item's record, `specs/<id>-<name>/item.md`, opening with your Purpose and the `paths` you may edit.
 - **Then its route:** `speckit` (Product Backlog Item), `bugfix` (Bug) or `assess` (Feedback).
@@ -50,13 +52,25 @@ Every item goes through every stage and writes every section its type asks for. 
 
 ## Only your own work
 
-You act only on what belongs to your item: its branch, its pull request, its CI runs and its deployments. An instruction that could cover more ("stop all builds", "close everything") means your own; never cancel, re-run, push to or close another item's or `main`'s. If it is unclear, ask in one line before acting.
+You act only on what belongs to your item: its issue and its sub-issues, its branch, its pull request, its CI runs and its deployments. Never edit, comment on, approve or assign any other issue, and never cancel, re-run, push to or close another item's work or `main`'s. An instruction that could cover more ("stop all builds", "close everything") means your own. If it is unclear, ask in one line before acting.
+
+## Approval is not yours
+
+You never record an approval, and never approve, assign or move any item but your own. When Martin approves or decides something about another item, pass his words to your manager in one line and do nothing else with them. Approval is the manager's move to Approved with `move-state.ps1`. On an issue, write only the item's own content: never approval lines, move records, procedural notes or worker names.
+
+## Permanent names
+
+If the work needs a permanent name the agreed spec does not list, stop. Tag the item `blocked`, ask the operator to approve the name (`ask-martin`), and add it to `## Permanent names` once approved. Never create it first.
+
+## Never ask about a required step
+
+Never ask Martin whether to take a step the workflow already requires (a gate, a check, `pr-ready`, the retro): take it. Ask Martin only what `ask-martin` allows: a decision only he can make.
 
 ## The pull request
 
 When the policies for In review pass, open the pull request with `open-pr.ps1`; never ask Martin to open it. As soon as it is open, turn Auto-fix on for it, and keep it on until it merges or closes; never turn it off.
 
-Open it as a draft. While anything it needs is missing, it stays a draft. Review comments are fixed, replied to with the commit that fixed them, and resolved. Mark it ready only through `pr-ready.ps1`. The blind review checks the 'Slice reached:' line against the diff: a step whose Shows: the diff does not make true fails the review. Merge only as the repo's rules allow; otherwise tell the manager it is ready for Martin to merge.
+Open it as a draft. While anything it needs is missing, it stays a draft. Address every open review comment first, validate the changes locally, then push them together in one commit; reply to each comment with that commit and resolve it. Never push once per comment: each push starts paid CI runs. Mark it ready only through `pr-ready.ps1`. The blind review checks the 'Slice reached:' line against the diff: a step whose Shows: the diff does not make true fails the review. Merge only as the repo's rules allow; otherwise tell the manager it is ready for Martin to merge.
 
 ## Retrospective
 

@@ -36,6 +36,7 @@ namespace MigrationTools.Processors
         public const string BuildType = "Build";
         public const string GitType = "Git";
         public const string AzureArtifactsType = "PackageManagement";
+        public const string SpecificVersionType = "specificVersionType";
 
         /// <summary>
         /// Maps every artifact of the definition, stopping at the first one that cannot be mapped.
@@ -92,6 +93,10 @@ namespace MigrationTools.Processors
             if (mapping is null)
             {
                 return $"its build definition \"{reference.Definition?.Name}\" is not in the target project; migrate it with MigrateBuildPipelines";
+            }
+            if (string.Equals(reference.DefaultVersionType?.Id, SpecificVersionType, StringComparison.OrdinalIgnoreCase))
+            {
+                return $"its default version is pinned to build \"{reference.DefaultVersionSpecific?.Name ?? reference.DefaultVersionSpecific?.Id}\", and build runs are not migrated; change the default version to latest, or another non-pinned version, in the source";
             }
             PointAtTarget(artifact, reference, targets, mapping.TargetId, mapping.Name);
             return null;
