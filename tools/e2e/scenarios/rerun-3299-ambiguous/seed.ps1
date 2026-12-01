@@ -9,9 +9,9 @@ $cfg = (Get-Content (Join-Path $PSScriptRoot "config.json") -Raw | ConvertFrom-J
 Import-Module (Join-Path $PSScriptRoot "..\..\E2EAzDo.psm1") -Force
 Import-Module (Join-Path $PSScriptRoot "..\..\E2ESeed.psm1") -Force
 Set-E2EOrg nkdagility-adomt-target
-New-E2EProject -Name $cfg.Target.Project -Process $Process | Out-Null
+$cfg = (New-E2EProject -Name $cfg.Target.Project -Process $Process).name
 Set-E2EOrg nkdagility-adomt-source
-New-E2EProject -Name $cfg.Source.Project -Process $Process | Out-Null
+$cfg = (New-E2EProject -Name $cfg.Source.Project -Process $Process).name
 $dItem = Set-E2EWorkItem $cfg.Source.Project "User Story" -Fields ([ordered]@{ "System.Title" = "amb3299 D" })
 $lItem = Set-E2EWorkItem $cfg.Source.Project "User Story" -Fields ([ordered]@{ "System.Title" = "amb3299 L" }) -Ops @(Add-E2ELinkOp "System.LinkTypes.Related" $dItem.id "to D")
 Save-E2EState $PSScriptRoot @{ d = $dItem.id; l = $lItem.id }

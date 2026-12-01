@@ -13,7 +13,7 @@ $copied = "System.State", "System.Reason", "Microsoft.VSTS.Common.ActivatedDate"
 function V($v) { if ($null -eq $v) { "" } elseif ($v.PSObject.Properties["uniqueName"]) { "$($v.displayName) <$($v.uniqueName)>" } elseif ($v -is [datetime]) { $v.ToUniversalTime().ToString("o") } else { "$v" } }
 
 Set-E2EOrg nkdagility-adomt-target
-New-E2EProject -Name $Tgt -Process $Process | Out-Null
+$Tgt = (New-E2EProject -Name $Tgt -Process $Process).name
 $stories = @(Get-E2EAllWorkItems $Src -Org nkdagility-adomt-source | Where-Object { $_.fields.'System.WorkItemType' -eq "User Story" } | Sort-Object { [int]$_.id } | Select-Object -First $Count)
 $made = @()
 foreach ($s in $stories) {

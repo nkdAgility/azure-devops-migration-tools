@@ -180,7 +180,8 @@ function Remove-E2EProcess([string]$Name, [string]$Org = $script:DefaultOrg) {
 
 # Projects come from the scratch project pool (E2EPool.ps1, #3342): deleted projects count toward the org's
 # 1,000-project limit for about 28 days, so the harness never creates or deletes one. New-E2EProject takes a free
-# pool project, clears it, puts it on $Process and renames it $Name; Remove-E2EProject gives it back.
+# pool project for label $Name, clears it and puts it on $Process, and returns it under its own name, amte2e-pool-NN:
+# it is never renamed (#3366), so callers use the returned .name. Remove-E2EProject gives it back.
 . (Join-Path $PSScriptRoot "E2EPool.ps1")
 
 function New-E2EProject {
@@ -188,20 +189,16 @@ function New-E2EProject {
     # The pool's projects all derive from Agile; plain "Agile" (the old default) means the shared amte2e-agile.
     if ($Process -eq "Agile") { $Process = "amte2e-agile" }
     $p = Request-E2EPoolProject -Name $Name -Process $Process -Org $Org
-    # Classification nodes can lag a rename; wait until the project answers by its new name.
+    # The same checks as before #3366, on the project's own name: it answers by name, and WIQL accepts it.
     for ($i = 0; ; $i++) {
-        try { Invoke-E2ERest "$Name/_apis/wit/classificationnodes" -Org $Org | Out-Null; break }
+        try { Invoke-E2ERest "$($p.name)/_apis/wit/classificationnodes" -Org $Org | Out-Null; break }
         catch { Assert-E2EAvailable $_; if ($i -ge 19) { throw }; Start-Sleep -Seconds 3 }
     }
-    Wait-E2EProjectInHierarchy $Name $Org
+    Wait-E2EProjectInHierarchy $p.name $Org
     $p
 }
 
-# The migration tool finds its project by name in the work item store (TfsWorkItemMigrationClient: Store.Projects),
-# which can still list the old name for a while after REST answers to the new one (#3351: "The configured project
-# does not exist in the collection"). A WIQL query naming the project must be accepted ("not found in hierarchy"
-# until then). WIQL alone is not enough (#3366): the object model's project list can trail it by more than fifteen
-# minutes, so the pool's take also waits on the tool's own store (Wait-E2EProjectInStore, in Request-E2EPoolProject).
+# A WIQL query naming the project must be accepted ("not found in hierarchy" until then), as before #3366.
 function Wait-E2EProjectInHierarchy([string]$Name, [string]$Org, [int]$Tries = 40, [int]$WaitSeconds = 3) {
     for ($i = 1; ; $i++) {
         try {
@@ -210,59 +207,10 @@ function Wait-E2EProjectInHierarchy([string]$Name, [string]$Org, [int]$Tries = 4
         }
         catch {
             Assert-E2EAvailable $_
-            if ($i -ge $Tries) { throw "Project $Org/$Name answers by its new name, but the work item store still did not know it after $($Tries * $WaitSeconds) seconds, so a migration would not find it." }
+            if ($i -ge $Tries) { throw "Project $Org/$Name answers by its name, but the work item store still did not know it after $($Tries * $WaitSeconds) seconds, so a migration would not find it." }
             Start-Sleep -Seconds $WaitSeconds
         }
     }
-}
-
-# Waits until the migration tool's work item store lists $Name, each try a fresh StoreProbe process (so a stale
-# in-process cache never answers). A probe error (exit 2) is retried like "not listed"; the last answer is reported.
-# The pool's take gives each slot $TimeoutSeconds (5 minutes) and, on a timeout, releases it and takes the next.
-function Wait-E2EProjectInStore([string]$Name, [string]$Org, [int]$TimeoutSeconds = 300, [int]$WaitSeconds = 15) {
-    Write-Host "Waiting for the work item store in $Org to list $Name (up to $TimeoutSeconds seconds)."
-    $start = Get-Date
-    for ($i = 1; ; $i++) {
-        $r = Invoke-E2EStoreProbe $Name $Org
-        if ($r.ExitCode -eq 0) { Write-Host "The work item store in $Org lists $Name (try $i, $([int]((Get-Date) - $start).TotalSeconds) s)."; return }
-        if (((Get-Date) - $start).TotalSeconds -ge $TimeoutSeconds) {
-            throw "The work item store in $Org still did not list $Name after $TimeoutSeconds seconds, so a migration would not find it. Last probe (exit $($r.ExitCode)): $($r.Output)"
-        }
-        Start-Sleep -Seconds $WaitSeconds
-    }
-}
-
-# Builds StoreProbe once per machine into a short temp path, again only when its source changes (long paths break the
-# TFS assemblies' loading). Returns the exe's path.
-function Get-E2EStoreProbePath {
-    $src = Join-Path $PSScriptRoot "StoreProbe"
-    $hash = (Get-ChildItem $src -File -Include *.cs, *.csproj -Recurse | Sort-Object Name | ForEach-Object { (Get-FileHash $_.FullName).Hash }) -join ""
-    $key = [BitConverter]::ToString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($hash))).Replace("-", "").Substring(0, 12)
-    $out = Join-Path ([IO.Path]::GetTempPath()) "amt-storeprobe\$key"
-    $exe = Join-Path $out "StoreProbe.exe"
-    if (-not (Test-Path $exe)) {
-        $log = dotnet build (Join-Path $src "StoreProbe.csproj") -c Release -o $out 2>&1
-        if ($LASTEXITCODE -ne 0 -or -not (Test-Path $exe)) { throw "StoreProbe did not build: $($log | Select-Object -Last 5 | Out-String)" }
-    }
-    $exe
-}
-
-# One StoreProbe run: { ExitCode; Output }. The credential goes through the environment, never the command line,
-# and is removed again; the probe never prints it.
-function Invoke-E2EStoreProbe([string]$Name, [string]$Org) {
-    if ($script:AllowedOrgs -notcontains $Org) { throw "Organisation '$Org' is not a test organisation." }
-    $exe = Get-E2EStoreProbePath
-    $hadToken = Test-Path env:AMT_STOREPROBE_TOKEN
-    try {
-        if (-not $env:AMT_TEST_PAT) {
-            $tok = az account get-access-token --resource 499b84ac-1321-427f-aa17-267ca6975798 --query accessToken -o tsv 2>$null
-            if (-not $tok) { throw "No Entra token. Run 'az login' as an identity with access to the test organisations, or set AMT_TEST_PAT." }
-            $env:AMT_STOREPROBE_TOKEN = $tok
-        }
-        $out = & $exe "https://dev.azure.com/$Org" $Name 2>&1
-        [pscustomobject]@{ ExitCode = $LASTEXITCODE; Output = (($out | Out-String).Trim()) }
-    }
-    finally { if (-not $hadToken) { Remove-Item env:AMT_STOREPROBE_TOKEN -ErrorAction SilentlyContinue } }
 }
 
 function Remove-E2EProject([string]$Name, [string]$Org = $script:DefaultOrg) {

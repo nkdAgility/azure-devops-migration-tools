@@ -7,9 +7,9 @@ Import-Module (Join-Path $PSScriptRoot "..\..\E2EAzDo.psm1") -Force
 $u = Get-E2EUsers
 
 Set-E2EOrg nkdagility-adomt-target
-if (-not $FreshTarget) { New-E2EProject -Name $Tgt -Process $Process | Out-Null }
+if (-not $FreshTarget) { $Tgt = (New-E2EProject -Name $Tgt -Process $Process).name }
 Set-E2EOrg nkdagility-adomt-source
-New-E2EProject -Name $Src -Process $Process | Out-Null
+$Src = (New-E2EProject -Name $Src -Process $Process).name
 
 New-E2ENode $Src Areas "Team A"
 New-E2ENode $Src Areas "Sub" -Under "Team A"

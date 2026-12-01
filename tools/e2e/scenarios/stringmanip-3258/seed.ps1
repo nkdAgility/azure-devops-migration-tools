@@ -17,9 +17,9 @@ $text = "A" + [char]::ConvertFromUtf32(0x104CF) + "B " + [char]::ConvertFromUtf3
 $nonchar = "X" + [char]0xFFFE + "Y"
 
 Set-E2EOrg nkdagility-adomt-target
-foreach ($t in $Tgts) { New-E2EProject -Name $t -Process $Process | Out-Null }
+$Tgt = (New-E2EProject -Name $Tgt -Process $Process).name; $TgtUser = (New-E2EProject -Name $TgtUser -Process $Process).name; $Tgts = $Tgt, $TgtUser
 Set-E2EOrg nkdagility-adomt-source
-New-E2EProject -Name $Src -Process $Process | Out-Null
+$Src = (New-E2EProject -Name $Src -Process $Process).name
 $letters = Set-E2EWorkItem $Src "Bug" -Fields ([ordered]@{ "System.Title" = "in-scope 3258 $text"; "Microsoft.VSTS.Build.FoundIn" = $text })
 $nc = Set-E2EWorkItem $Src "Bug" -Fields ([ordered]@{ "System.Title" = "in-scope 3258 nonchar"; "Microsoft.VSTS.Build.FoundIn" = $nonchar })
 Save-E2EState $PSScriptRoot @{ letters = $letters.id; nonchar = $nc.id; text = $text }

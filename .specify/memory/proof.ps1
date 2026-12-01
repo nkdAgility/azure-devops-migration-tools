@@ -170,26 +170,33 @@ foreach ($d in Get-ChildItem tools/e2e/scenarios -Directory) {
         if ($LASTEXITCODE -ne 0) { $initFailed = $true }
     }
     if ($initFailed) { $failed += "$($d.Name) (creating its scratch process)"; continue }
-    $cfgText = Get-Content $config -Raw
-    foreach ($k in ($defaults.Keys | Sort-Object { $defaults[$_].Length } -Descending)) { $cfgText = $cfgText.Replace($defaults[$k], $names[$k]) }
-    $cfgFile = Join-Path $work "$($d.Name).json"
-    $cfgText | Set-Content $cfgFile -Encoding utf8
-    $argsFor = { param($script, [hashtable]$extra = @{})
+    $argsFor = { param($script, $map, [hashtable]$extra = @{})
         $declared = @([regex]::Matches((Get-Content $script -Raw), '(?m)\[\w+\]\$(\w+)') | ForEach-Object { $_.Groups[1].Value })
-        $a = @(); foreach ($k in $names.Keys) { if ($declared -contains $k) { $a += "-$k", $names[$k] } }
+        $a = @(); foreach ($k in $map.Keys) { if ($declared -contains $k) { $a += "-$k", $map[$k] } }
         foreach ($k in $extra.Keys) { if ($declared -contains $k) { $a += "-$k", $extra[$k] } }
         , $a }
-    $seedArgs = & $argsFor $seed
+    $seedArgs = & $argsFor $seed $names
     & $progress "$($d.Name): seed"
     pwsh -NoProfile -File $seed @seedArgs *>&1 | Tee-Object -FilePath (Join-Path $work "$($d.Name).log") -Append
     if ($LASTEXITCODE -ne 0) { & $stopIfUnavailable (Join-Path $work "$($d.Name).log"); $failed += "$($d.Name) (seed)"; & $progress "$($d.Name): seed FAILED"; continue }
+    # Pool projects keep their own names (#3366): the seed took each project role under its scratch name as a label,
+    # so the label is looked up in this run's leases and the config and assertions get the pool name. A label not in any
+    # lease (wicore-fresh's brand-new project) keeps its name.
+    $final = [ordered]@{}; foreach ($k in $names.Keys) { $final[$k] = $names[$k] }
+    $roleKeys = @($names.Keys | Where-Object { $_ -notmatch 'Process$' })
+    $resolved = if ($roleKeys) { Resolve-E2EPoolName -Labels @($roleKeys | ForEach-Object { $names[$_] }) -Run $poolRun } else { @{} }
+    foreach ($k in $roleKeys) { if ($resolved.Contains($names[$k])) { $final[$k] = $resolved[$names[$k]].Name; "   $k=$($resolved[$names[$k]].Org)/$($final[$k])" } }
+    $cfgText = Get-Content $config -Raw
+    foreach ($k in ($defaults.Keys | Sort-Object { $defaults[$_].Length } -Descending)) { $cfgText = $cfgText.Replace($defaults[$k], $final[$k]) }
+    $cfgFile = Join-Path $work "$($d.Name).json"
+    $cfgText | Set-Content $cfgFile -Encoding utf8
     & $renewPool
     & $progress "$($d.Name): migration"
     pwsh -NoProfile -File tools/e2e/Invoke-MigrationE2E.ps1 -Config $cfgFile *>&1 | Tee-Object -FilePath (Join-Path $work "$($d.Name).log") -Append
     if ($LASTEXITCODE -ne 0) { $failed += "$($d.Name) (migration)"; & $progress "$($d.Name): migration FAILED"; continue }
     & $renewPool
     & $progress "$($d.Name): assertions"
-    $assertArgs = & $argsFor $assert @{ OutFile = (Join-Path $work "$($d.Name).assert.md") }
+    $assertArgs = & $argsFor $assert $final @{ OutFile = (Join-Path $work "$($d.Name).assert.md") }
     pwsh -NoProfile -File $assert @assertArgs *>&1 | Tee-Object -FilePath (Join-Path $work "$($d.Name).log") -Append
     if ($LASTEXITCODE -ne 0) { & $stopIfUnavailable (Join-Path $work "$($d.Name).log"); $failed += "$($d.Name) (assertions)"; & $progress "$($d.Name): assertions FAILED" } else { & $progress "$($d.Name): passed" }
 }

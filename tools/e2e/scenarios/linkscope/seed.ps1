@@ -16,11 +16,11 @@ Import-Module (Join-Path $PSScriptRoot "..\..\E2EAzDo.psm1") -Force
 Import-Module (Join-Path $PSScriptRoot "..\..\E2ESeed.psm1") -Force
 
 Set-E2EOrg nkdagility-adomt-target
-New-E2EProject -Name $Tgt -Process $Process | Out-Null
+$Tgt = (New-E2EProject -Name $Tgt -Process $Process).name
 # config-fail.json: Bug is disabled in this target, so the Bug fails and the run must exit 1 although the link skips are not failures.
-New-E2EProject -Name $FailTgt -Process $NoBugProcess | Out-Null
+$FailTgt = (New-E2EProject -Name $FailTgt -Process $NoBugProcess).name
 Set-E2EOrg nkdagility-adomt-source
-New-E2EProject -Name $Src -Process $Process | Out-Null
+$Src = (New-E2EProject -Name $Src -Process $Process).name
 # Gone is the one project the pool cannot give (#3342): it is deleted below, so it is made in the source org only.
 New-E2EDisposableProject -Name $Gone -Process $Process | Out-Null
 

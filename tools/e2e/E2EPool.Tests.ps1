@@ -2,9 +2,6 @@
 # The scratch project pool (#3342). No test reaches Azure DevOps: Invoke-E2ERest is mocked inside the module.
 BeforeAll {
     Import-Module (Join-Path $PSScriptRoot "E2EAzDo.psm1") -Force -WarningAction SilentlyContinue
-    # Every take waits on the tool's work item store (#3366); StoreProbe is never built or run here: it answers
-    # "listed" unless a test says otherwise.
-    Mock -ModuleName E2EAzDo Invoke-E2EStoreProbe { [pscustomobject]@{ ExitCode = 0; Output = "listed" } }
     Mock -ModuleName E2EAzDo Write-Host {}
 }
 
@@ -118,21 +115,24 @@ Describe "Request-E2EPoolProject" {
         }
     }
 
-    It "returns a project of that name already held by this run, without taking another" {
+    It "returns the project this run holds under that label, switched to the process, without taking another (#3366)" {
         InModuleScope E2EAzDo {
-            Mock Invoke-E2ERest { [pscustomobject]@{ id = "p1"; name = "amte2e-x-tgt" } } -ParameterFilter { $Path -eq "_apis/projects/amte2e-x-tgt" }
-            Mock Get-E2EPoolLease { [pscustomobject]@{ Slot = 3; Token = (Get-E2EPoolOwner).Token } }
-            Mock Set-E2EPoolLease {}
-            Mock Get-E2EPoolProject { throw "no pool scan expected" }
-            (Request-E2EPoolProject -Name "amte2e-x-tgt" -Org "nkdagility-adomt-target").PoolSlot | Should -Be 3
+            $mine = [pscustomobject]@{ Id = "p3"; Name = "amte2e-pool-03"; Slot = 3; Lease = [pscustomobject]@{ Label = "amte2e-x-tgt"; Run = "runA"; Token = (Get-E2EPoolOwner).Token }; State = "Held" }
+            Mock Get-E2EPoolProject { @($mine) } -ParameterFilter { $Owner }
+            Mock Get-E2EPoolProject { throw "no pool scan expected" } -ParameterFilter { $All }
+            Mock Invoke-E2ERest { [pscustomobject]@{ id = "p3"; name = "amte2e-pool-03" } } -ParameterFilter { $Path -eq "_apis/projects/p3" }
+            Mock Switch-E2EPoolProcess {}; Mock Set-E2EPoolLease {}; Mock New-E2EPoolLease { throw "no new claim expected" }
+            $p = Request-E2EPoolProject -Name "amte2e-x-tgt" -Process "amte2e-other" -Org "nkdagility-adomt-target"
+            $p.name | Should -Be "amte2e-pool-03"; $p.PoolSlot | Should -Be 3
+            Should -Invoke Switch-E2EPoolProcess -Times 1 -Exactly -ParameterFilter { $ProjectId -eq "p3" -and $Process -eq "amte2e-other" }
         }
     }
 
-    It "refuses a project of that name held by another run" {
+    It "refuses a pool name this run does not hold (#3366)" {
         InModuleScope E2EAzDo {
-            Mock Invoke-E2ERest { [pscustomobject]@{ id = "p1"; name = "amte2e-x-tgt" } } -ParameterFilter { $Path -eq "_apis/projects/amte2e-x-tgt" }
-            Mock Get-E2EPoolLease { [pscustomobject]@{ Slot = 3; Token = "other|9|runB" } }
-            { Request-E2EPoolProject -Name "amte2e-x-tgt" -Org "nkdagility-adomt-target" } | Should -Throw "*not held by this run*"
+            Mock Get-E2EPoolProject { @() } -ParameterFilter { $Owner }
+            Mock New-E2EPoolLease { throw "no claim expected" }
+            { Request-E2EPoolProject -Name "amte2e-pool-03" -Org "nkdagility-adomt-target" } | Should -Throw "Pool project nkdagility-adomt-target/amte2e-pool-03 is not held by this run*"
         }
     }
 
@@ -169,37 +169,51 @@ Describe "Request-E2EPoolProject" {
         }
     }
 
-    It "gives a slot that failed after its rename its pool name back before freeing the lease" {
+    It "a take never renames: it returns the pool name and records the label in the lease (#3366)" {
         InModuleScope E2EAzDo {
-            Mock Get-E2EProjectOrNull { $null }
-            Mock Get-E2EPoolProject { @([pscustomobject]@{ Id = "p1"; Name = "amte2e-pool-01"; Slot = 1; Lease = $null; State = "Free" }) }
-            Mock New-E2EPoolLease { $true }
-            Mock Clear-E2EPoolProject {}
-            Mock Switch-E2EPoolProcess {}
-            Mock Rename-E2EPoolProject {}
-            Mock Set-E2EPoolLease { throw "renew failed" }
-            Mock Invoke-E2ERest { [pscustomobject]@{ id = "p1"; name = "amte2e-x-tgt" } } -ParameterFilter { $Path -eq "_apis/projects/p1" }
-            Mock Remove-E2EPoolLease {}
-            { Request-E2EPoolProject -Name "amte2e-x-tgt" -Org "nkdagility-adomt-target" } | Should -Throw "*renew failed (lease freed)*"
-            Should -Invoke Rename-E2EPoolProject -Times 1 -Exactly -ParameterFilter { $Name -eq "amte2e-pool-01" }
-            Should -Invoke Remove-E2EPoolLease -Times 1 -Exactly
+            Mock Get-E2EPoolProject { @() } -ParameterFilter { $Owner }
+            Mock Get-E2EPoolProject { @([pscustomobject]@{ Id = "p1"; Name = "amte2e-pool-01"; Slot = 1; Lease = $null; State = "Free" }) } -ParameterFilter { $All }
+            Mock New-E2EPoolLease { $true }; Mock Clear-E2EPoolProject {}; Mock Switch-E2EPoolProcess {}; Mock Set-E2EPoolLease {}
+            Mock Rename-E2EPoolProject { throw "no rename expected" }
+            Mock Invoke-E2ERest { [pscustomobject]@{ id = "p1"; name = "amte2e-pool-01" } } -ParameterFilter { $Path -eq "_apis/projects/p1" }
+            (Request-E2EPoolProject -Name "amte2e-x-tgt" -Org "nkdagility-adomt-target").name | Should -Be "amte2e-pool-01"
+            Should -Invoke New-E2EPoolLease -Times 1 -Exactly -ParameterFilter { $ProjectId -eq "p1" -and $Label -eq "amte2e-x-tgt" }
+            Should -Invoke Rename-E2EPoolProject -Times 0 -Exactly
         }
     }
 
-    It "keeps the lease when the pool name cannot be given back, so the slot is still found" {
+    It "a failed slot's lease is freed without a rename, and the failure names it (#3366)" {
         InModuleScope E2EAzDo {
-            Mock Get-E2EProjectOrNull { $null }
-            Mock Get-E2EPoolProject { @([pscustomobject]@{ Id = "p1"; Name = "amte2e-pool-01"; Slot = 1; Lease = $null; State = "Free" }) }
-            Mock New-E2EPoolLease { $true }
-            Mock Clear-E2EPoolProject {}
-            Mock Switch-E2EPoolProcess {}
-            Mock Rename-E2EPoolProject {}
-            Mock Rename-E2EPoolProject { throw "rename refused" } -ParameterFilter { $Name -eq "amte2e-pool-01" }
+            Mock Get-E2EPoolProject { @() } -ParameterFilter { $Owner }
+            Mock Get-E2EPoolProject { @([pscustomobject]@{ Id = "p1"; Name = "amte2e-pool-01"; Slot = 1; Lease = $null; State = "Free" }) } -ParameterFilter { $All }
+            Mock New-E2EPoolLease { $true }; Mock Clear-E2EPoolProject {}; Mock Switch-E2EPoolProcess {}
             Mock Set-E2EPoolLease { throw "renew failed" }
-            Mock Invoke-E2ERest { [pscustomobject]@{ id = "p1"; name = "amte2e-x-tgt" } } -ParameterFilter { $Path -eq "_apis/projects/p1" }
+            Mock Rename-E2EPoolProject { throw "no rename expected" }
             Mock Remove-E2EPoolLease {}
-            { Request-E2EPoolProject -Name "amte2e-x-tgt" -Org "nkdagility-adomt-target" } | Should -Throw "*lease kept until it expires*"
-            Should -Invoke Remove-E2EPoolLease -Times 0 -Exactly
+            { Request-E2EPoolProject -Name "amte2e-x-tgt" -Org "nkdagility-adomt-target" } | Should -Throw "*amte2e-pool-01: renew failed (lease freed)*"
+            Should -Invoke Remove-E2EPoolLease -Times 1 -Exactly
+            Should -Invoke Rename-E2EPoolProject -Times 0 -Exactly
+        }
+    }
+
+    It "keeps the lease when it cannot be freed, so the slot expires and is found again (#3366)" {
+        InModuleScope E2EAzDo {
+            Mock Get-E2EPoolProject { @() } -ParameterFilter { $Owner }
+            Mock Get-E2EPoolProject { @([pscustomobject]@{ Id = "p1"; Name = "amte2e-pool-01"; Slot = 1; Lease = $null; State = "Free" }) } -ParameterFilter { $All }
+            Mock New-E2EPoolLease { $true }; Mock Clear-E2EPoolProject {}; Mock Switch-E2EPoolProcess {}
+            Mock Set-E2EPoolLease { throw "renew failed" }
+            Mock Remove-E2EPoolLease { throw "delete refused" }
+            { Request-E2EPoolProject -Name "amte2e-x-tgt" -Org "nkdagility-adomt-target" } | Should -Throw "*lease kept until it expires: delete refused*"
+        }
+    }
+
+    It "does not take an old-style renamed project with a stale lease: clean-up renames it back first (#3366)" {
+        InModuleScope E2EAzDo {
+            $stale = [pscustomobject]@{ Token = "m|1|old"; Expires = [datetime]::UtcNow.AddHours(-1) }
+            Mock Get-E2EPoolProject { @() } -ParameterFilter { $Owner }
+            Mock Get-E2EPoolProject { @([pscustomobject]@{ Id = "p9"; Name = "amte2e-3258-old-src"; Slot = 9; Lease = $stale; State = "Expired" }) } -ParameterFilter { $All }
+            Mock Remove-E2EPoolStaleLease { throw "no takeover expected" }
+            { Request-E2EPoolProject -Name "amte2e-x-tgt" -Org "nkdagility-adomt-target" } | Should -Throw "No free pool project in nkdagility-adomt-target.*"
         }
     }
 
@@ -671,11 +685,10 @@ Describe "an outage during a failed slot's recovery (#3351, CodeRabbit review)" 
             Mock Get-E2EPoolProject { @([pscustomobject]@{ Org = "o"; Id = "p1"; Name = "amte2e-pool-01"; Slot = 1; Lease = $null; State = "Free" }, [pscustomobject]@{ Org = "o"; Id = "p2"; Name = "amte2e-pool-02"; Slot = 2; Lease = $null; State = "Free" }) }
             Mock New-E2EPoolLease { $true }
             Mock Clear-E2EPoolProject { throw "Could not clear o/amte2e-pool-01: a step failed" }
-            Mock Invoke-E2ERest { throw [E2EUnavailableException]::new("GET _apis/projects/p1 in o returned HTML instead of JSON after 4 tries; Azure DevOps is unavailable. Every lease is kept.") }
-            Mock Remove-E2EPoolLease {}
-            { Request-E2EPoolProject -Name "amte2e-new-src" -Org "o" } | Should -Throw "GET _apis/projects/p1 in o returned HTML*"
+            # Freeing the lease reads the teams list; Azure DevOps is unavailable there (#3366: no rename to undo first).
+            Mock Remove-E2EPoolLease { throw [E2EUnavailableException]::new("GET _apis/projects/p1/teams in o returned HTML instead of JSON after 4 tries; Azure DevOps is unavailable. Every lease is kept.") }
+            { Request-E2EPoolProject -Name "amte2e-new-src" -Org "o" } | Should -Throw "GET _apis/projects/p1/teams in o returned HTML*"
             Should -Invoke New-E2EPoolLease -Times 1 -Exactly
-            Should -Invoke Remove-E2EPoolLease -Times 0 -Exactly
         }
     }
 }
@@ -729,119 +742,68 @@ Describe "a renamed project is ready only when the work item store knows its nam
         }
     }
 
-    It "returns once the work item store lists the name (#3366)" {
+    It "a give-back clears and switches back but never renames a pool project (#3366)" {
         InModuleScope E2EAzDo {
-            Mock Start-Sleep {}
-            Mock Invoke-E2EStoreProbe { [pscustomobject]@{ ExitCode = 0; Output = "listed" } }
-            { Wait-E2EProjectInStore "amte2e-x-tgt" "o" } | Should -Not -Throw
-            Should -Invoke Invoke-E2EStoreProbe -Times 1 -Exactly -ParameterFilter { $Name -eq "amte2e-x-tgt" -and $Org -eq "o" }
+            Mock Get-E2EProjectOrNull { [pscustomobject]@{ id = "p4"; name = "amte2e-pool-04" } }
+            Mock Get-E2EPoolLease { [pscustomobject]@{ Slot = 4; Token = (Get-E2EPoolOwner).Token; Label = "amte2e-x-src" } }
+            Mock Clear-E2EPoolProject {}; Mock Switch-E2EPoolProcess {}; Mock Remove-E2EPoolLease {}
+            Mock Rename-E2EPoolProject { throw "no rename expected" }
+            Reset-E2EPoolProject -Name "amte2e-pool-04" -Org "o" | Should -Be "amte2e-pool-04"
+            Should -Invoke Rename-E2EPoolProject -Times 0 -Exactly
+            Should -Invoke Remove-E2EPoolLease -Times 1 -Exactly
         }
     }
 
-    It "asks the store again while it does not list the name, and retries a probe error (#3366)" {
+    It "a give-back by label finds the project this run holds under it (#3366)" {
         InModuleScope E2EAzDo {
-            $script:p = 0
-            Mock Start-Sleep {}
-            Mock Invoke-E2EStoreProbe { $script:p++; [pscustomobject]@{ ExitCode = @(3, 2, 3, 0)[$script:p - 1]; Output = "x" } }
-            { Wait-E2EProjectInStore "amte2e-x-tgt" "o" } | Should -Not -Throw
-            $script:p | Should -Be 4
+            Mock Get-E2EProjectOrNull { $null }
+            Mock Get-E2EPoolHeld { [pscustomobject]@{ Id = "p4"; Name = "amte2e-pool-04"; Slot = 4 } }
+            Mock Invoke-E2ERest { [pscustomobject]@{ id = "p4"; name = "amte2e-pool-04" } } -ParameterFilter { $Path -eq "_apis/projects/p4" }
+            Mock Get-E2EPoolLease { [pscustomobject]@{ Slot = 4; Token = (Get-E2EPoolOwner).Token; Label = "amte2e-x-src" } }
+            Mock Clear-E2EPoolProject {}; Mock Switch-E2EPoolProcess {}; Mock Remove-E2EPoolLease {}; Mock Rename-E2EPoolProject {}
+            Remove-E2EProject "amte2e-x-src" -Org "o"
+            Should -Invoke Clear-E2EPoolProject -Times 1 -Exactly -ParameterFilter { $ProjectId -eq "p4" }
+            Should -Invoke Rename-E2EPoolProject -Times 0 -Exactly
         }
     }
 
-    It "fails with the store's last answer when it never lists the name (#3366)" {
+    It "a crashed run's project from before #3366 is renamed back to its pool name on give-back" {
         InModuleScope E2EAzDo {
-            Mock Start-Sleep {}
-            Mock Invoke-E2EStoreProbe { [pscustomobject]@{ ExitCode = 3; Output = "It lists: amte2e-pool-01" } }
-            { Wait-E2EProjectInStore "amte2e-x-tgt" "o" -TimeoutSeconds 0 } | Should -Throw "The work item store in o still did not list amte2e-x-tgt after 0 seconds*Last probe (exit 3): It lists: amte2e-pool-01"
+            Mock Get-E2EProjectOrNull { [pscustomobject]@{ id = "p5"; name = "amte2e-3258-old-src" } }
+            Mock Get-E2EPoolLease { [pscustomobject]@{ Slot = 5; Token = (Get-E2EPoolOwner).Token; Label = "" } }
+            Mock Clear-E2EPoolProject {}; Mock Switch-E2EPoolProcess {}; Mock Remove-E2EPoolLease {}; Mock Rename-E2EPoolProject {}
+            Reset-E2EPoolProject -Name "amte2e-3258-old-src" -Org "o" | Should -Be "amte2e-pool-05"
+            Should -Invoke Rename-E2EPoolProject -Times 1 -Exactly -ParameterFilter { $ProjectId -eq "p5" -and $Name -eq "amte2e-pool-05" }
         }
     }
 
-    It "reports a probe that keeps erroring (#3366)" {
+    It "the label survives the lease text round trip and a renewal (#3366)" {
         InModuleScope E2EAzDo {
-            Mock Start-Sleep {}
-            Mock Invoke-E2EStoreProbe { [pscustomobject]@{ ExitCode = 2; Output = "StoreProbe failed: x" } }
-            { Wait-E2EProjectInStore "amte2e-x-tgt" "o" -TimeoutSeconds 0 } | Should -Throw "*Last probe (exit 2): StoreProbe failed: x"
+            $t = ConvertTo-E2EPoolLease -Slot 7 -Claimed ([datetime]::UtcNow) -Expires ([datetime]::UtcNow.AddHours(2)) -Item 3366 -Label "amte2e-3366-p1-wicore-src"
+            (ConvertFrom-E2EPoolLease $t).Label | Should -Be "amte2e-3366-p1-wicore-src"
+            $team = [pscustomobject]@{ id = "t1"; description = $t }
+            Mock Assert-E2EPoolLeaseHeld { (ConvertFrom-E2EPoolLease $team.description) | Add-Member -NotePropertyName Team -NotePropertyValue $team -PassThru -Force }
+            Mock Invoke-E2ERest { $script:sent = $Body.description } -ParameterFilter { $Method -eq "PATCH" }
+            try { Set-E2EPoolLease "p1" "o" -Renew } catch {}
+            (ConvertFrom-E2EPoolLease $script:sent).Label | Should -Be "amte2e-3366-p1-wicore-src"
         }
     }
 
-    It "gives each slot 5 minutes by default (#3366)" {
+    It "Resolve-E2EPoolName finds each label's pool project in either org, scoped to a run (#3366)" {
         InModuleScope E2EAzDo {
-            Mock Start-Sleep {}
-            Mock Invoke-E2EStoreProbe { [pscustomobject]@{ ExitCode = 3; Output = "x" } }
-            # A clock that moves 301 s per read: the first try runs, then the 300-second limit is passed.
-            $script:t = [datetime]'2026-01-01'
-            Mock Get-Date { $script:t = $script:t.AddSeconds(301); $script:t }
-            { Wait-E2EProjectInStore "amte2e-x-tgt" "o" } | Should -Throw "*after 300 seconds*"
+            Mock Get-E2EPoolProject { @([pscustomobject]@{ Name = "amte2e-pool-11"; Lease = [pscustomobject]@{ Label = "x-src"; Run = "r1" } }, [pscustomobject]@{ Name = "amte2e-pool-12"; Lease = [pscustomobject]@{ Label = "x-src"; Run = "r2" } }) } -ParameterFilter { $Org -eq "s" }
+            Mock Get-E2EPoolProject { @([pscustomobject]@{ Name = "amte2e-pool-21"; Lease = [pscustomobject]@{ Label = "x-tgt"; Run = "r1" } }) } -ParameterFilter { $Org -eq "t" }
+            $r = Resolve-E2EPoolName -Labels "x-src", "x-tgt", "x-none" -Run "r1" -Org "s", "t"
+            $r["x-src"].Name | Should -Be "amte2e-pool-11"; $r["x-src"].Org | Should -Be "s"
+            $r["x-tgt"].Name | Should -Be "amte2e-pool-21"; $r["x-tgt"].Org | Should -Be "t"
+            $r.Contains("x-none") | Should -BeFalse
         }
     }
 
-    It "a take waits on the store after the rename, before it renews the lease (#3366)" {
+    It "Resolve-E2EPoolName refuses a label held twice (#3366)" {
         InModuleScope E2EAzDo {
-            $script:order = [System.Collections.Generic.List[string]]::new()
-            Mock Get-E2EProjectOrNull { $null } -ParameterFilter { $NameOrId -eq "amte2e-x-tgt" }
-            Mock Get-E2EPoolProject { @([pscustomobject]@{ Id = "p1"; Name = "amte2e-pool-01"; Slot = 1; Lease = $null; State = "Free" }) }
-            Mock New-E2EPoolLease { $true }; Mock Clear-E2EPoolProject {}; Mock Switch-E2EPoolProcess {}
-            Mock Rename-E2EPoolProject { $script:order.Add("rename") }
-            Mock Wait-E2EProjectInStore { $script:order.Add("store $Name $Org") }
-            Mock Set-E2EPoolLease { $script:order.Add("renew") }
-            Mock Invoke-E2ERest { [pscustomobject]@{ id = "p1"; name = "amte2e-x-tgt" } } -ParameterFilter { $Path -eq "_apis/projects/p1" }
-            (Request-E2EPoolProject -Name "amte2e-x-tgt" -Org "nkdagility-adomt-target").PoolSlot | Should -Be 1
-            $script:order -join "," | Should -Be "rename,store amte2e-x-tgt nkdagility-adomt-target,renew"
-        }
-    }
-
-    It "a slot whose store does not list the name in time is released and the next slot taken (#3366)" {
-        InModuleScope E2EAzDo {
-            $env:AMTE2E_POOL_OWNER = "4242:runA"
-            Mock Get-E2EProjectOrNull { $null } -ParameterFilter { $NameOrId -eq "amte2e-x-tgt" }
-            Mock Get-E2EPoolProject { @([pscustomobject]@{ Id = "p1"; Name = "amte2e-pool-01"; Slot = 1; Lease = $null; State = "Free" }, [pscustomobject]@{ Id = "p2"; Name = "amte2e-pool-02"; Slot = 2; Lease = $null; State = "Free" }) }
-            Mock New-E2EPoolLease { $true }; Mock Clear-E2EPoolProject {}; Mock Switch-E2EPoolProcess {}; Mock Set-E2EPoolLease {}
-            $script:renamed = @{}
-            Mock Rename-E2EPoolProject { $script:renamed[$ProjectId] = $Name }
-            $script:waits = 0
-            Mock Wait-E2EProjectInStore { $script:waits++; if ($script:waits -eq 1) { throw "The work item store in $Org still did not list $Name after 300 seconds" } }
-            Mock Invoke-E2ERest { [pscustomobject]@{ id = $Path.Split('/')[-1]; name = $script:renamed[$Path.Split('/')[-1]] } } -ParameterFilter { $Path -like "_apis/projects/p*" }
-            Mock Remove-E2EPoolLease {}
-            (Request-E2EPoolProject -Name "amte2e-x-tgt" -Org "nkdagility-adomt-target").PoolSlot | Should -Be 2
-            $script:renamed["p1"] | Should -Be "amte2e-pool-01"
-            Should -Invoke Remove-E2EPoolLease -Times 1 -Exactly -ParameterFilter { $ProjectId -eq "p1" }
-        }
-    }
-
-    It "three lagging slots fail the take, naming each and the store's answer (#3366)" {
-        InModuleScope E2EAzDo {
-            $env:AMTE2E_POOL_OWNER = "4242:runA"
-            Mock Get-E2EProjectOrNull { $null } -ParameterFilter { $NameOrId -eq "amte2e-x-tgt" }
-            Mock Get-E2EPoolProject { @(1..4 | ForEach-Object { [pscustomobject]@{ Id = "p$_"; Name = "amte2e-pool-0$_"; Slot = $_; Lease = $null; State = "Free" } }) }
-            Mock New-E2EPoolLease { $true }; Mock Clear-E2EPoolProject {}; Mock Switch-E2EPoolProcess {}; Mock Set-E2EPoolLease {}; Mock Rename-E2EPoolProject {}
-            Mock Wait-E2EProjectInStore { throw "The work item store in $Org still did not list $Name after 300 seconds" }
-            Mock Invoke-E2ERest { [pscustomobject]@{ id = "x"; name = "amte2e-x-tgt" } } -ParameterFilter { $Path -like "_apis/projects/p*" }
-            Mock Remove-E2EPoolLease {}
-            { Request-E2EPoolProject -Name "amte2e-x-tgt" -Org "nkdagility-adomt-target" } | Should -Throw "No free pool project in nkdagility-adomt-target. Slots that failed: amte2e-pool-01: The work item store*; amte2e-pool-02: *; amte2e-pool-03: *"
-            Should -Invoke Wait-E2EProjectInStore -Times 3 -Exactly
-        }
-    }
-
-    It "an outage while waiting on the store stops the take and keeps the lease (#3366)" {
-        InModuleScope E2EAzDo {
-            $env:AMTE2E_POOL_OWNER = "4242:runA"
-            Mock Get-E2EProjectOrNull { $null } -ParameterFilter { $NameOrId -eq "amte2e-x-tgt" }
-            Mock Get-E2EPoolProject { @([pscustomobject]@{ Id = "p1"; Name = "amte2e-pool-01"; Slot = 1; Lease = $null; State = "Free" }, [pscustomobject]@{ Id = "p2"; Name = "amte2e-pool-02"; Slot = 2; Lease = $null; State = "Free" }) }
-            Mock New-E2EPoolLease { $true }; Mock Clear-E2EPoolProject {}; Mock Switch-E2EPoolProcess {}; Mock Set-E2EPoolLease {}; Mock Rename-E2EPoolProject {}
-            Mock Wait-E2EProjectInStore { throw [E2EUnavailableException]::new("GET x in o returned HTML instead of JSON after 4 tries; Azure DevOps is unavailable. Every lease is kept.") }
-            Mock Remove-E2EPoolLease {}
-            { Request-E2EPoolProject -Name "amte2e-x-tgt" -Org "nkdagility-adomt-target" } | Should -Throw "*Azure DevOps is unavailable*"
-            Should -Invoke Remove-E2EPoolLease -Times 0 -Exactly
-            Should -Invoke Wait-E2EProjectInStore -Times 1 -Exactly
-        }
-    }
-
-    It "refuses to probe an organisation that is not a test organisation (#3366)" {
-        InModuleScope E2EAzDo {
-            Mock Get-E2EStoreProbePath { "x.exe" }
-            # The function itself, not the file-wide mock of it.
-            { & ${function:Invoke-E2EStoreProbe} "amte2e-x" "contoso" } | Should -Throw "Organisation 'contoso' is not a test organisation."
-            Should -Invoke Get-E2EStoreProbePath -Times 0 -Exactly
+            Mock Get-E2EPoolProject { @([pscustomobject]@{ Name = "amte2e-pool-11"; Lease = [pscustomobject]@{ Label = "x-src"; Run = "r1" } }, [pscustomobject]@{ Name = "amte2e-pool-12"; Lease = [pscustomobject]@{ Label = "x-src"; Run = "r2" } }) }
+            { Resolve-E2EPoolName -Labels "x-src" -Org "s" } | Should -Throw "Label 'x-src' is held twice*"
         }
     }
 
@@ -849,7 +811,7 @@ Describe "a renamed project is ready only when the work item store knows its nam
         InModuleScope E2EAzDo {
             Mock Start-Sleep {}
             Mock Invoke-E2ERest { throw "The project specified is not found in hierarchy." } -ParameterFilter { $Path -like "_apis/wit/wiql*" }
-            { Wait-E2EProjectInHierarchy "amte2e-x-tgt" "o" -Tries 4 -WaitSeconds 3 } | Should -Throw "Project o/amte2e-x-tgt answers by its new name, but the work item store still did not know it after 12 seconds*"
+            { Wait-E2EProjectInHierarchy "amte2e-x-tgt" "o" -Tries 4 -WaitSeconds 3 } | Should -Throw "Project o/amte2e-x-tgt answers by its name, but the work item store still did not know it after 12 seconds*"
         }
     }
 
@@ -862,13 +824,14 @@ Describe "a renamed project is ready only when the work item store knows its nam
         }
     }
 
-    It "New-E2EProject returns the project only after the hierarchy wait" {
+    It "New-E2EProject returns the pool project only after the hierarchy wait on its own name (#3366)" {
         InModuleScope E2EAzDo {
-            Mock Request-E2EPoolProject { [pscustomobject]@{ id = "p1"; name = "amte2e-x-tgt"; PoolSlot = 1 } }
+            Mock Request-E2EPoolProject { [pscustomobject]@{ id = "p1"; name = "amte2e-pool-01"; PoolSlot = 1 } }
             Mock Invoke-E2ERest { [pscustomobject]@{ value = @() } } -ParameterFilter { $Path -like "*classificationnodes*" }
             Mock Wait-E2EProjectInHierarchy {}
-            (New-E2EProject -Name "amte2e-x-tgt" -Org "nkdagility-adomt-target").id | Should -Be "p1"
-            Should -Invoke Wait-E2EProjectInHierarchy -Times 1 -Exactly -ParameterFilter { $Name -eq "amte2e-x-tgt" }
+            (New-E2EProject -Name "amte2e-x-tgt" -Org "nkdagility-adomt-target").name | Should -Be "amte2e-pool-01"
+            Should -Invoke Invoke-E2ERest -Times 1 -Exactly -ParameterFilter { $Path -eq "amte2e-pool-01/_apis/wit/classificationnodes" }
+            Should -Invoke Wait-E2EProjectInHierarchy -Times 1 -Exactly -ParameterFilter { $Name -eq "amte2e-pool-01" }
         }
     }
 }
@@ -910,7 +873,6 @@ Describe "WIQL queries are reads (#3351, CodeRabbit review)" {
             $script:Headers = @{ Authorization = "x" }; $script:n = 0
             Mock Start-Sleep {}
             Mock Invoke-RestMethod { $script:n++; if ($script:n -lt 2) { "<html>busy</html>" } else { [pscustomobject]@{ workItems = @() } } }
-            Mock Invoke-E2EStoreProbe { [pscustomobject]@{ ExitCode = 0; Output = "listed" } }
             { Wait-E2EProjectInHierarchy "amte2e-x-tgt" "nkdagility-adomt-target" } | Should -Not -Throw
             Should -Invoke Invoke-RestMethod -Times 2 -Exactly
         }

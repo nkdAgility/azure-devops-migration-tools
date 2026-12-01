@@ -23,15 +23,15 @@ $ghost = "Ghost Reviewer"
 Set-E2EOrg nkdagility-adomt-target
 $tp = New-E2EBaseProcess -Name "amte2e-3297-tgtproc" -Org nkdagility-adomt-target
 Set-E2EWitDisabled $tp "Bug" $true
-New-E2EProject -Name $tgt -Process "amte2e-3297-tgtproc" | Out-Null
+$tgt = (New-E2EProject -Name $tgt -Process "amte2e-3297-tgtproc").name
 
 Set-E2EOrg nkdagility-adomt-source
 $legacyRef = New-E2EField "amte2e3297Legacy" -Org nkdagility-adomt-source
 $op = New-E2EBaseProcess -Name "amte2e-3297-oldproc" -Org nkdagility-adomt-source
 Add-E2EFieldToWit $op "User Story" $legacyRef
 New-E2EBaseProcess -Name "amte2e-3297-srcproc" -Org nkdagility-adomt-source | Out-Null
-New-E2EProject -Name $old -Process "amte2e-3297-oldproc" | Out-Null
-New-E2EProject -Name $src -Process "amte2e-3297-srcproc" | Out-Null
+$old = (New-E2EProject -Name $old -Process "amte2e-3297-oldproc").name
+$src = (New-E2EProject -Name $src -Process "amte2e-3297-srcproc").name
 
 $bug = Set-E2EWorkItem $src "Bug" -Fields ([ordered]@{ "System.Title" = "3297 bug (type disabled in target)" })
 $related = Set-E2EWorkItem $src "Task" -Fields ([ordered]@{ "System.Title" = "3297 related to the bug" })

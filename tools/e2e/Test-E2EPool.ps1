@@ -39,7 +39,9 @@ switch ($Case) {
             Check "$org take: empty" ($left.Count -eq 0) "$($p.name) slot $($p.PoolSlot) $(if ($left) { $left -join ', ' } else { 'inventory all 0' })"
             Check "$org take: process" ((Get-E2EProjectProcessId $p.id $org) -eq (Get-E2EProcessId $proc $org)) "on $proc"
             $repos = @((Invoke-E2ERest "$($p.id)/_apis/git/repositories" -Org $org).value.name)
-            Check "$org take: name" ($p.name -eq $name -and ($repos -join ',') -eq $name) "project $($p.name), repo $($repos -join ',')"
+            # Never renamed (#3366): the project and its repo keep the pool name, and the lease records the label.
+            $poolName = Format-E2EPoolName $p.PoolSlot
+            Check "$org take: name" ($p.name -eq $poolName -and ($repos -join ',') -eq $poolName -and (Get-E2EPoolLease $p.id $org).Label -eq $name) "project $($p.name), repo $($repos -join ','), label $((Get-E2EPoolLease $p.id $org).Label)"
             Remove-E2EProject $name -Org $org
             $back = Invoke-E2ERest "_apis/projects/$($p.id)" -Org $org
             Check "$org release: name" ($back.name -eq (Format-E2EPoolName $p.PoolSlot)) $back.name

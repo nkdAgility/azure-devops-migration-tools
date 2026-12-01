@@ -15,17 +15,19 @@ Each test org keeps a fixed set of projects named `amte2e-pool-NN`, on `amte2e-a
 
 - **Take.** `New-E2EProject -Name <name> -Process <process>` claims a free pool project by creating the team
   `amte2e-pool-lease` in it. Azure DevOps refuses a second team of that name, so exactly one run gets the project, on
-  any machine. It then clears the project, switches it to the process (`projectprocessmigration`), renames it to the
-  name (the default team and repo follow), and returns it. If no project can be claimed, it fails and names every
-  lease's holder and expiry, held slots under their scenario names included; it never creates a project. A slot that
-  fails part-way gets its pool name back and its lease freed, and the next slot is tried, at most three. If the pool
-  name cannot be given back, the lease is kept until it expires, since while the project has another name its lease is
-  the only record of its slot. The switch is confirmed by the process and by the project offering
+  any machine. It then clears the project and switches it to the process (`projectprocessmigration`), and returns it
+  under its own name, `amte2e-pool-NN`. It never renames it (#3366): the migration tool's work item store can trail a
+  rename by many minutes. `<name>` is recorded in the lease as its label; the seed uses the returned name, and asking
+  again for a label the run holds returns the same project, switched to the process asked for. `Resolve-E2EPoolName`
+  finds the pool project for a label in either test org. If no project can be claimed, it fails and names every lease's
+  holder and expiry; it never creates a project. A slot that fails part-way has its lease freed and the next slot is
+  tried, at most three; if the lease cannot be freed, it is kept until it expires. A crashed run's project from before
+  #3366, still under an old scenario name, is not taken: clean-up renames it back first. The switch is confirmed by the process and by the project offering
   every work item type of that process.
-- **Give back.** `Remove-E2EProject <name>` clears the project, switches it back to `amte2e-agile`, renames it back to
-  `amte2e-pool-NN` and deletes the lease team last. If that fails part-way the lease is kept, so a half-cleared project
+- **Give back.** `Remove-E2EProject <name or label>` clears the project, switches it back to `amte2e-agile` and deletes
+  the lease team last; it renames only a crashed run's project from before #3366 back to `amte2e-pool-NN`. If that fails part-way the lease is kept, so a half-cleared project
   is never handed out; the next take after the lease expires clears it first.
-- **Lease.** The lease team's description holds `slot`, `machine`, `pid`, `run`, `item`, `claimed` and `expires`
+- **Lease.** The lease team's description holds `slot`, `machine`, `pid`, `run`, `item`, `label`, `claimed` and `expires`
   (UTC). It lasts two hours and is renewed on every take and give-back. The holder is the proof (`AMTE2E_POOL_OWNER`,
   `<pid>:<run>`), so seeds it starts share its leases; it renews them before each migration and assertion. An expired lease, or one whose holder is a process on this
   machine that has exited (Orphaned), may be taken over; the taker deletes that lease team only if, read again, it is
