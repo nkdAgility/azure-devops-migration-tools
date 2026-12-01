@@ -53,7 +53,7 @@ Each test org keeps a fixed set of projects named `amte2e-pool-NN`, on `amte2e-a
   definitions, variable groups, service connections, environments, wikis, extra dashboards, queries, extra teams, area
   and iteration children and tags are deleted, and the Overview dashboards kept but emptied of widgets; the repos are
   replaced by one new empty repo. Azure DevOps can keep listing a deleted repo for a while, so the clear waits, polling
-  every 5 seconds for up to 5 minutes, until the listing is the new repo by id and nothing else. Past that it stops and
+  every 5 seconds for up to 5 minutes, until the listing is the new repo by id and nothing else, three reads in a row (the listing can show the deleted repo again after one good read). Past that it stops and
   names each stale repo (name and id) and the seconds waited, and the lease is kept. "Cleared" is checked by
   an inventory of those surfaces read from the service (`Get-E2EPoolInventory`), not by the clearing code's own list.
   A repo it cannot read still counts as `-1`, and the failure says which repo and why.

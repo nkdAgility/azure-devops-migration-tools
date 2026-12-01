@@ -280,14 +280,19 @@ function Test-E2EPoolClear([string]$ProjectId, [string]$Org) {
 # and the #3326 runs outlasted 60s; the wait polls by id and fails loudly past the bound, keeping the lease.
 $script:RepoSettleSeconds = 300
 $script:RepoSettlePollSeconds = 5
+# The listing can show only the new repo once and then the deleted one again (seen live in #3369's proof run 10), so
+# it counts as settled only after this many such reads in a row.
+$script:RepoSettleReads = 3
 
-# Waits until the project's repo listing is exactly the repo $NewId. Throws naming every other repo still listed (the
-# stale repos) and the seconds waited; an empty listing or one without the new repo is never taken as done.
+# Waits until the project's repo listing is exactly the repo $NewId, $RepoSettleReads reads in a row. Throws naming
+# every other repo still listed (the stale repos) and the seconds waited; an empty listing or one without the new repo
+# is never taken as done.
 function Wait-E2EPoolRepoSettled([string]$ProjectId, [string]$NewId, [string]$Org) {
     $tries = [Math]::Max(1, [int][Math]::Ceiling($script:RepoSettleSeconds / $script:RepoSettlePollSeconds))
+    $good = 0
     for ($i = 0; ; $i++) {
         $listed = @(Get-E2EList "$ProjectId/_apis/git/repositories" $Org)
-        if ($listed.Count -eq 1 -and $listed[0].id -eq $NewId) { return }
+        if ($listed.Count -eq 1 -and $listed[0].id -eq $NewId) { $good++; if ($good -ge $script:RepoSettleReads) { return } } else { $good = 0 }
         if ($i -ge $tries) { break }
         Start-Sleep -Seconds $script:RepoSettlePollSeconds
     }

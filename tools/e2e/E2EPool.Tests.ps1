@@ -833,8 +833,24 @@ Describe "Clear-E2EPoolProject waits for the repo listing to be the new repo, by
             1..3 | ForEach-Object { $script:listings.Enqueue(@($script:oldRepo, $script:newRepo)) }
             $script:listings.Enqueue(@($script:newRepo))
             { Clear-E2EPoolProject "p1" "o" } | Should -Not -Throw
-            Should -Invoke Start-Sleep -Times 3 -Exactly -ParameterFilter { $Seconds -eq 5 }
+            # three lingering reads, then three reads of only the new repo in a row: five waits in between
+            Should -Invoke Start-Sleep -Times 5 -Exactly -ParameterFilter { $Seconds -eq 5 }
             Should -Invoke Invoke-E2ERest -Times 1 -Exactly -ParameterFilter { $Path -eq "p1/_apis/git/repositories/old1" -and $Method -eq "DELETE" }
+        }
+    }
+
+    It "does not take one read of only the new repo as settled when the deleted repo shows again" {
+        InModuleScope E2EAzDo {
+            $script:listings.Enqueue(@($script:oldRepo))
+            $script:listings.Enqueue(@($script:newRepo))
+            $script:listings.Enqueue(@($script:oldRepo, $script:newRepo))
+            $script:listings.Enqueue(@($script:newRepo))
+            $script:listings.Enqueue(@($script:newRepo))
+            $script:listings.Enqueue(@($script:newRepo))
+            { Clear-E2EPoolProject "p1" "o" } | Should -Not -Throw
+            # new, old+new (the count starts again), then three of only the new repo: four waits in between
+            Should -Invoke Start-Sleep -Times 4 -Exactly
+            Should -Invoke Get-E2EList -Times 6 -Exactly -ParameterFilter { $Path -eq "p1/_apis/git/repositories" }
         }
     }
 
