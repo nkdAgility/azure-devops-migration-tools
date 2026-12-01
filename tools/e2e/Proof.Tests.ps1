@@ -29,6 +29,18 @@ Describe "proof.ps1 stopIfUnavailable" {
         $e.Exception.Message | Should -Be "GET _apis/projects/p1 in nkdagility-adomt-source returned HTTP 503 after 6 tries; Azure DevOps is unavailable. Every lease is kept."
     }
 
+    It "throws the one line when the error view wrapped it across plain lines (OperationStopped)" {
+        $log = Join-Path $TestDrive "init.log"
+        @(
+            "nkdagility-adomt-source : amte2e-3362-p1-sharedsteps-process (9eef) ready"
+            "OperationStopped: POST"
+            "_apis/work/processes/ec97/workitemtypes/amte2e-3362-p1-sharedsteps-process."
+            "UserStory/fields in nkdagility-adomt-target returned no response (the connection was dropped); it is not sent again, as"
+            "it may have been applied. Every lease is kept."
+        ) | Set-Content $log
+        { & $script:StopIfUnavailable $log } | Should -Throw "POST _apis/work/processes/ec97/workitemtypes/amte2e-3362-p1-sharedsteps-process.UserStory/fields in nkdagility-adomt-target returned no response*Every lease is kept."
+    }
+
     It "does nothing for a log that failed for another reason" {
         $log = Join-Path $TestDrive "other.log"
         "VS402805: Cannot find work item type" | Set-Content $log

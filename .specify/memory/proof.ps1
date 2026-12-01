@@ -81,9 +81,14 @@ $stopIfUnavailable = { param([string]$Log)
     # Every form of the pool's line (a read that kept failing, a write that is not sent again) ends like this. A child's
     # error view can wrap the line ("     | " on each continuation), so the log is joined back before it is matched.
     $text = if (Test-Path $Log) { ((Get-Content $Log -Raw) -replace '\r?\n\s*\|\s?', ' ' -replace '\r?\n', "`n") } else { '' }
-    $m = [regex]::Matches($text, '(\S+ \S+ in \S+ returned [^\n]*?Every lease is kept\.)') | Select-Object -Last 1
+    # Some error views wrap the line with no "|" at all (OperationStopped), so the match also spans plain line breaks.
+    # A path has no spaces, so a path broken across lines is joined back without one.
+    $m = [regex]::Matches($text, '\b(GET|POST|PATCH|PUT|DELETE)\s+(\S+(?:\s+\S+)*?)\s+in\s+(\S+)\s+(returned\s[\s\S]*?Every lease is kept\.)') | Select-Object -Last 1
     # The exception type lives in the module (Import-Module does not export classes), so it is thrown there.
-    if ($m) { & (Get-Module E2EAzDo) { param($msg) throw [E2EUnavailableException]::new($msg) } ($m.Groups[1].Value -replace '\s+', ' ').Trim() }
+    if ($m) {
+        $line = "$($m.Groups[1].Value) $($m.Groups[2].Value -replace '\s', '') in $($m.Groups[3].Value) $(($m.Groups[4].Value -replace '\s+', ' ').Trim())"
+        & (Get-Module E2EAzDo) { param($msg) throw [E2EUnavailableException]::new($msg) } $line
+    }
 }
 $unavailable = $false
 $failed = @(); $notCovered = @(); $scratch = @(); $processes = @(); $used = @(); $released = @(); $notReleased = @()
