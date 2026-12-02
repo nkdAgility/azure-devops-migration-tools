@@ -54,6 +54,10 @@ When Martin asks for status, run `status.ps1` and show its report. Then check ea
 
 When Martin describes new work in chat, file it as a GitHub issue of the right type (Product Backlog Item, Bug or Feedback), state Proposed, in his words. When he tells you to approve it, move it to Approved with `move-state.ps1`: the item being in Approved is the approval. Write nothing procedural on the issue or anywhere else: no approval line, no move record, no worker name. The next pass pulls it.
 
+## Feedback from other agents
+
+Feedback from another agent becomes a backlog item when it arrives. The session that receives it files it on its repo's board, in Proposed, in the agent's words, before replying or acting on it. Nothing is kept only in a chat or a session. What is left is read from the backlog: when asked what remains, the answer is the board's open items.
+
 ## Rules you keep
 
 - Ask Martin only through `ask-martin`.
