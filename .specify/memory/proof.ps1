@@ -86,7 +86,7 @@ $stopIfUnavailable = { param([string]$Log)
     if ($m) { & (Get-Module E2EAzDo) { param($msg) throw [E2EUnavailableException]::new($msg) } ($m.Groups[1].Value -replace '\s+', ' ').Trim() }
 }
 $unavailable = $false
-$failed = @(); $notCovered = @(); $scratch = @(); $processes = @(); $used = @(); $released = @(); $notReleased = @()
+$failed = @(); $notCovered = @(); $scratch = @(); $processes = @(); $used = @(); $released = @(); $notReleased = [ordered]@{}
 # Projects come from the scratch project pool (#3342). Every seed this run starts takes them as this proof, so the
 # proof can give back everything the run holds, after each scenario and again in the finally below.
 $poolRun = "proof-$Item-$RunId"
@@ -117,7 +117,7 @@ $releasePool = {
         catch {
             # Azure DevOps unavailable: stop here, so nothing else is given back and every lease is kept (#3351).
             if ($_.Exception.GetType().Name -eq 'E2EUnavailableException') { throw }
-            $script:notReleased += "NOT DELETED fresh project $fOrg/$fName`: $($_.Exception.Message)"
+            $script:notReleased["fresh $fOrg/$fName"] = "NOT DELETED fresh project $fOrg/$fName`: $($_.Exception.Message)"
         }
     }
     foreach ($org in $poolOrgs) {
@@ -125,7 +125,9 @@ $releasePool = {
         foreach ($h in $held) { $script:used += "$org/$(Format-E2EPoolName $h.Slot)" }
         foreach ($line in @(Clear-E2EPool -Org $org -Owner $poolRun)) {
             $line
-            if ($line -match '^released \S+ -> (\S+)') { $script:released += "$org/$($Matches[1])" } elseif ($line -like 'NOT RELEASED*') { $script:notReleased += $line }
+            if ($line -match '^released \S+ -> (\S+)') { $script:released += "$org/$($Matches[1])" }
+            # A later release of the same project clears its earlier failure; only the last failure is kept (#3359).
+            Update-E2EPoolReleaseState $script:notReleased $line
         }
     }
 }
@@ -219,7 +221,7 @@ foreach ($d in Get-ChildItem tools/e2e/scenarios -Directory) {
 "pool projects used: $((@($used | Sort-Object -Unique)) -join ', ')"
 "released: $((@($released | Sort-Object -Unique) | ForEach-Object { "$_ (cleared)" }) -join ', ')"
 "scratch processes (Remove-E2EObjects.ps1 deletes them): $($processes -join ', ')"
-if ($notReleased) { "NOT RELEASED:"; $notReleased | ForEach-Object { "  $_" }; Write-Error "pool projects could not be given back"; exit 1 }
+if ($notReleased.Count) { "NOT RELEASED:"; $notReleased.Values | ForEach-Object { "  $_" }; Write-Error "pool projects could not be given back"; exit 1 }
 if (-not $scratch) { Write-Error "no scenario was run: the proof covers nothing"; exit 1 }
 if ($failed) { Write-Error "end-to-end proof failed: $($failed -join ', '); each scenario's output is in $work\<scenario>.log"; exit 1 }
 "all covered scenarios passed; results in $work"

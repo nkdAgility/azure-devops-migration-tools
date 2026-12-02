@@ -947,3 +947,110 @@ Describe "WIQL queries are reads (#3351, CodeRabbit review)" {
         }
     }
 }
+
+Describe "the process switch is asked for again (#3359)" {
+    BeforeEach {
+        InModuleScope E2EAzDo {
+            $script:ProcessSwitchPolls = 2
+            Mock Start-Sleep {}
+            Mock Get-E2EProcessId { "agile-id" }
+            Mock Assert-E2EPoolLeaseHeld {}
+            Mock Invoke-E2ERest { [pscustomobject]@{ id = "p1"; name = "amte2e-pool-03" } } -ParameterFilter { $Path -eq "_apis/projects/p1" }
+            Mock Invoke-E2ERest {} -ParameterFilter { $Path -like "*projectprocessmigration" }
+            Mock Invoke-E2ERest { [pscustomobject]@{ value = @() } } -ParameterFilter { $Path -like "*workitemtypes" }
+        }
+    }
+    AfterEach { InModuleScope E2EAzDo { $script:ProcessSwitchPolls = 40 } }
+
+    It "asks again when the first wait ends unswitched, and succeeds on a later attempt" {
+        InModuleScope E2EAzDo {
+            $script:reads = 0
+            # Unswitched for the first attempt's 3 reads (plus the read before it) and the second's first read.
+            Mock Get-E2EProjectProcessId { $script:reads++; if ($script:reads -le 5) { "other" } else { "agile-id" } }
+            Switch-E2EPoolProcess "p1" "amte2e-agile" "o"
+            Should -Invoke Invoke-E2ERest -Times 2 -Exactly -ParameterFilter { $Path -like "*projectprocessmigration" }
+        }
+    }
+
+    It "after 3 attempts throws one line naming the project and saying the lease is kept" {
+        InModuleScope E2EAzDo {
+            Mock Get-E2EProjectProcessId { "other" }
+            $err = $null
+            try { Switch-E2EPoolProcess "p1" "amte2e-agile" "o" } catch { $err = $_.Exception.Message }
+            $err | Should -Be "Project amte2e-pool-03 in o did not switch to process 'amte2e-agile' after 3 attempts; the lease is kept."
+            $err | Should -Not -Match "`n"
+            Should -Invoke Invoke-E2ERest -Times 3 -Exactly -ParameterFilter { $Path -like "*projectprocessmigration" }
+        }
+    }
+
+    It "a reset that hits it keeps the lease" {
+        InModuleScope E2EAzDo {
+            $env:AMTE2E_POOL_OWNER = "4242:runA"
+            Mock Invoke-E2ERest { [pscustomobject]@{ id = "p1"; name = "amte2e-x-tgt" } } -ParameterFilter { -not $Method -or $Method -eq "GET" }
+            Mock Get-E2EPoolLease { [pscustomobject]@{ Slot = 4; Token = (Get-E2EPoolOwner).Token } }
+            Mock Clear-E2EPoolProject {}
+            Mock Switch-E2EPoolProcess { throw "Project amte2e-x-tgt in o did not switch to process 'amte2e-agile' after 3 attempts; the lease is kept." }
+            Mock Remove-E2EPoolLease {}
+            { Reset-E2EPoolProject -Name "amte2e-x-tgt" -Org "nkdagility-adomt-target" } | Should -Throw "*after 3 attempts; the lease is kept.*"
+            Should -Invoke Remove-E2EPoolLease -Times 0 -Exactly
+        }
+    }
+}
+
+Describe "the clear makes copies of leftovers allowed leftovers (#3359)" {
+    It "runs Set-E2EPoolLeftover on each leftover-titled item, and on no ordinary item" {
+        InModuleScope E2EAzDo {
+            Mock Assert-E2EPoolLeaseHeld {}
+            Mock Start-Sleep {}
+            Mock Invoke-E2ERest { [pscustomobject]@{ id = "p1"; name = "amte2e-x-tgt"; defaultTeam = @{ id = "t" } } } -ParameterFilter { $Path -eq "_apis/projects/p1" }
+            Mock Invoke-E2ERest { [pscustomobject]@{ workItems = @(@{ id = 7 }, @{ id = 8 }) } } -ParameterFilter { $Path -eq "p1/_apis/wit/wiql" }
+            Mock Invoke-E2ERest { [pscustomobject]@{ value = @([pscustomobject]@{ id = 9; fields = @{ "System.WorkItemType" = "Task" } }) } } -ParameterFilter { $Path -like "_apis/wit/workitems?ids=*" }
+            Mock Invoke-E2ERest {}
+            $script:idsRead = 0
+            Mock Get-E2EProjectWorkItemIds { $script:idsRead++; if ($script:idsRead -eq 1) { 9 } }
+            Mock Get-E2EList { @([pscustomobject]@{ id = "r"; name = "amte2e-x-tgt" }) } -ParameterFilter { $Path -eq "p1/_apis/git/repositories" }
+            Mock Get-E2EList { @() }
+            Mock Get-E2EDashboards { @() }
+            Mock Get-E2EQueryItems { @() }
+            Mock Get-E2EChildNodes { [pscustomobject]@{ Root = @{ id = 1 }; Children = @() } }
+            Mock Set-E2EPoolLeftover {}
+            Mock Test-E2EPoolClear {}
+            Clear-E2EPoolProject "p1" "o"
+            Should -Invoke Set-E2EPoolLeftover -Times 2 -Exactly
+            Should -Invoke Set-E2EPoolLeftover -Times 1 -Exactly -ParameterFilter { $Id -eq 7 -and $ProjectName -eq "amte2e-x-tgt" }
+            Should -Invoke Set-E2EPoolLeftover -Times 1 -Exactly -ParameterFilter { $Id -eq 8 }
+            Should -Invoke Set-E2EPoolLeftover -Times 0 -Exactly -ParameterFilter { $Id -eq 9 }
+            Should -Invoke Invoke-E2ERest -Times 1 -Exactly -ParameterFilter { $Path -eq "_apis/wit/workitems/9?destroy=true" }
+        }
+    }
+}
+
+Describe "a later release clears an earlier NOT RELEASED (#3359)" {
+    It "NOT RELEASED then released for the same project leaves nothing not released" {
+        InModuleScope E2EAzDo {
+            $n = [ordered]@{}
+            Update-E2EPoolReleaseState $n "NOT RELEASED o/amte2e-x-tgt: Clearing o/amte2e-x-tgt left: repoRefs=-1"
+            Update-E2EPoolReleaseState $n "released o/amte2e-x-tgt -> amte2e-pool-04 (cleared)"
+            $n.Count | Should -Be 0
+        }
+    }
+
+    It "NOT RELEASED with no later release still fails, with its last failure" {
+        InModuleScope E2EAzDo {
+            $n = [ordered]@{}
+            Update-E2EPoolReleaseState $n "NOT RELEASED o/amte2e-x-tgt: first"
+            Update-E2EPoolReleaseState $n "NOT RELEASED o/amte2e-x-tgt: second"
+            @($n.Values) | Should -Be @("NOT RELEASED o/amte2e-x-tgt: second")
+        }
+    }
+
+    It "a release of another project does not clear it" {
+        InModuleScope E2EAzDo {
+            $n = [ordered]@{}
+            Update-E2EPoolReleaseState $n "NOT RELEASED o/amte2e-x-tgt: boom"
+            Update-E2EPoolReleaseState $n "released o/amte2e-y-tgt -> amte2e-pool-05 (cleared)"
+            Update-E2EPoolReleaseState $n "released p/amte2e-x-tgt -> amte2e-pool-01 (cleared)"
+            @($n.Keys) | Should -Be @("o/amte2e-x-tgt")
+        }
+    }
+}
