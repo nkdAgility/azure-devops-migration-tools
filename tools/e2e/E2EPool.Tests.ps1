@@ -860,6 +860,26 @@ Describe "the process switch is asked for again (#3359)" {
         }
     }
 
+    It "a refused repeat request still waits for the earlier switch, and still ends in the one line" {
+        InModuleScope E2EAzDo {
+            $script:posts = 0
+            Mock Invoke-E2ERest { $script:posts++; if ($script:posts -gt 1) { throw "A process migration is already in progress." } } -ParameterFilter { $Path -like "*projectprocessmigration" }
+            Mock Get-E2EProjectProcessId { "other" }
+            $err = $null
+            try { Switch-E2EPoolProcess "p1" "amte2e-agile" "o" } catch { $err = $_.Exception.Message }
+            $err | Should -Be "Project amte2e-pool-03 in o did not switch to process 'amte2e-agile' after 3 attempts; the lease is kept."
+            Should -Invoke Invoke-E2ERest -Times 3 -Exactly -ParameterFilter { $Path -like "*projectprocessmigration" }
+        }
+    }
+
+    It "a refused first request is not hidden" {
+        InModuleScope E2EAzDo {
+            Mock Invoke-E2ERest { throw "Forbidden" } -ParameterFilter { $Path -like "*projectprocessmigration" }
+            Mock Get-E2EProjectProcessId { "other" }
+            { Switch-E2EPoolProcess "p1" "amte2e-agile" "o" } | Should -Throw "Forbidden"
+        }
+    }
+
     It "after 3 attempts throws one line naming the project and saying the lease is kept" {
         InModuleScope E2EAzDo {
             Mock Get-E2EProjectProcessId { "other" }
