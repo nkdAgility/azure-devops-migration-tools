@@ -94,3 +94,58 @@ Describe "outage waits" {
         }
     }
 }
+
+Describe "proof.ps1 otherRunsProcess (#3362)" {
+    BeforeAll {
+        $assign = $script:Ast.Find({ param($n) $n -is [Management.Automation.Language.AssignmentStatementAst] -and $n.Left.Extent.Text -eq '$otherRunsProcess' }, $true)
+        $script:OtherRunsProcess = $assign.Right.Expression.ScriptBlock.GetScriptBlock()
+        # Writes a scenario log and its migration log, as pair 16 B's statedates wrote them.
+        $script:Write = { param([string[]]$Errors, [string]$Own = "56422dcd-c2d3-4dc2-b51a-ac6a4adde99e")
+            $dir = Join-Path $TestDrive ([guid]::NewGuid().ToString("n")); New-Item -ItemType Directory $dir | Out-Null
+            $Errors | Set-Content (Join-Path $dir "migration2026120214.log")
+            $log = Join-Path $dir "statedates.log"
+            @("nkdagility-adomt-target : amte2e-3362-p1-statedates-process ($Own) ready", "LOGS: $dir", "EXIT CODE: 1") | Set-Content $log
+            $log }
+    }
+
+    It "names another run's process when every failed item failed only with VS402805 on it" {
+        $log = & $script:Write @(
+            "[14:50:55 ERR] [v] Source work item 60239 revision 2 (User Story) could not be saved to target work item 56336. Reason: VS402805: Cannot find work item type with reference name &apos;amte2e-agile.Bug&apos; in process named &apos;b820358b-1bbb-442c-a4de-0d96cea091e3&apos;."
+            "[14:51:26 ERR] [v] 1 work item(s) could not be migrated: 60239")
+        @(& $script:OtherRunsProcess $log) | Should -Be @("b820358b-1bbb-442c-a4de-0d96cea091e3")
+    }
+
+    It "accepts the object model's TF237121 read error beside it (longrun-3305, item 59270)" {
+        $log = & $script:Write @(
+            "[14:27:37 ERR] [v] Could not read work item 59270 in ""https://dev.azure.com/nkdagility-adomt-source/"": TF237121: Cannot complete the operation. An unexpected error occurred."
+            "[14:27:38 ERR] [v] Source work item 59270 (User Story) could not be saved to the target. Reason: the source revisions could not be read from Azure DevOps to check the state-stamped values: VS402805: Cannot find work item type with reference name &apos;amte2e-agile.Bug&apos; in process named &apos;ecc649a3-6590-41d3-b6c9-853a82e0496b&apos;."
+            "[14:27:58 ERR] [v] 1 work item(s) could not be migrated: 59270")
+        @(& $script:OtherRunsProcess $log) | Should -Be @("ecc649a3-6590-41d3-b6c9-853a82e0496b")
+    }
+
+    It "names nothing when VS402805 is on the scenario's own process" {
+        $own = "b820358b-1bbb-442c-a4de-0d96cea091e3"
+        $log = & $script:Write -Own $own -Errors @(
+            "[14:50:55 ERR] [v] Source work item 60239 revision 2 (User Story) could not be saved to target work item 56336. Reason: VS402805: Cannot find work item type with reference name 'x.Bug' in process named '$own'."
+            "[14:51:26 ERR] [v] 1 work item(s) could not be migrated: 60239")
+        & $script:OtherRunsProcess $log | Should -BeNullOrEmpty
+    }
+
+    It "names nothing when another failed item failed for another reason" {
+        $log = & $script:Write @(
+            "[14:50:55 ERR] [v] Source work item 60239 revision 2 (User Story) could not be saved to target work item 56336. Reason: VS402805: Cannot find work item type with reference name 'x.Bug' in process named 'b820358b-1bbb-442c-a4de-0d96cea091e3'."
+            "[14:50:56 ERR] [v] Source work item 60240 (Bug) could not be saved to the target. Reason: TF401320: Rule error for field Priority."
+            "[14:51:26 ERR] [v] 2 work item(s) could not be migrated: 60239, 60240")
+        & $script:OtherRunsProcess $log | Should -BeNullOrEmpty
+    }
+
+    It "names nothing when no work item failed (the run failed for another reason)" {
+        $log = & $script:Write @("[14:51:26 ERR] [v] The migration run failed: the config is invalid.")
+        & $script:OtherRunsProcess $log | Should -BeNullOrEmpty
+    }
+
+    It "is called only after a failed migration, and the migration runs again once" {
+        $script:Text | Should -Match '\$LASTEXITCODE -ne 0 -and \(\$others = & \$otherRunsProcess'
+        ([regex]::Matches($script:Text, 'Invoke-MigrationE2E\.ps1')).Count | Should -Be 2
+    }
+}

@@ -63,6 +63,11 @@ Each test org keeps a fixed set of projects named `amte2e-pool-NN`, on `amte2e-a
   6 tries and about 3¾ minutes in all, so a short outage is ridden out; JSON that comes back as text is still a good answer. A write is not sent again, since it may have been applied.
   If it keeps happening, the run stops with one line naming the call and the organisation, and every lease is kept, so
   a later run can take it over once it expires. An unreadable reply is never read as an empty list or as "no lease".
+- **Another run's process change.** While another run switches one of its projects between processes in the same org,
+  the org's process metadata is briefly inconsistent, and a migration reading it can fail a work item with `VS402805`
+  naming that other run's process. When every work item a proof's migration failed failed only that way, and the
+  process named is not one of the scenario's own, the proof says so and runs the migration once more after a minute
+  (#3362); the tool skips what it already migrated. `VS402805` on the scenario's own process still fails it.
 - **Renamed projects.** REST answers to a renamed project before the work item store does, and the migration tool
   finds its project in the work item store. So a project is handed out only once a WIQL query naming it is accepted;
   until then Azure DevOps answers "not found in hierarchy", and the pool waits up to 2 minutes.

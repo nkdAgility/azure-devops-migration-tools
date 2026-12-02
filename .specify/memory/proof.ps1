@@ -90,6 +90,29 @@ $stopIfUnavailable = { param([string]$Log)
         & (Get-Module E2EAzDo) { param($msg) throw [E2EUnavailableException]::new($msg) } $line
     }
 }
+# Another run switching one of its own projects between processes in the same org leaves the org's process metadata
+# inconsistent for a moment, and a migration reading it then fails a work item with VS402805 naming that other run's
+# process (#3362; pair 16: 'amte2e-agile.Bug' in another proof's sharedsteps-3256 process). Returns the processes named
+# when every failed work item failed only that way, so the proof migrates once more; otherwise nothing, and the failure
+# stands. $Own holds this scenario's process ids, from its "(<id>) ready" lines: VS402805 on its own process is a real failure.
+$otherRunsProcess = { param([string]$ScenarioLog)
+    if (-not (Test-Path $ScenarioLog)) { return }
+    $text = Get-Content $ScenarioLog -Raw
+    $own = @([regex]::Matches($text, '\(([0-9a-f-]{36})\) ready') | ForEach-Object { $_.Groups[1].Value })
+    $dir = [regex]::Matches($text, '(?m)^LOGS: (.+?)\s*$') | Select-Object -Last 1
+    if (-not $dir -or -not (Test-Path $dir.Groups[1].Value)) { return }
+    $err = @(Get-ChildItem $dir.Groups[1].Value -Filter 'migration*.log' -Recurse | Where-Object Name -notlike 'migration-errors*' | Get-Content | Where-Object { $_ -match '^\[[\d:]+ ERR\]' })
+    $failedIds = @($err | ForEach-Object { if ($_ -match 'work item\(s\) could not be migrated: ([\d, ]+)') { $Matches[1] -split '[, ]+' | Where-Object { $_ } } })
+    if (-not $failedIds) { return }
+    $named = @{}
+    foreach ($id in $failedIds) {
+        $why = @($err | Where-Object { $_ -match "work item $id\b" -and $_ -match 'could not be (saved|read)' -and $_ -notmatch 'TF237121' })
+        $vs = @($why | ForEach-Object { if ($_ -match "VS402805:.*?in process named (?:&apos;|')([0-9a-f-]{36})") { $Matches[1] } })
+        if (-not $why -or $vs.Count -ne $why.Count -or @($vs | Where-Object { $_ -in $own }).Count) { return }
+        $vs | ForEach-Object { $named[$_] = $true }
+    }
+    @($named.Keys)
+}
 $unavailable = $false
 $failed = @(); $notCovered = @(); $scratch = @(); $processes = @(); $used = @(); $released = @(); $notReleased = [ordered]@{}
 # Projects come from the scratch project pool (#3342). Every seed this run starts takes them as this proof, so the
@@ -194,7 +217,13 @@ foreach ($d in Get-ChildItem tools/e2e/scenarios -Directory) {
     & $renewPool
     & $progress "$($d.Name): migration"
     pwsh -NoProfile -File tools/e2e/Invoke-MigrationE2E.ps1 -Config $cfgFile *>&1 | Tee-Object -FilePath (Join-Path $work "$($d.Name).log") -Append
-    if ($LASTEXITCODE -ne 0) { $failed += "$($d.Name) (migration)"; & $progress "$($d.Name): migration FAILED"; continue }
+    if ($LASTEXITCODE -ne 0 -and ($others = & $otherRunsProcess (Join-Path $work "$($d.Name).log"))) {
+        & $progress "$($d.Name): migration hit another run's process change (VS402805 on $($others -join ', ')); migrating once more"
+        Start-Sleep -Seconds 60
+        & $renewPool
+        pwsh -NoProfile -File tools/e2e/Invoke-MigrationE2E.ps1 -Config $cfgFile *>&1 | Tee-Object -FilePath (Join-Path $work "$($d.Name).log") -Append
+    }
+    if ($LASTEXITCODE -ne 0) { $failed +="$($d.Name) (migration)"; & $progress "$($d.Name): migration FAILED"; continue }
     & $renewPool
     & $progress "$($d.Name): assertions"
     $assertArgs = & $argsFor $assert @{ OutFile = (Join-Path $work "$($d.Name).assert.md") }
