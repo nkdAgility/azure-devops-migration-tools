@@ -542,7 +542,8 @@ namespace MigrationTools.Clients
                 try
                 {
                     Log.Debug("TfsWorkItemMigrationClient::GetWorkItemStore({InternalCollection}, {bypassRules})", Options.Collection, _bypassRules);
-                    store = new WorkItemStore((TfsTeamProjectCollection)MigrationClient.InternalCollection, _bypassRules);
+                    var collection = (TfsTeamProjectCollection)MigrationClient.InternalCollection;
+                    store = WorkItemStoreSetupGuard.Run(() => new WorkItemStore(collection, _bypassRules), Options.Collection?.ToString());
                     activity?.Stop();
                     activity?.SetStatus(ActivityStatusCode.Ok);
                     Log.Information("Work Item Store connected to {InternalCollection} with BypassRules set to {bypassRules}", Options.Collection, store.BypassRules);

@@ -30,28 +30,28 @@
 <script>
   window.migrationToolsData = {
     processors: {
-      {{- range $key, $value := .Site.Data }}
+      {{- range $key, $value := hugo.Data }}
         {{- if hasPrefix $key "reference.processors." }}
           "{{ strings.TrimPrefix "reference.processors." $key }}": {{ $value | jsonify }},
         {{- end }}
       {{- end }}
     },
     endpoints: {
-      {{- range $key, $value := .Site.Data }}
+      {{- range $key, $value := hugo.Data }}
         {{- if hasPrefix $key "reference.endpoints." }}
           "{{ strings.TrimPrefix "reference.endpoints." $key }}": {{ $value | jsonify }},
         {{- end }}
       {{- end }}
     },
     fieldMaps: {
-      {{- range $key, $value := .Site.Data }}
+      {{- range $key, $value := hugo.Data }}
         {{- if hasPrefix $key "reference.fieldmaps." }}
           "{{ strings.TrimPrefix "reference.fieldmaps." $key }}": {{ $value | jsonify }},
         {{- end }}
       {{- end }}
     },
     tools: {
-      {{- range $key, $value := .Site.Data }}
+      {{- range $key, $value := hugo.Data }}
         {{- if hasPrefix $key "reference.tools." }}
           "{{ strings.TrimPrefix "reference.tools." $key }}": {{ $value | jsonify }},
         {{- end }}

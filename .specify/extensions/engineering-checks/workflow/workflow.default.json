@@ -1,13 +1,15 @@
 {
   "docsRoot": "docs/specs",
   "$comment": "The approved engineering Definition of Workflow (spec/definition-of-workflow-engineering.md) as data. A repo copies this to .specify/memory/workflow.json as a template. The four categories are the core: every repo has at least one state in each, and exactly one in Completed and one in Removed. The states are the repo's own: it may rename, remove or add them. A state flagged editsCode may change product code; a state flagged parentsSplit holds parents until Martin approves their split. WIP limits and stuckAfterMinutes are placeholders until Martin sets them.",
-  "validatingBeforeMerge": true,
+  "validatingBeforeMerge": false,
   "checkInMinutes": 30,
   "outcomeSeen": false,
   "board": {
     "adapter": "github",
     "stateField": "NKDA-STATE",
-    "categoryStatus": { "Proposed": "Backlog", "Approved": "Todo",
+    "categoryStatus": {
+      "Proposed": "Backlog",
+      "Approved": "Todo",
       "In Progress": "In progress",
       "In review": "In review",
       "Completed": "Done",
@@ -49,7 +51,6 @@
     },
     {
       "name": "Refined",
-      "parentsSplit": true,
       "category": "Proposed",
       "kind": "wait",
       "wipLimit": null,
@@ -94,13 +95,6 @@
       "stuckAfterMinutes": 1440
     },
     {
-      "name": "Delivering",
-      "category": "In Progress",
-      "kind": "wait-children",
-      "wipLimit": 2,
-      "stuckAfterMinutes": null
-    },
-    {
       "name": "Closed",
       "category": "Completed",
       "kind": "end",
@@ -114,18 +108,6 @@
       "wipLimit": null,
       "stuckAfterMinutes": null
     }
-  ],
-  "orderBeforeMerge": [
-    "Proposed",
-    "Approved",
-    "Refining",
-    "Refined",
-    "Specifying",
-    "Specified",
-    "Building",
-    "Validating",
-    "In review",
-    "Closed"
   ],
   "orderAfterMerge": [
     "Proposed",
@@ -231,6 +213,11 @@
     "Specifying>Specified": {
       "name": "Specified",
       "checks": [
+        {
+          "type": "slice",
+          "name": "Vertical slice",
+          "message": "a step in 'Vertical slice' is not a vertical slice: <step>: <the layer missing or empty>. Every step says where a user sees or uses the result (Shows:) and names each of the repo's layers (sliceLayers, if it sets them) or 'not needed: <reason>'."
+        },
         {
           "type": "section",
           "name": "Outcome checks",
@@ -341,36 +328,6 @@
         }
       ]
     },
-    "Building>Validating": {
-      "name": "OutputDone",
-      "checks": [
-        {
-          "type": "pattern",
-          "pattern": "(?m)^Slice reached:\\s*\\S",
-          "message": "no 'Slice reached:' line: the file in this pull request that makes each step's Shows: true, and for each of the repo's layers (sliceLayers) the file that changes it, or 'not needed: <reason>'"
-        },
-        {
-          "message": "no 'Output done evidence' section",
-          "name": "Output done evidence",
-          "type": "section"
-        },
-        {
-          "message": "Output Done manual validation is below the minimum confidence",
-          "name": "Output done evidence",
-          "type": "confidence"
-        },
-        {
-          "message": "the done checks (build, tests, proof) did not pass",
-          "type": "script",
-          "run": "pwsh -NoProfile -File .specify/extensions/engineering-checks/scripts/done-checks.ps1"
-        },
-        {
-          "type": "script",
-          "run": "pwsh -NoProfile -File .specify/extensions/engineering-checks/scripts/docs-check.ps1",
-          "message": "the docs are not reconciled into the spec root"
-        }
-      ]
-    },
     "Building>In review": {
       "name": "OutputDone",
       "checks": [
@@ -398,24 +355,19 @@
           "type": "script",
           "run": "pwsh -NoProfile -File .specify/extensions/engineering-checks/scripts/docs-check.ps1",
           "message": "the docs are not reconciled into the spec root"
-        }
-      ]
-    },
-    "Validating>In review": {
-      "name": "OutcomeDone",
-      "checks": [
+        },
         {
-          "message": "no 'Outcome done' section",
+          "message": "no 'Outcome done' section (the real-system checks' evidence)",
           "name": "Outcome done",
           "type": "section"
         },
         {
-          "message": "the automated outcome checks have not all passed for this item, on this commit, in its latest attempt",
+          "message": "the real-system checks have not all passed for this item, on this commit, in its latest attempt",
           "source": "wkr",
           "type": "outcomeCurrent"
         },
         {
-          "message": "Outcome Done manual validation is below the minimum confidence",
+          "message": "Real-system manual validation is below the minimum confidence",
           "name": "Outcome done",
           "type": "confidence"
         }
@@ -426,19 +378,9 @@
       "records": "finished",
       "checks": [
         {
-          "message": "no 'Outcome done' section",
-          "name": "Outcome done",
-          "type": "section"
-        },
-        {
-          "message": "the automated outcome checks have not all passed for this item, on this commit, in its latest attempt",
-          "source": "wkr",
-          "type": "outcomeCurrent"
-        },
-        {
-          "message": "Outcome Done manual validation is below the minimum confidence",
-          "name": "Outcome done",
-          "type": "confidence"
+          "type": "pattern",
+          "pattern": "(?m)^Outcome:[ \\t]*\\S",
+          "message": "no 'Outcome:' line: the item's signal read after release with Martin's decision in his words (met, not met or inconclusive), or the goal whose signal it contributes to"
         },
         {
           "message": "no retrospective note: run the retro command (a blind analysis of the work against the Definition of Workflow) before the item closes",
@@ -480,32 +422,39 @@
         }
       ]
     },
-    "Refined>Delivering": {
-      "name": "SplitApproved",
+    "Approved>Building": {
+      "name": "WPStarted",
       "records": "started",
       "checks": [
         {
-          "type": "pattern",
-          "pattern": "(?m)^Split approved:\\s*\\S",
-          "message": "no 'Split approved:' line with Martin's words"
-        },
-        {
-          "type": "hasChildren",
-          "message": "the split has no WPs on the board as children"
+          "type": "parentInState",
+          "state": "Building",
+          "message": "the item's parent is not in Building: an item of a parent enters Building only when its WP is started"
         }
       ]
     },
-    "Delivering>Closed": {
+    "Building>Closed": {
       "name": "Delivered",
       "records": "finished",
       "checks": [
         {
           "type": "childrenDone",
-          "message": "not every WP is Closed or Removed, with at least one Closed"
+          "message": "not every item of the parent is Closed or Removed, with at least one Closed"
         },
         {
           "message": "no retrospective note: run the retro command (a blind analysis of the work against the Definition of Workflow) before the item closes",
           "type": "retroDone"
+        }
+      ]
+    },
+    "Proposed>Closed": {
+      "name": "AlreadyDone",
+      "records": "finished",
+      "checks": [
+        {
+          "type": "pattern",
+          "pattern": "(?m)^Done by:[ \\t]*\\S",
+          "message": "no 'Done by:' line naming the commit or pull request that already did it"
         }
       ]
     }
@@ -520,7 +469,9 @@
     "Approved",
     "Refining",
     "Refined",
-    "Delivering",
+    "Specifying",
+    "Specified",
+    "Building",
     "Closed"
   ],
   "adopt": {
@@ -547,5 +498,22 @@
     "spec-reconcile-required",
     "outcome-check-failed",
     "more-information-needed"
-  ]
+  ],
+  "childSkips": [
+    "Refining",
+    "Refined",
+    "Specifying",
+    "Specified"
+  ],
+  "extraMoves": [
+    {
+      "from": "Proposed",
+      "to": "Closed"
+    }
+  ],
+  "typeSkips": {
+    "Bug": [
+      "Validating"
+    ]
+  }
 }

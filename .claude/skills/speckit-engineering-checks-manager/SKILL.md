@@ -25,7 +25,7 @@ The operator runs only the commands the workflow reserves for them (`operatorOnl
 
 The pass prints a report:
 
-- **`start-wkr`** (an item pulled with no worker yet): start a new session for it with `wkr #<id>` and its WKR id, in a worktree of its own on a new branch from `origin/main` (`topic/<id>-<short name>`). In the desktop app this is a side session; elsewhere a subagent. Name it `[#<id>][<state>] - <system> - <topic>`: the system from the repo's list of systems that the item touches, and a few words on what it is for (for example `[#3278][Refining] - Work items - Clean up xyz`).
+- **`start-wkr`** (an item pulled with no worker yet): start a new session for it with `wkr #<id>` and its WKR id, in a worktree of its own on a new branch from `origin/main` (`topic/<id>-<short name>`). In the desktop app this is a side session; elsewhere a subagent. Name it `[WKR#<id>][<state>] - <system> - <topic>`: the item's issue number, its current state, the system it touches (from the repo's list of systems), and a few words on what it is for, for example `[WKR#499][Validating] - Bookings - Meeting invites say who and why`.
 - **`resume-wkr`** (an item pulled that already has a worker): send that worker a message to continue, or start it again if its session is gone.
 - **`moves`**: items moved on because their policy passed. Say which.
 - **`failing`**: items whose policy for the next state does not pass yet, with what is missing. Where `changed` is true, send that item's worker the list: it does every part it can, and brings only what needs Martin to him.
@@ -53,11 +53,15 @@ Check each answer against the board and the item's evidence. A broken rule goes 
 
 ## Status
 
-When Martin asks for status, run `status.ps1` and show its report. Then check each WKR's row against its session: read its recent turns (`list_events`) and add its state (working, waiting on Martin with the QUESTION, waiting on CI, or stuck past checkInMinutes). Message a WKR only when its turns do not settle it. Where a WKR's own account disagrees with the facts, say so in its row. Never show the report with a `(not checked)` row: check that WKR first.
+When Martin asks for status, show one card per worker: its WKR id, its system, and a one-line summary of its items. Under it, one row per item: the issue number, a plain title, its state as read from the board, and where it stands (the next step, or what it waits on). For a worker on a parent, show the parent's row, then each child item indented with its own state and where it stands. Then the worker's open PRs, one row each. End with a card for items no worker holds. Check each row against the board and the worker's latest turns, and say so where a worker's account disagrees with the facts. Never show a row as not checked: check that worker first.
 
 ## New work from Martin
 
 When Martin describes new work in chat, file it as a GitHub issue of the right type (Product Backlog Item, Bug or Feedback), state Proposed, in his words. When he tells you to approve it, move it to Approved with `move-state.ps1`: the item being in Approved is the approval. Write nothing procedural on the issue or anywhere else: no approval line, no move record, no worker name. The next pass pulls it.
+
+## Feedback from other agents
+
+Feedback from another agent becomes a backlog item when it arrives. The session that receives it files it on its repo's board, in Proposed, in the agent's words, before replying or acting on it. Nothing is kept only in a chat or a session. What is left is read from the backlog: when asked what remains, the answer is the board's open items.
 
 ## Rules you keep
 
