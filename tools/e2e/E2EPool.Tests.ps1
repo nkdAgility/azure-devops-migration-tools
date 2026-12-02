@@ -961,6 +961,8 @@ Describe "Clear-E2EPoolProject waits for the repo listing to be the new repo, by
             Mock Invoke-E2ERest {} -ParameterFilter { $Method -eq "DELETE" }
             # #3359's leftover query: no leftovers here.
             Mock Invoke-E2ERest { [pscustomobject]@{ workItems = @() } } -ParameterFilter { $Path -eq "p1/_apis/wit/wiql" }
+            # #3366 renames the one repo after the project once the wait is over; it does so by id.
+            Mock Invoke-E2ERest {} -ParameterFilter { $Method -eq "PATCH" -and $Path -eq "p1/_apis/git/repositories/new1" }
             Mock Get-E2EList { @() }
             Mock Get-E2EList { if ($script:listings.Count -gt 1) { $script:listings.Dequeue() } else { $script:listings.Peek() } } -ParameterFilter { $Path -eq "p1/_apis/git/repositories" }
             Mock Get-E2EProjectWorkItemIds { @() }
@@ -995,7 +997,8 @@ Describe "Clear-E2EPoolProject waits for the repo listing to be the new repo, by
             { Clear-E2EPoolProject "p1" "o" } | Should -Not -Throw
             # new, old+new (the count starts again), then three of only the new repo: four waits in between
             Should -Invoke Start-Sleep -Times 4 -Exactly
-            Should -Invoke Get-E2EList -Times 6 -Exactly -ParameterFilter { $Path -eq "p1/_apis/git/repositories" }
+            # six reads while waiting, then one more to name the repo after the project (#3366)
+            Should -Invoke Get-E2EList -Times 7 -Exactly -ParameterFilter { $Path -eq "p1/_apis/git/repositories" }
         }
     }
 
