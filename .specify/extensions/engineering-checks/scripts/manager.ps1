@@ -6,7 +6,7 @@ $ErrorActionPreference = 'Stop'
 Import-Module (Join-Path $PSScriptRoot '..\workflow\Workflow.psm1') -Force
 $cfg = Get-WorkflowConfig -Root $Root
 $report = Invoke-WorkflowManager -Config $cfg -Root $Root -WhatIf:$WhatIf
-$dir = Join-Path $Root '.specify/manager'; New-Item -ItemType Directory -Force $dir | Out-Null
+$dir = Join-Path $Root '.specify/manager'; New-ManagerDir $dir
 Format-AttentionList $report | Set-Content (Join-Path $dir 'attention.md') -Encoding utf8
 $report | ConvertTo-Json -Depth 6
 exit 0

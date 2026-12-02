@@ -639,7 +639,9 @@ function Get-BoardStatePath {
     Join-Path $main '.specify/manager/board-state.json'
 }
 function Read-BoardState { $p = Get-BoardStatePath; if (Test-Path $p) { Get-Content $p -Raw | ConvertFrom-Json -AsHashtable } else { @{} } }
-function Write-BoardState($State) { $p = Get-BoardStatePath; New-Item -ItemType Directory -Force (Split-Path $p) | Out-Null; $State | ConvertTo-Json -Depth 8 | Set-Content $p -Encoding utf8 }
+# .specify/manager/ holds runtime state only: it ignores itself, so it never shows as untracked.
+function New-ManagerDir([string]$Dir) { New-Item -ItemType Directory -Force $Dir | Out-Null; $g = Join-Path $Dir '.gitignore'; if (-not (Test-Path $g)) { Set-Content $g '*' -Encoding utf8 } }
+function Write-BoardState($State) { $p = Get-BoardStatePath; New-ManagerDir (Split-Path $p); $State | ConvertTo-Json -Depth 8 | Set-Content $p -Encoding utf8 }
 function Get-ItemRecord($State, $Id) { $k = "$Id"; if (-not $State.ContainsKey($k)) { $State[$k] = @{ moves = @(); wkr = $null } }; $State[$k] }
 function Add-StoredMove($Id, $Record) { $s = Read-BoardState; $r = Get-ItemRecord $s $Id; $r.moves = @(@($r.moves) + @($Record)); Write-BoardState $s }
 function Get-StoredWkr($Id) { $s = Read-BoardState; $k = "$Id"; if ($s.ContainsKey($k)) { $s[$k].wkr } else { $null } }
@@ -844,7 +846,14 @@ function Move-WorkItem {
     if (-not $Adapter) { $Adapter = Get-BoardAdapter $Config $Root }
     $item = & $Adapter.GetItem $Id
     if (-not $item) { throw "Item $Id not found." }
-    if ($item.state -eq $To) { return @{ ok = $true; moved = $false; message = "already $To" } }
+    if ($item.state -eq $To) {
+        # An unset state field is read as the entry state: a move to it writes the field instead of reporting it as already set.
+        $unset = $item -is [System.Collections.IDictionary] -and $item.Contains('stateSet') -and -not $item['stateSet']
+        if (-not $unset) { return @{ ok = $true; moved = $false; message = "already $To" } }
+        if ($WhatIf) { return @{ ok = $true; moved = $false; message = "state field is empty; would set it to $To" } }
+        & $Adapter.SetState $item $To
+        return @{ ok = $true; moved = $false; message = "state field was empty; set it to $To" }
+    }
     $all = @(& $Adapter.GetItems)
     $t = Test-Move -Config $Config -Item $item -To $To -Adapter $Adapter -Root $Root -AllItems $all
     if (-not $t.ok) { return @{ ok = $false; moved = $false; from = $item.state; to = $To; failures = $t.failures } }
@@ -1115,6 +1124,6 @@ function Format-AttentionList($Report) {
     $lines -join "`n"
 }
 
-Export-ModuleMember -Function Get-EvidenceItem, Get-TopicBranch, Get-SupportedState, Get-AdoptionPlan, Format-AdoptionPlan, Invoke-AdoptionApply, Test-IsParent, Get-ItemOrder, Get-WorkflowConfig, Get-WorkflowConfigProblem, Get-OperatorOnlyMatch, Get-StateIndex, Get-PullOrder, Get-SharedDriftAt, Get-SliceLayers, Get-SliceProblem, Get-CategoryState, Get-EntryState, Test-StateFlag, Test-IsFinished, Get-StateDef, New-FileBoardAdapter, New-GitHubBoardAdapter, Get-BoardAdapter,
+Export-ModuleMember -Function New-ManagerDir, Get-EvidenceItem, Get-TopicBranch, Get-SupportedState, Get-AdoptionPlan, Format-AdoptionPlan, Invoke-AdoptionApply, Test-IsParent, Get-ItemOrder, Get-WorkflowConfig, Get-WorkflowConfigProblem, Get-OperatorOnlyMatch, Get-StateIndex, Get-PullOrder, Get-SharedDriftAt, Get-SliceLayers, Get-SliceProblem, Get-CategoryState, Get-EntryState, Test-StateFlag, Test-IsFinished, Get-StateDef, New-FileBoardAdapter, New-GitHubBoardAdapter, Get-BoardAdapter,
     Get-ItemEvidence, Get-Section, Get-ItemMoves, Get-StateSince, Test-Check, Test-Move, Move-WorkItem, Invoke-WorkflowManager, Format-AttentionList, Get-OpenQuestions, Sync-ItemWatch,
     Get-SpecAgreed, Get-SpecApprovalProblem, Resolve-SpecPath, Get-SharedSource, Get-RetroNote, Get-TextHash, Test-TextHash, Get-ItemFolder, Get-ItemRecordPath, New-ItemFolder, Get-ItemDocsMode, Get-ArtifactName, Get-ItemArtifacts, Get-ItemArtifactText, Get-ItemArtifactVersions, Get-ItemDocFiles, Publish-ItemDocs, Get-ItemDocsDrift, Restore-ItemDocs, Get-ItemDocsRepoArgs, Get-LastActivity, Get-StoredWkr, Get-ItemRoot, Get-StoredWorktree, Set-StoredWorktree, Get-FrontMatter, Get-OutcomeProblem, Get-SkillText, Get-SkillCopies, Resolve-SkillsFolder, Get-SharedDrift

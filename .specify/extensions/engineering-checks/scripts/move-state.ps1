@@ -18,6 +18,9 @@ if (Test-Path $cur) {
         if ($item -and $item.state -eq (Get-CategoryState $cfg 'Proposed')) { "refused: #$target is in $($item.state); only the manager moves an item out of it, on Martin's word"; exit 1 }
     }
 }
+# An issue on a board that has types (GitHub) must have one: the type decides its route (a Bug skips Validating).
+$it = try { & (Get-BoardAdapter $cfg $Root).GetItem "$Id".TrimStart('#') } catch { $null }
+if ($it -is [System.Collections.IDictionary] -and $it.Contains('stateSet') -and -not $it['type']) { "refused: #$("$Id".TrimStart('#')) has no type; set it (Product Backlog Item, Bug or Feedback) first"; exit 1 }
 $r = Move-WorkItem -Config $cfg -Id $Id -To $To -Reason $Reason -Root $Root -WhatIf:$WhatIf
 if ($r.ok) { if ($r.moved) { "moved #$Id $($r.from) -> $($r.to) ($($r.shift))" } else { "#$Id $($r.message ?? "can move $($r.from) -> $($r.to)")" }; exit 0 }
 "refused: #$Id cannot move $($r.from) -> $($r.to):"; $r.failures | ForEach-Object { "  - $_" }
