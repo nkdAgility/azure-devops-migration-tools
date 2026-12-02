@@ -10,12 +10,19 @@
                     over, and a project left half-filled is cleared on take.
     -Case Linkscope both orgs: linkscope seeded, migrated and asserted through the pool; its gone project is made and deleted
                     in the source org only, and no target-org project is created or deleted.
+    -Case Store     both orgs (#3393): the lease store reads, no pool project has a lease team, the reserved project
+                    amte2e-pool-01 is never listed, and one slot taken by two processes at once has exactly one winner.
+                    -CheckLeaseStore is the same.
     -Case Scenario  both orgs: runs -Scenario -Runs times through the pool (seed, migration, assert, release) and checks
                     the live, deleted, process and Custom.amte2e* field counts are the same before and after.
     Prints PASS/FAIL per check and exits 0 only if every check passes. Takes only pool projects and gives back all it took.
 #>
-param([Parameter(Mandatory)][ValidateSet("Cycle", "Race", "Lease", "Scenario", "Linkscope")][string]$Case, [int]$Trials = 10, [string]$Scenario = "wicore", [int]$Runs = 2)
+param([ValidateSet("Cycle", "Race", "Lease", "Scenario", "Linkscope", "Store")][string]$Case,
+    # The lease store check (#3393), the same as -Case Store.
+    [switch]$CheckLeaseStore, [int]$Trials = 10, [string]$Scenario = "wicore", [int]$Runs = 2)
 $ErrorActionPreference = "Stop"
+if ($CheckLeaseStore) { $Case = "Store" }
+if (-not $Case) { throw "Give -Case (Cycle, Race, Lease, Scenario, Linkscope or Store) or -CheckLeaseStore." }
 $here = $PSScriptRoot
 Import-Module (Join-Path $here "E2EAzDo.psm1") -Force -WarningAction SilentlyContinue
 $src = "nkdagility-adomt-source"; $tgt = "nkdagility-adomt-target"
@@ -46,7 +53,7 @@ switch ($Case) {
             $back = Invoke-E2ERest "_apis/projects/$($p.id)" -Org $org
             Check "$org release: name" ($back.name -eq (Format-E2EPoolName $p.PoolSlot)) $back.name
             Check "$org release: agile" ((Get-E2EProjectProcessId $p.id $org) -eq (Get-Agile $org)) "process reset"
-            Check "$org release: no lease" (-not (Get-E2EPoolLease $p.id $org)) "lease team gone"
+            Check "$org release: no lease" (-not (Get-E2EPoolLease $p.id $org)) "lease record gone"
             Check "$org project count" (@((Invoke-E2ERest "_apis/projects?`$top=1000" -Org $org).value).Count -eq $live) "live $live"
         }
     }
@@ -75,8 +82,8 @@ switch ($Case) {
             param($p, $owner, [datetime]$expires)
             $saved = $env:AMTE2E_POOL_OWNER; $env:AMTE2E_POOL_OWNER = $owner
             try {
-                $desc = ConvertTo-E2EPoolLease -Slot $p.Slot -Claimed ([datetime]::UtcNow) -Expires $expires
-                Invoke-E2ERest "_apis/projects/$($p.Id)/teams" -Org $org -Method POST -Body @{ name = "amte2e-pool-lease"; description = $desc } | Out-Null
+                $text = ConvertTo-E2EPoolLease -Slot $p.Slot -Claimed ([datetime]::UtcNow) -Expires $expires -Project $p.Id
+                if (-not (New-E2EPoolLeaseRecord -Org $org -Slot $p.Slot -Text $text)) { throw "could not plant a lease on $($p.Name): the slot already has one" }
             } finally { $env:AMTE2E_POOL_OWNER = $saved }
         }
         $script:planted = @($a, $b, $c)
@@ -108,7 +115,31 @@ switch ($Case) {
             $p = Invoke-E2ERest "_apis/projects/$($t.Id)" -Org $org
             if (Get-E2EPoolSlot $p.name) { Remove-E2EPoolLease $t.Id $org } else { Remove-E2EProject $p.name -Org $org }
         }
-        $l = Get-E2EPoolLease $a.Id $org; if ($l) { Invoke-E2ERest "_apis/projects/$($a.Id)/teams/$($l.Team.id)" -Org $org -Method DELETE | Out-Null }
+        $l = Get-E2EPoolLease $a.Id $org; if ($l) { Remove-E2EPoolLeaseRecord -Org $org -Slot $l.Record.Slot -ObjectId $l.Record.ObjectId | Out-Null }
+    }
+    "Store" {
+        foreach ($org in $src, $tgt) {
+            $records = @(Get-E2EPoolLeaseRecords $org)
+            Check "$org lease store reads" $true "$($records.Count) lease record(s)"
+            $pool = @(Get-E2EPoolProject -Org $org -All)
+            Check "$org reserved project not in the pool" (-not ($pool.Name -contains "amte2e-pool-01")) "$($pool.Count) pool projects listed"
+            $teams = @(foreach ($p in $pool) { if (@((Invoke-E2ERest "_apis/projects/$($p.Id)/teams?`$top=500" -Org $org).value | Where-Object name -eq "amte2e-pool-lease").Count) { $p.Name } })
+            Check "$org no lease teams" ($teams.Count -eq 0) $(if ($teams) { $teams -join ", " } else { "none" })
+        }
+        # Two processes claim the same free slot at once: the store must let exactly one win.
+        $f = @(Get-E2EPoolProject -Org $tgt | Where-Object State -eq "Free")[0]
+        $claim = {
+            param($here, $id, $slot, $owner)
+            $env:AMTE2E_POOL_OWNER = $owner
+            Import-Module (Join-Path $here "E2EAzDo.psm1") -Force -WarningAction SilentlyContinue
+            try { "$(New-E2EPoolLease $id $slot "nkdagility-adomt-target")" } catch { "ERROR $($_.Exception.Message)" }
+        }
+        for ($i = 1; $i -le $Trials; $i++) {
+            $jobs = @(foreach ($o in "a", "b") { Start-Job -ScriptBlock $claim -ArgumentList $here, $f.Id, $f.Slot, "${PID}:$run-$o$i" })
+            $won = @($jobs | Wait-Job | Receive-Job); $jobs | Remove-Job
+            Check "store race trial $i" ((@($won | Where-Object { $_ -eq "True" }).Count -eq 1) -and -not ($won -like "ERROR*")) ($won -join " / ")
+            $l = Get-E2EPoolLease $f.Id $tgt; if ($l) { Remove-E2EPoolLeaseRecord -Org $tgt -Slot $l.Record.Slot -ObjectId $l.Record.ObjectId | Out-Null }
+        }
     }
     "Linkscope" {
         $d = Join-Path $here "scenarios/linkscope"

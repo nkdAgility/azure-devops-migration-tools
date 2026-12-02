@@ -13,8 +13,8 @@ filled up (#3342). Projects come from the scratch project pool instead.
 Each test org keeps a fixed set of projects named `amte2e-pool-NN`, on `amte2e-agile` while free. They live in
 `tools/e2e/E2EPool.ps1`, used through `New-E2EProject` and `Remove-E2EProject` in `tools/e2e/E2EAzDo.psm1`.
 
-- **Take.** `New-E2EProject -Name <name> -Process <process>` claims a free pool project by creating the team
-  `amte2e-pool-lease` in it. Azure DevOps refuses a second team of that name, so exactly one run gets the project, on
+- **Take.** `New-E2EProject -Name <name> -Process <process>` claims a free pool project by creating its lease (see Lease).
+  The lease store refuses a second lease for a slot, so exactly one run gets the project, on
   any machine. It then clears the project and switches it to the process (`projectprocessmigration`), and returns it
   under its own name, `amte2e-pool-NN`. It never renames it (#3366): the migration tool's work item store can trail a
   rename by many minutes. `<name>` is recorded in the lease as its label; the seed uses the returned name, and asking
@@ -25,18 +25,26 @@ Each test org keeps a fixed set of projects named `amte2e-pool-NN`, on `amte2e-a
   #3366, still under an old scenario name, is not taken: clean-up renames it back first. The switch is confirmed by the process and by the project offering
   every work item type of that process.
 - **Give back.** `Remove-E2EProject <name or label>` clears the project, switches it back to `amte2e-agile` and deletes
-  the lease team last; it renames only a crashed run's project from before #3366 back to `amte2e-pool-NN`. If that fails part-way the lease is kept, so a half-cleared project
+  the lease last; it renames only a crashed run's project from before #3366 back to `amte2e-pool-NN`. If that fails part-way the lease is kept, so a half-cleared project
   is never handed out; the next take after the lease expires clears it first.
-- **Lease.** The lease team's description holds `slot`, `machine`, `pid`, `run`, `item`, `label`, `claimed` and `expires`
-  (UTC). It lasts two hours and is renewed on every take and give-back. The holder is the proof (`AMTE2E_POOL_OWNER`,
-  `<pid>:<run>`), so seeds it starts share its leases; it renews them before each migration and assertion. An expired lease, or one whose holder is a process on this
-  machine that has exited (Orphaned), may be taken over; the taker deletes that lease team only if, read again, it is
-  unchanged and still expired or orphaned. Azure DevOps has no conditional write, so renewal and takeover cannot be fenced;
-  instead a lease is renewed only while at least 15 minutes are left (its holder stops otherwise), and it is read
-  again after the renewal, so a takeover that wins anyway is caught at once. The holder re-reads its lease before every destructive step and stops if it is no longer
-  there; the teams list can briefly leave a team out, so a missing lease is read up to four times before it counts as
-  lost. A lease whose text cannot be read counts as expired. A process that takes a project without
-  `AMTE2E_POOL_OWNER` is the owner itself, with its own pid, so its leases read as Orphaned once it exits.
+- **Lease.** Leases are not teams (#3393): a team change changes the org's project-tree metadata, which every
+  migration's work item store then downloads again, and on 2026-12-02 that filled 186 GB of cache in 90 minutes. Each
+  test org keeps one Git repo, `amte2e-pool-leases`, in the pool project `amte2e-pool-01`, which is reserved for it:
+  it is never listed, taken or cleared. Each slot has at most one branch, `lease/<NN>`, whose tip commit message holds
+  `slot`, `project`, `machine`, `pid`, `run`, `item`, `label`, `claimed` and `expires` (UTC). Every write is a
+  compare-and-swap the service enforces: a take creates the branch (refused if it exists), a renewal and a give-back
+  update or delete it only if it is still the commit that was read. The lease lasts two hours and is renewed on every
+  take and give-back. The holder is the proof (`AMTE2E_POOL_OWNER`, `<pid>:<run>`), so seeds it starts share its
+  leases; it renews them before each migration and assertion, only while at least 15 minutes are left. An expired lease,
+  or one whose holder is a process on this machine that has exited (Orphaned), may be taken over: the taker deletes it
+  only if it is still the commit it read. The holder re-reads its lease before every destructive step and stops if it is
+  no longer its own. A lease whose text cannot be read matches no project, so it blocks nothing; `-ClearPool` removes
+  it. A process that takes a project without `AMTE2E_POOL_OWNER` is the owner itself, with its own pid, so its leases
+  read as Orphaned once it exits. The pool logic in `E2EPool.ps1` calls only the store in
+  `E2EPoolLeaseStore.GitRef.ps1`, so another store, such as an Azure
+  Blob lease, can replace it. `Initialize-E2EPool.ps1` creates the lease repo once; `Remove-E2EObjects.ps1 -ClearPool`
+  also deletes stray lease records and lease teams left by earlier harness versions, and
+  `Test-E2EPool.ps1 -CheckLeaseStore` checks the store live, including two processes racing for one slot.
 - **Unavailable Azure DevOps.** Azure DevOps sometimes answers with an HTML page (a throttle or sign-in page) instead
   of JSON, or with HTTP 429 or 503. A read that gets one waits 5, 15 and then 30 seconds and reads again, 4 tries in
   all; JSON that comes back as text is still a good answer. A write is not sent again, since it may have been applied.

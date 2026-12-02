@@ -30,6 +30,19 @@ if ($ClearPool) {
             "releasing $org/$($h.Name), held by $($h.Lease.Token)"
             try { $slot = Reset-E2EPoolProject -Name $h.Name -Org $org -Force; if (-not (Get-E2EPoolSlot "$slot")) { throw "the project was $slot when it was reset" }; "released $org/$($h.Name) -> $slot (cleared)" } catch { Assert-E2EAvailable $_; "NOT RELEASED $org/$($h.Name): $($_.Exception.Message)"; $failedRelease = $true }
         }
+        # Lease records no project matches (unreadable text, or a project no longer in the pool) and lease teams left by
+        # harness versions before #3393 cannot block a take, but are removed so the store and the projects stay clean.
+        $pool = @(Get-E2EPoolProject -Org $org -All)
+        foreach ($r in @(Get-E2EPoolLeaseRecords $org)) {
+            $lease = ConvertFrom-E2EPoolLease $r.Text
+            if ($lease -and ($pool.Id -contains $lease.Project)) { continue }
+            if (-not $PSCmdlet.ShouldProcess("$org lease/$('{0:D2}' -f $r.Slot)", "Delete stray lease record")) { "would delete stray lease record $org lease/$('{0:D2}' -f $r.Slot)"; continue }
+            if (Remove-E2EPoolLeaseRecord -Org $org -Slot $r.Slot -ObjectId $r.ObjectId) { "deleted stray lease record $org lease/$('{0:D2}' -f $r.Slot)" }
+        }
+        foreach ($p in $pool) {
+            if (-not $PSCmdlet.ShouldProcess("$org/$($p.Name)", "Delete old lease team")) { continue }
+            foreach ($t in @(Remove-E2EPoolLeaseTeam $p.Id $org)) { "deleted old lease team $t from $org/$($p.Name)" }
+        }
         "pool in $($org): $(@(Get-E2EPoolProject -Org $org).Count) free"
     }
     if ($failedRelease) { exit 1 }
