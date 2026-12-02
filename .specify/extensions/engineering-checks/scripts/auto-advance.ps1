@@ -12,7 +12,28 @@ try {
     $paths = @()
     if ($call.tool_name -match '^(Write|Edit|MultiEdit|NotebookEdit)$') { $paths = @("$($in.file_path)$($in.notebook_path)") }
     elseif ($call.tool_name -match '^(Bash|PowerShell)$') { $paths = @("$($in.command)") }
-    if (-not ($paths | Where-Object { $_ -match '\.specify[\\/](wkr|reviews)[\\/]|(^|[\\/\s])specs[\\/]\d+-' })) { exit 0 }
+    if (-not ($paths | Where-Object { $_ -match '\.specify[\\/](wkr|reviews)[\\/]|(^|[\\/\s])specs[\\/]\d+-' })) {
+        # A command can write the item's documents without naming them (a Spec Kit workflow run writes spec.md). In
+        # "artifacts" mode, any file in the item's folder newer than the last publish is published now.
+        if ($call.tool_name -match '^(Bash|PowerShell)$' -and "$($call.cwd)") {
+            $root = git -C "$($call.cwd)" rev-parse --show-toplevel 2>$null
+            $cur = if ($root) { Join-Path $root '.specify/items/current.json' } else { $null }
+            if ($cur -and (Test-Path $cur)) {
+                Import-Module (Join-Path $root '.specify/extensions/engineering-checks/workflow/Workflow.psm1') -Force
+                if ((Get-ItemDocsMode $root) -eq 'artifacts') {
+                    $id = (Get-Content $cur -Raw | ConvertFrom-Json).number
+                    $folder = Get-ItemFolder $root $id
+                    $stamp = Join-Path $root '.specify/items/published.stamp'
+                    $since = if (Test-Path $stamp) { (Get-Item $stamp).LastWriteTimeUtc } else { [datetime]::MinValue }
+                    if ($folder -and (Get-ChildItem $folder -File -Recurse | Where-Object { $_.LastWriteTimeUtc -gt $since })) {
+                        try { $pub = @(Publish-ItemDocs $root $id); Set-Content $stamp '' ; if ($pub.Count) { "auto-advance: published to #${id}: $($pub -join ', ')" } }
+                        catch { [Console]::Error.WriteLine("auto-advance: could not publish #$id's documents to its issue ($_); they are only local until the next write.") }
+                    }
+                }
+            }
+        }
+        exit 0
+    }
 
     $dir = if ($in.file_path) { Split-Path ([string]$in.file_path) -Parent } else { "$($call.cwd)" }
     while ($dir -and -not (Test-Path $dir)) { $dir = Split-Path $dir -Parent }
@@ -25,7 +46,7 @@ try {
     Import-Module (Join-Path $root '.specify/extensions/engineering-checks/workflow/Workflow.psm1') -Force
     $cfg = Get-WorkflowConfig -Root $root
     # In "artifacts" mode every change to the item's folder is published to its issue straight away.
-    try { $pub = @(Publish-ItemDocs $root $id); if ($pub.Count) { "auto-advance: published to #${id}: $($pub -join ', ')" } }
+    try { $pub = @(Publish-ItemDocs $root $id); Set-Content (Join-Path $root '.specify/items/published.stamp') ''; if ($pub.Count) { "auto-advance: published to #${id}: $($pub -join ', ')" } }
     catch { [Console]::Error.WriteLine("auto-advance: could not publish #$id's documents to its issue ($_); they are only local until the next write.") }
     # The manager reads this item's record and activity from this worktree.
     Set-StoredWorktree $id ([IO.Path]::GetFullPath($root))

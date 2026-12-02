@@ -30,6 +30,19 @@ if ($ClearPool) {
             "releasing $org/$($h.Name), held by $($h.Lease.Token)"
             try { $slot = Reset-E2EPoolProject -Name $h.Name -Org $org -Force; if (-not (Get-E2EPoolSlot "$slot")) { throw "the project was $slot when it was reset" }; "released $org/$($h.Name) -> $slot (cleared)" } catch { Assert-E2EAvailable $_; "NOT RELEASED $org/$($h.Name): $($_.Exception.Message)"; $failedRelease = $true }
         }
+        # Lease records no project matches (unreadable text, or a project no longer in the pool) and lease teams left by
+        # harness versions before #3393 cannot block a take, but are removed so the store and the projects stay clean.
+        $pool = @(Get-E2EPoolProject -Org $org -All)
+        foreach ($r in @(Get-E2EPoolLeaseRecords $org)) {
+            $lease = ConvertFrom-E2EPoolLease $r.Text
+            if ($lease -and ($pool.Id -contains $lease.Project)) { continue }
+            if (-not $PSCmdlet.ShouldProcess("$org lease/$('{0:D2}' -f $r.Slot)", "Delete stray lease record")) { "would delete stray lease record $org lease/$('{0:D2}' -f $r.Slot)"; continue }
+            if (Remove-E2EPoolLeaseRecord -Org $org -Slot $r.Slot -ObjectId $r.ObjectId) { "deleted stray lease record $org lease/$('{0:D2}' -f $r.Slot)" }
+        }
+        foreach ($p in $pool) {
+            if (-not $PSCmdlet.ShouldProcess("$org/$($p.Name)", "Delete old lease team")) { continue }
+            foreach ($t in @(Remove-E2EPoolLeaseTeam $p.Id $org)) { "deleted old lease team $t from $org/$($p.Name)" }
+        }
         "pool in $($org): $(@(Get-E2EPoolProject -Org $org).Count) free"
     }
     if ($failedRelease) { exit 1 }
@@ -39,6 +52,7 @@ if (-not $All -and -not $Prefix) { throw "Give -Prefix amt<issue>- (or amte2e-<i
 $fieldFilter = Get-E2EFieldFilter -Prefix $Prefix -All:$All
 if ($All) { $Prefix = "amte2e-" }
 Assert-E2EName $Prefix
+$prefixItem = if ($Prefix -match '^amt(?:e2e-)?(\d+)-$') { $Matches[1] }
 "field filter: " + $(if ($fieldFilter) { $fieldFilter } else { "none (prefix '$Prefix' owns no fields)" })
 
 $verb = if ($WhatIfPreference) { "would delete" } else { "deleted" }
@@ -51,7 +65,9 @@ foreach ($org in $Organisations) {
     # the processes they used can be deleted below. Any other project of the prefix is left and reported.
     # A lease a live run still holds is left alone (only -ClearPool overrides it): -All and a prefix only give back
     # projects whose run has expired or exited.
-    foreach ($h in @(Get-E2EPoolProject -Org $org -All | Where-Object { $_.Lease -and ($ClearPool -or $All -or $_.Name.StartsWith($Prefix)) })) {
+    # A take that failed part-way leaves its lease on a project still named amte2e-pool-NN, so an issue's prefix also
+    # matches a lease whose item is that issue (#3379).
+    foreach ($h in @(Get-E2EPoolProject -Org $org -All | Where-Object { $_.Lease -and ($ClearPool -or $All -or $_.Name.StartsWith($Prefix) -or ($prefixItem -and $_.Lease.Item -eq $prefixItem)) })) {
         if (-not $ClearPool -and $h.State -eq "Held") { "kept pool project $org/$($h.Name): held by a live run ($($h.Lease.Token)) until $($h.Lease.Expires.ToString('o'))"; continue }
         if (-not $PSCmdlet.ShouldProcess("$org/$($h.Name)", "Release pool project (held by $($h.Lease.Token))")) { "would release $org/$($h.Name) -> $(Format-E2EPoolName $h.Slot) (held by $($h.Lease.Token))"; continue }
         # -StaleOnly: the lease is checked again at the reset, so a run that claimed or renewed it since the listing keeps it.

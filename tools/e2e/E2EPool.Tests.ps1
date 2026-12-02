@@ -63,22 +63,13 @@ Describe "pool names" {
 Describe "Assert-E2EPoolLeaseHeld" {
     BeforeEach { $env:AMTE2E_POOL_OWNER = "4242:runA" }
 
-    It "reads again when the teams list briefly leaves the lease out" {
-        InModuleScope E2EAzDo {
-            $script:reads = 0
-            Mock Start-Sleep {}
-            Mock Get-E2EPoolLease { $script:reads++; if ($script:reads -lt 3) { $null } else { [pscustomobject]@{ Slot = 3; Token = (Get-E2EPoolOwner).Token } } }
-            (Assert-E2EPoolLeaseHeld "p1" "nkdagility-adomt-target").Slot | Should -Be 3
-            $script:reads | Should -Be 3
-        }
-    }
-
-    It "says nobody holds it when every read misses the lease" {
+    It "says nobody holds it when the lease does not read, without waiting (the store reads its own writes, #3393)" {
         InModuleScope E2EAzDo {
             Mock Start-Sleep {}
             Mock Get-E2EPoolLease { $null }
             { Assert-E2EPoolLeaseHeld "p1" "nkdagility-adomt-target" } | Should -Throw "*held by nobody*"
-            Should -Invoke Get-E2EPoolLease -Times 4 -Exactly
+            Should -Invoke Get-E2EPoolLease -Times 1 -Exactly
+            Should -Invoke Start-Sleep -Times 0 -Exactly
         }
     }
 
@@ -207,32 +198,6 @@ Describe "Request-E2EPoolProject" {
         }
     }
 
-    It "stops when a takeover lands between the renewal's check and its PATCH" {
-        InModuleScope E2EAzDo {
-            # Before the PATCH the lease is this run's with time left; a stale remover deletes it and another run claims
-            # it, so the read after the PATCH shows the other run's lease.
-            $script:patched = $false
-            Mock Get-E2EPoolLease {
-                if (-not $script:patched) { [pscustomobject]@{ Slot = 3; Token = (Get-E2EPoolOwner).Token; Claimed = [datetime]::UtcNow; Expires = [datetime]::UtcNow.AddMinutes(30); Team = [pscustomobject]@{ id = "t1" } } }
-                else { [pscustomobject]@{ Slot = 3; Token = "other|9|runB"; Expires = [datetime]::UtcNow.AddHours(2); Team = [pscustomobject]@{ id = "t2" } } }
-            }
-            Mock Invoke-E2ERest { $script:patched = $true } -ParameterFilter { $Method -eq "PATCH" }
-            { Set-E2EPoolLease "p1" "nkdagility-adomt-target" -Renew } | Should -Throw "*held by other|9|runB*"
-        }
-    }
-
-    It "stops when the renewed lease reads back as a different team" {
-        InModuleScope E2EAzDo {
-            $script:patched = $false
-            Mock Get-E2EPoolLease {
-                $team = if ($script:patched) { "t2" } else { "t1" }
-                [pscustomobject]@{ Slot = 3; Token = (Get-E2EPoolOwner).Token; Claimed = [datetime]::UtcNow; Expires = [datetime]::UtcNow.AddHours(2); Team = [pscustomobject]@{ id = $team } }
-            }
-            Mock Invoke-E2ERest { $script:patched = $true } -ParameterFilter { $Method -eq "PATCH" }
-            { Set-E2EPoolLease "p1" "nkdagility-adomt-target" -Renew } | Should -Throw "*did not hold*"
-        }
-    }
-
     It "never renews an expired lease" {
         InModuleScope E2EAzDo {
             Mock Get-E2EPoolLease { [pscustomobject]@{ Slot = 3; Token = (Get-E2EPoolOwner).Token; Expires = [datetime]::UtcNow.AddMinutes(-1); Team = [pscustomobject]@{ id = "t1" } } }
@@ -244,18 +209,81 @@ Describe "Request-E2EPoolProject" {
     It "reads a bad lease value as unreadable instead of failing" {
         InModuleScope E2EAzDo { ConvertFrom-E2EPoolLease "slot=01;expires=invalid" | Should -BeNullOrEmpty; ConvertFrom-E2EPoolLease "slot=x;expires=2026-01-01T00:00:00Z" | Should -BeNullOrEmpty }
     }
+}
 
-    It "takes over an expired lease only if it is unchanged since it was read" {
+# The pool logic against an in-memory store with the same compare-and-swap rules as the Git ref store (#3393):
+# create only if absent, replace and delete only if the record is still the one that was read.
+Describe "lease store (#3393)" {
+    BeforeEach {
+        $env:AMTE2E_POOL_OWNER = "4242:runA"
         InModuleScope E2EAzDo {
-            $stale = [pscustomobject]@{ Token = "x|1|old"; Expires = [datetime]::UtcNow.AddHours(-1); Team = [pscustomobject]@{ id = "t1"; description = "d1" } }
-            Mock Get-E2EProjectOrNull { $null } -ParameterFilter { $NameOrId -eq "amte2e-x-tgt" }
-            Mock Get-E2EPoolProject { @([pscustomobject]@{ Id = "p1"; Name = "amte2e-pool-01"; Slot = 1; Lease = $stale; State = "Expired" }) }
-            # Someone renewed it in between: the team's description is no longer the one that was read.
-            Mock Get-E2EPoolLease { [pscustomobject]@{ Token = "x|1|old"; Team = [pscustomobject]@{ id = "t1"; description = "d2" } } }
-            Mock Invoke-E2ERest { throw "no delete expected" } -ParameterFilter { $Method -eq "DELETE" }
-            Mock New-E2EPoolLease { throw "no claim expected" }
-            { Request-E2EPoolProject -Name "amte2e-x-tgt" -Org "nkdagility-adomt-target" } | Should -Throw "No free pool project*"
-            Should -Invoke Invoke-E2ERest -Times 0 -Exactly -ParameterFilter { $Method -eq "DELETE" }
+            $script:store = @{}; $script:version = 0
+            Mock Get-E2EPoolLeaseRecords { foreach ($k in @($script:store.Keys)) { [pscustomobject]@{ Slot = $k; ObjectId = $script:store[$k].Id; Text = $script:store[$k].Text } } }
+            Mock New-E2EPoolLeaseRecord { if ($script:store.ContainsKey($Slot)) { return $false }; $script:store[$Slot] = @{ Id = "c$(++$script:version)"; Text = $Text }; $true }
+            Mock Set-E2EPoolLeaseRecord { if (-not $script:store.ContainsKey($Slot) -or $script:store[$Slot].Id -ne $ObjectId) { return $false }; $script:store[$Slot] = @{ Id = "c$(++$script:version)"; Text = $Text }; $true }
+            Mock Remove-E2EPoolLeaseRecord { if (-not $script:store.ContainsKey($Slot) -or $script:store[$Slot].Id -ne $ObjectId) { return $false }; $script:store.Remove($Slot); $true }
+            Mock Invoke-E2ERest { throw "no Azure DevOps call expected: $Method $Path" }
+        }
+    }
+
+    It "a take, a renewal and a give-back change only the store, never a team" {
+        InModuleScope E2EAzDo {
+            New-E2EPoolLease "p3" 3 "nkdagility-adomt-target" | Should -BeTrue
+            (Get-E2EPoolLease "p3" "nkdagility-adomt-target").Project | Should -Be "p3"
+            Set-E2EPoolLease "p3" "nkdagility-adomt-target" -Renew
+            Remove-E2EPoolLease "p3" "nkdagility-adomt-target"
+            $script:store.Count | Should -Be 0
+            Should -Invoke Invoke-E2ERest -Times 0 -Exactly
+        }
+    }
+
+    It "two takers racing for one slot: exactly one wins" {
+        InModuleScope E2EAzDo {
+            $a = New-E2EPoolLease "p3" 3 "nkdagility-adomt-target"
+            $env:AMTE2E_POOL_OWNER = "4343:runB"
+            $b = New-E2EPoolLease "p3" 3 "nkdagility-adomt-target"
+            @($a, $b) | Should -Be @($true, $false)
+            (Get-E2EPoolLease "p3" "nkdagility-adomt-target").Run | Should -Be "runA"
+        }
+    }
+
+    It "a renewal that loses to a takeover stops and reports the lease lost" {
+        InModuleScope E2EAzDo {
+            New-E2EPoolLease "p3" 3 "nkdagility-adomt-target" | Should -BeTrue
+            # Between the renewal's read and its write, another run replaces the record.
+            Mock Set-E2EPoolLeaseRecord { $false }
+            { Set-E2EPoolLease "p3" "nkdagility-adomt-target" -Renew } | Should -Throw "*did not hold*"
+        }
+    }
+
+    It "takes over an <Case> lease, and only if it is unchanged since it was read" -ForEach @(
+        @{ Case = "expired"; Owner = "4343:runB"; Expires = -1 }
+        @{ Case = "orphaned"; Owner = "DEAD:runC"; Expires = 1 }
+    ) {
+        $dead = Start-Process pwsh -ArgumentList "-NoProfile", "-Command", "exit 0" -PassThru -NoNewWindow; $dead.WaitForExit()
+        InModuleScope E2EAzDo -Parameters @{ Owner = $Owner.Replace("DEAD", "$($dead.Id)"); Hours = $Expires } {
+            param($Owner, $Hours)
+            $env:AMTE2E_POOL_OWNER = $Owner
+            $machine = if ($Owner -like "4343:*") { "elsewhere" } else { [Environment]::MachineName }
+            $text = (ConvertTo-E2EPoolLease -Slot 3 -Claimed ([datetime]::UtcNow) -Expires ([datetime]::UtcNow.AddHours($Hours)) -Project "p3").Replace("machine=$([Environment]::MachineName)", "machine=$machine")
+            New-E2EPoolLeaseRecord -Org "o" -Slot 3 -Text $text | Out-Null
+            $env:AMTE2E_POOL_OWNER = "4242:runA"
+            $stale = Get-E2EPoolLease "p3" "o"
+            # Someone renewed it in between: the takeover must not delete the newer record.
+            $script:store[3] = @{ Id = "renewed"; Text = $script:store[3].Text }
+            Remove-E2EPoolStaleLease "p3" $stale "o" | Should -BeFalse
+            # Unchanged since it was read: it is taken over.
+            $stale = Get-E2EPoolLease "p3" "o"
+            Remove-E2EPoolStaleLease "p3" $stale "o" | Should -BeTrue
+            New-E2EPoolLease "p3" 3 "o" | Should -BeTrue
+        }
+    }
+
+    It "the reserved lease project is never listed as a pool project" {
+        InModuleScope E2EAzDo {
+            Mock Get-E2EGuardedProjects { @([pscustomobject]@{ id = "r"; name = "amte2e-pool-01" }, [pscustomobject]@{ id = "p2"; name = "amte2e-pool-02" }) }
+            @(Get-E2EPoolProject -Org "o").Name | Should -Be @("amte2e-pool-02")
+            @(Get-E2EPoolProject -Org "o" -All).Name | Should -Be @("amte2e-pool-02")
         }
     }
 }
@@ -589,15 +617,17 @@ Describe "claiming a slot while Azure DevOps is unavailable (#3351, Codex review
             Mock Start-Sleep {}
             Mock Get-E2EProjectOrNull { $null }
             Mock Get-E2EPoolProject { @([pscustomobject]@{ Org = "o"; Id = "p1"; Name = "amte2e-pool-01"; Slot = 1; Lease = $null; State = "Free" }, [pscustomobject]@{ Org = "o"; Id = "p2"; Name = "amte2e-pool-02"; Slot = 2; Lease = $null; State = "Free" }) }
+            Mock Get-E2EPoolLeaseRepo { "r" }
             Mock Invoke-RestMethod { "<!DOCTYPE html><html></html>" }
-            { Request-E2EPoolProject -Name "amte2e-new-src" -Org "nkdagility-adomt-source" } | Should -Throw "POST _apis/projects/p1/teams in nkdagility-adomt-source returned HTML instead of JSON; it is not sent again*"
+            { Request-E2EPoolProject -Name "amte2e-new-src" -Org "nkdagility-adomt-source" } | Should -Throw "POST _apis/git/repositories/r/pushes in nkdagility-adomt-source returned HTML instead of JSON; it is not sent again*"
             Should -Invoke Invoke-RestMethod -Times 1 -Exactly -ParameterFilter { $Method -eq "POST" }
         }
     }
 
     It "a claim another run won still reads as lost, and the next slot is tried" {
         InModuleScope E2EAzDo {
-            Mock Invoke-E2ERest { throw "TF400898: a team with this name already exists" } -ParameterFilter { $Method -eq "POST" }
+            Mock Get-E2EPoolLeaseRepo { "r" }
+            Mock Invoke-E2ERest { throw "TF401028: The reference 'refs/heads/lease/01' has already been updated by another client" } -ParameterFilter { $Method -eq "POST" }
             New-E2EPoolLease "p1" 1 "nkdagility-adomt-source" | Should -BeFalse
         }
     }
@@ -705,10 +735,11 @@ Describe "every catch that answers for a failure passes an outage on (#3351, Cod
     It "a takeover's delete of a stale lease stops on an outage instead of reading it as lost" {
         InModuleScope E2EAzDo -Parameters @{ Down = $Down } {
             param($Down)
-            $lease = [pscustomobject]@{ Team = [pscustomobject]@{ id = "t1"; description = "d" } }
+            $lease = [pscustomobject]@{ Record = [pscustomobject]@{ Slot = 1; ObjectId = "c1"; Text = "d" } }
             Mock Get-E2EPoolLease { $lease }
             Mock Get-E2EPoolLeaseState { "Expired" }
-            Mock Invoke-E2ERest { throw [E2EUnavailableException]::new($Down) } -ParameterFilter { $Method -eq "DELETE" }
+            Mock Get-E2EPoolLeaseRepo { "r" }
+            Mock Invoke-E2ERest { throw [E2EUnavailableException]::new($Down) } -ParameterFilter { $Method -eq "POST" }
             { Remove-E2EPoolStaleLease "p1" $lease "o" } | Should -Throw "GET x in o returned HTML*"
         }
     }
@@ -816,6 +847,8 @@ Describe "Clear-E2EPoolProject waits for the repo listing to be the new repo, by
             Mock Invoke-E2ERest { [pscustomobject]@{ id = "p1"; name = "amte2e-pool-01"; defaultTeam = @{ id = "t0" } } } -ParameterFilter { $Path -eq "_apis/projects/p1" }
             Mock Invoke-E2ERest { $script:newRepo } -ParameterFilter { $Path -eq "p1/_apis/git/repositories" -and $Method -eq "POST" }
             Mock Invoke-E2ERest {} -ParameterFilter { $Method -eq "DELETE" }
+            # #3359's leftover query: no leftovers here.
+            Mock Invoke-E2ERest { [pscustomobject]@{ workItems = @() } } -ParameterFilter { $Path -eq "p1/_apis/wit/wiql" }
             Mock Get-E2EList { @() }
             Mock Get-E2EList { if ($script:listings.Count -gt 1) { $script:listings.Dequeue() } else { $script:listings.Peek() } } -ParameterFilter { $Path -eq "p1/_apis/git/repositories" }
             Mock Get-E2EProjectWorkItemIds { @() }
@@ -944,6 +977,83 @@ Describe "Get-E2EPoolInventory names the repo it could not read (#3369)" {
     }
 }
 
+Describe "the process switch is asked for again (#3359)" {
+    BeforeEach {
+        InModuleScope E2EAzDo {
+            $script:ProcessSwitchPolls = 2
+            Mock Start-Sleep {}
+            Mock Get-E2EProcessId { "agile-id" }
+            Mock Assert-E2EPoolLeaseHeld {}
+            Mock Invoke-E2ERest { [pscustomobject]@{ id = "p1"; name = "amte2e-pool-03" } } -ParameterFilter { $Path -eq "_apis/projects/p1" }
+            Mock Invoke-E2ERest {} -ParameterFilter { $Path -like "*projectprocessmigration" }
+            Mock Invoke-E2ERest { [pscustomobject]@{ value = @() } } -ParameterFilter { $Path -like "*workitemtypes" }
+        }
+    }
+    AfterEach { InModuleScope E2EAzDo { $script:ProcessSwitchPolls = 40 } }
+
+    It "asks again when the first wait ends unswitched, and succeeds on a later attempt" {
+        InModuleScope E2EAzDo {
+            $script:reads = 0
+            # Unswitched for the first attempt's 3 reads (plus the read before it) and the second's first read.
+            Mock Get-E2EProjectProcessId { $script:reads++; if ($script:reads -le 5) { "other" } else { "agile-id" } }
+            Switch-E2EPoolProcess "p1" "amte2e-agile" "o"
+            Should -Invoke Invoke-E2ERest -Times 2 -Exactly -ParameterFilter { $Path -like "*projectprocessmigration" }
+        }
+    }
+
+    It "after 3 attempts throws one line naming the project and saying the lease is kept" {
+        InModuleScope E2EAzDo {
+            Mock Get-E2EProjectProcessId { "other" }
+            $err = $null
+            try { Switch-E2EPoolProcess "p1" "amte2e-agile" "o" } catch { $err = $_.Exception.Message }
+            $err | Should -Be "Project amte2e-pool-03 in o did not switch to process 'amte2e-agile' after 3 attempts; the lease is kept."
+            $err | Should -Not -Match "`n"
+            Should -Invoke Invoke-E2ERest -Times 3 -Exactly -ParameterFilter { $Path -like "*projectprocessmigration" }
+        }
+    }
+
+    It "a reset that hits it keeps the lease" {
+        InModuleScope E2EAzDo {
+            $env:AMTE2E_POOL_OWNER = "4242:runA"
+            Mock Invoke-E2ERest { [pscustomobject]@{ id = "p1"; name = "amte2e-x-tgt" } } -ParameterFilter { -not $Method -or $Method -eq "GET" }
+            Mock Get-E2EPoolLease { [pscustomobject]@{ Slot = 4; Token = (Get-E2EPoolOwner).Token } }
+            Mock Clear-E2EPoolProject {}
+            Mock Switch-E2EPoolProcess { throw "Project amte2e-x-tgt in o did not switch to process 'amte2e-agile' after 3 attempts; the lease is kept." }
+            Mock Remove-E2EPoolLease {}
+            { Reset-E2EPoolProject -Name "amte2e-x-tgt" -Org "nkdagility-adomt-target" } | Should -Throw "*after 3 attempts; the lease is kept.*"
+            Should -Invoke Remove-E2EPoolLease -Times 0 -Exactly
+        }
+    }
+}
+
+Describe "the clear makes copies of leftovers allowed leftovers (#3359)" {
+    It "runs Set-E2EPoolLeftover on each leftover-titled item, and on no ordinary item" {
+        InModuleScope E2EAzDo {
+            Mock Assert-E2EPoolLeaseHeld {}
+            Mock Start-Sleep {}
+            Mock Invoke-E2ERest { [pscustomobject]@{ id = "p1"; name = "amte2e-x-tgt"; defaultTeam = @{ id = "t" } } } -ParameterFilter { $Path -eq "_apis/projects/p1" }
+            Mock Invoke-E2ERest { [pscustomobject]@{ workItems = @(@{ id = 7 }, @{ id = 8 }) } } -ParameterFilter { $Path -eq "p1/_apis/wit/wiql" }
+            Mock Invoke-E2ERest { [pscustomobject]@{ value = @([pscustomobject]@{ id = 9; fields = @{ "System.WorkItemType" = "Task" } }) } } -ParameterFilter { $Path -like "_apis/wit/workitems?ids=*" }
+            Mock Invoke-E2ERest {}
+            $script:idsRead = 0
+            Mock Get-E2EProjectWorkItemIds { $script:idsRead++; if ($script:idsRead -eq 1) { 9 } }
+            Mock Get-E2EList { @([pscustomobject]@{ id = "r"; name = "amte2e-x-tgt" }) } -ParameterFilter { $Path -eq "p1/_apis/git/repositories" }
+            Mock Get-E2EList { @() }
+            Mock Get-E2EDashboards { @() }
+            Mock Get-E2EQueryItems { @() }
+            Mock Get-E2EChildNodes { [pscustomobject]@{ Root = @{ id = 1 }; Children = @() } }
+            Mock Set-E2EPoolLeftover {}
+            Mock Test-E2EPoolClear {}
+            Clear-E2EPoolProject "p1" "o"
+            Should -Invoke Set-E2EPoolLeftover -Times 2 -Exactly
+            Should -Invoke Set-E2EPoolLeftover -Times 1 -Exactly -ParameterFilter { $Id -eq 7 -and $ProjectName -eq "amte2e-x-tgt" }
+            Should -Invoke Set-E2EPoolLeftover -Times 1 -Exactly -ParameterFilter { $Id -eq 8 }
+            Should -Invoke Set-E2EPoolLeftover -Times 0 -Exactly -ParameterFilter { $Id -eq 9 }
+            Should -Invoke Invoke-E2ERest -Times 1 -Exactly -ParameterFilter { $Path -eq "_apis/wit/workitems/9?destroy=true" }
+        }
+    }
+}
+
 Describe "Get-E2EPoolKeptReport names the projects an outage leaves leased (#3369)" {
     It "lists every held project in each org, then the -Prefix hint" {
         InModuleScope E2EAzDo {
@@ -964,6 +1074,36 @@ Describe "Get-E2EPoolKeptReport names the projects an outage leaves leased (#336
             $lines = @(Get-E2EPoolKeptReport -Orgs "src" -Owner "r" -Item 3326)
             $lines[1] | Should -BeLike "  src: could not list them (GET _apis/projects in src returned HTML*"
             $lines[-1] | Should -Be "give them back later with tools/e2e/Remove-E2EObjects.ps1 -Prefix amte2e-3326-"
+        }
+    }
+}
+
+Describe "a later release clears an earlier NOT RELEASED (#3359)" {
+    It "NOT RELEASED then released for the same project leaves nothing not released" {
+        InModuleScope E2EAzDo {
+            $n = [ordered]@{}
+            Update-E2EPoolReleaseState $n "NOT RELEASED o/amte2e-x-tgt: Clearing o/amte2e-x-tgt left: repoRefs=-1"
+            Update-E2EPoolReleaseState $n "released o/amte2e-x-tgt -> amte2e-pool-04 (cleared)"
+            $n.Count | Should -Be 0
+        }
+    }
+
+    It "NOT RELEASED with no later release still fails, with its last failure" {
+        InModuleScope E2EAzDo {
+            $n = [ordered]@{}
+            Update-E2EPoolReleaseState $n "NOT RELEASED o/amte2e-x-tgt: first"
+            Update-E2EPoolReleaseState $n "NOT RELEASED o/amte2e-x-tgt: second"
+            @($n.Values) | Should -Be @("NOT RELEASED o/amte2e-x-tgt: second")
+        }
+    }
+
+    It "a release of another project does not clear it" {
+        InModuleScope E2EAzDo {
+            $n = [ordered]@{}
+            Update-E2EPoolReleaseState $n "NOT RELEASED o/amte2e-x-tgt: boom"
+            Update-E2EPoolReleaseState $n "released o/amte2e-y-tgt -> amte2e-pool-05 (cleared)"
+            Update-E2EPoolReleaseState $n "released p/amte2e-x-tgt -> amte2e-pool-01 (cleared)"
+            @($n.Keys) | Should -Be @("o/amte2e-x-tgt")
         }
     }
 }

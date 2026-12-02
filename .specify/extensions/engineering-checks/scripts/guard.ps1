@@ -18,7 +18,8 @@ $text = @($inputs.command, $inputs.file_path, $inputs.path) -join ' '
 #   "directToMain": { "allowed": true, "never": ["specs/**"], "kinds": [
 #       { "name": "fix", "prefix": "fix", "paths": ["system/**"] }, { "name": "content", "prefix": "content", "paths": ["content/**"] } ] }
 # ("only" with "paths" is read as one kind), and then only a plain push of local main whose every commit is of a
-# listed kind and touches only that kind's paths.
+# listed kind and touches only that kind's paths. A merge commit that brings origin/main into main (its second parent
+# is in origin/main) may be pushed with the commits it carries; it adds no change of its own.
 function ConvertTo-PushGlob([string]$g) { '^' + ([regex]::Escape($g) -replace '\\\*\\\*', '.*' -replace '\\\*', '[^/]*' -replace '\\\?', '.') + '$' }
 function Get-DirectToMainRefusal([string]$dir, [string[]]$pa) {
     $cfgPath = Join-Path $dir '.specify/memory/workflow.json'
@@ -40,6 +41,13 @@ function Get-DirectToMainRefusal([string]$dir, [string[]]$pa) {
     $kinds = if ($d.PSObject.Properties['kinds'] -and @($d.kinds).Count) { @($d.kinds) } else { @([pscustomobject]@{ name = $(if ($d.only) { [string]$d.only } else { 'fix' }); prefix = $(if ($d.only) { [string]$d.only } else { 'fix' }); paths = @($d.paths) }) }
     $never = @($d.never | ForEach-Object { ConvertTo-PushGlob $_ })
     foreach ($c in $commits) {
+        # A merge commit that brings origin/main into main (every parent after the first is in origin/main) may be pushed
+        # with the commits it carries; it adds no change of its own.
+        $parents = @((git -C $dir rev-list --parents -n 1 $c) -split ' ' | Select-Object -Skip 1)
+        if ($parents.Count -ge 2) {
+            $fromOrigin = @($parents | Select-Object -Skip 1 | Where-Object { git -C $dir merge-base --is-ancestor $_ "origin/$branch" 2>$null; $LASTEXITCODE -eq 0 })
+            if ($fromOrigin.Count -eq $parents.Count - 1) { continue }
+        }
         $subject = git -C $dir log -1 --format=%s $c
         $k = $kinds | Where-Object { $p = if ($_.prefix) { [string]$_.prefix } else { [string]$_.name }; $subject -match "^$([regex]::Escape($p))(\([^)]*\))?!?:" } | Select-Object -First 1
         if (-not $k) { return "commit $($c.Substring(0,8)) is not of a kind that may go to main directly ($(@($kinds | ForEach-Object { if ($_.prefix) { $_.prefix } else { $_.name } }) -join ', ')): $subject" }

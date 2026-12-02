@@ -21,4 +21,6 @@ if ($Section) {
     }
     else { Add-Content $wkr "`n$block" }
 }
+# In "artifacts" mode the record and the rest of the item's folder reach the issue now: publishing is never a separate step.
+try { Publish-ItemDocs '.' $id | Out-Null } catch { [Console]::Error.WriteLine("record: could not publish #$id's documents to its issue ($_); run publish-item-docs.ps1."); exit 1 }
 exit 0
