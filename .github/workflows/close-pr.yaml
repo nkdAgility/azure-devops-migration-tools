@@ -1,59 +1,19 @@
 name: Azure Static Web App PR Cleanup
 
-# Deletes the docsSite preview of a pull request when it closes, and once a day sweeps every numbered preview whose
-# pull request is no longer open, so leftovers can never fill the app's preview limit. On a pull_request event Azure
-# names the preview by the PR number alone. The default and preview environments are never touched.
-# A failed list or delete fails the job.
-
 on:
   pull_request:
     types: [closed]
-  schedule:
-    - cron: "17 3 * * *"
-  workflow_dispatch:
-
-permissions:
-  contents: read
-  pull-requests: read
-  id-token: write
-
-concurrency:
-  group: docs-preview-cleanup
-  cancel-in-progress: false
 
 jobs:
-  pr_cleanup:
+  close_pull_request_job:
+    if: github.event_name == 'pull_request' && github.event.action == 'closed' && !(github.event.pull_request.head.repo.fork)
     runs-on: ubuntu-latest
-    if: ${{ github.event_name != 'pull_request' || !(github.event.pull_request.head.repo.fork) }}
-    environment: docs-cleanup
+    name: Close Pull Request Job
     steps:
-      - uses: azure/login@v2
+      - name: Close Pull Request
+        id: closepullrequest
+        uses: Azure/static-web-apps-deploy@v1
         with:
-          client-id: ${{ vars.AZURE_DOCS_CLIENT_ID }}
-          tenant-id: ${{ vars.AZURE_DOCS_TENANT_ID }}
-          subscription-id: ${{ vars.AZURE_DOCS_SUBSCRIPTION_ID }}
-      - name: Delete previews of closed pull requests
-        shell: pwsh
-        env:
-          GH_TOKEN: ${{ github.token }}
-          CLOSED_PR: ${{ github.event.pull_request.number }}
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $app = 'docsSite'; $rg = 'MigrationTools'
-          $envs = @(az staticwebapp environment list -n $app -g $rg --query "[?name!='default' && name!='preview'].name" -o tsv)
-          if ($LASTEXITCODE) { throw "Could not list $app environments." }
-          $open = @(gh pr list -R $env:GITHUB_REPOSITORY --state open --limit 1000 --json number --jq '.[].number')
-          if ($LASTEXITCODE) { throw "Could not list open pull requests." }
-          "Previews: $($envs -join ', ')"
-          "Open pull requests: $($open.Count)"
-          $deleted = 0
-          foreach ($e in $envs) {
-            if ($e -notmatch '^\d+$') { "kept $e (not a pull request preview)"; continue }
-            if ($e -eq $env:CLOSED_PR -or $e -notin $open) {
-              az staticwebapp environment delete -n $app -g $rg --environment-name $e --yes
-              if ($LASTEXITCODE) { throw "Failed to delete preview $e." }
-              "deleted preview $e"; $deleted++
-            }
-          }
-          if ($env:CLOSED_PR -and $env:CLOSED_PR -notin $envs) { "no preview found for closed PR $env:CLOSED_PR" }
-          "Deleted $deleted preview(s)."
+          azure_static_web_apps_api_token: ${{ secrets.AZURE_STATIC_WEB_APPS_API_TOKEN }}
+          action: "close"
+          app_location: ""
