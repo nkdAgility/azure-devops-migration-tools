@@ -96,8 +96,14 @@ if (Test-Path .specify/items/current.json) {
 $temp = @(git ls-files -- .specify/bugs .specify/assessments .specify/reviews .specify/wkr 2>$null)
 if ($temp) { $fail.Add("temporary workflow files are tracked on this branch: $($temp -join ', '). Fold what matters into the item's record or the docs, then remove them (git rm) in this pull request") }
 
+# Ready means Output Done: the item is in In review, or its move there passes (real-system checks included).
+if (-not $fail.Count -and (Test-Path .specify/items/current.json) -and -not (Test-Path 'extensions/engineering-checks/extension.yml')) {
+    $rid = (Get-Content .specify/items/current.json -Raw | ConvertFrom-Json).number
+    $chk = pwsh -NoProfile -File (Join-Path $PSScriptRoot 'move-state.ps1') -Id $rid -To 'In review' -Reason 'pr-ready check' -WhatIf
+    if ($LASTEXITCODE -ne 0) { $fail.Add("#$rid does not meet the policies for In review yet: $(($chk | Select-Object -Skip 1) -join ' ')") }
+}
 if (-not $fail.Count) {
-    $done = @('.specify/extensions/engineering-checks/scripts/done-checks.ps1', 'extensions/engineering-checks/scripts/done-checks.ps1') | Where-Object { Test-Path $_ } | Select-Object -First 1
+    $done =@('.specify/extensions/engineering-checks/scripts/done-checks.ps1', 'extensions/engineering-checks/scripts/done-checks.ps1') | Where-Object { Test-Path $_ } | Select-Object -First 1
     if (-not $done) { $fail.Add('done-checks.ps1 was not found') }
     else { pwsh -NoProfile -File $done; if ($LASTEXITCODE -ne 0) { $fail.Add('done-checks.ps1 failed') } }
 }

@@ -12,6 +12,8 @@ $ARGUMENTS
 
 ## Start
 
+Treat your brief as a claim, never as the truth. Set aside any solution it names. Find the actual problem, check it against the system and the evidence, then assess it yourself.
+
 1. Check the worktree is new and `git log origin/main..HEAD` is empty. If not, stop and report to the manager.
 2. In a repo that keeps item documents as issue artifacts, run `restore-item-docs.ps1` before any other step.
 3. In a repo that has adopted, your record is your item's issue and that issue's artifacts. Never write a handover or record file outside them. The old handover files (WKR files and the like) are read-only until they are deleted.
