@@ -315,6 +315,10 @@ function Clear-E2EPoolProject([string]$ProjectId, [string]$Org) {
         }
         if ($e.Count -gt $before) { break }
     }
+    # A migration copies a leftover's title, so a copy is left out of the rounds above but is not yet where a
+    # leftover belongs; make every leftover-titled item an allowed leftover (#3359).
+    $leftovers = @((Invoke-E2ERest "$pr/_apis/wit/wiql" -Org $Org -Method POST -Body @{ query = "SELECT [System.Id] FROM WorkItems WHERE [System.TeamProject] = @project AND NOT ($(Get-E2EPoolLeftoverFilter))" }).workItems | ForEach-Object id)
+    foreach ($id in $leftovers) { Invoke-E2EStep { Set-E2EPoolLeftover $pr $p.name $id $Org } "leftover $id" $e }
     foreach ($x in Get-E2EList "$pr/_apis/wit/recyclebin" $Org) { Invoke-E2EStep { Invoke-E2ERest "$pr/_apis/wit/recyclebin/$($x.id)" -Org $Org -Method DELETE } "recycled work item $($x.id)" $e }
 
     foreach ($x in Get-E2EList "$pr/_apis/release/definitions" $Org -HostName "vsrm.dev.azure.com") { Invoke-E2EStep { Invoke-E2ERest "$pr/_apis/release/definitions/$($x.id)?forceDelete=true" -Org $Org -Host_ "vsrm.dev.azure.com" -Method DELETE } "release definition $($x.name)" $e }
@@ -362,15 +366,27 @@ function Get-E2EProjectProcessId([string]$ProjectId, [string]$Org) {
     (Invoke-E2ERest "_apis/projects/$ProjectId/properties?keys=System.ProcessTemplateType" -Org $Org -ApiVersion "7.1-preview.1").value.value
 }
 
+# Each attempt waits up to 2 minutes (40 polls of 3 s) for the switch.
+$script:ProcessSwitchAttempts = 3
+$script:ProcessSwitchPolls = 40
+
 function Switch-E2EPoolProcess([string]$ProjectId, [string]$Process, [string]$Org) {
     $typeId = Get-E2EProcessId $Process $Org
     if (-not $typeId) { throw "Process '$Process' not found in $Org. Run tools/e2e/Initialize-E2EEnvironment.ps1 first." }
     if ((Get-E2EProjectProcessId $ProjectId $Org) -eq $typeId) { return }
     Assert-E2EPoolLeaseHeld $ProjectId $Org | Out-Null
-    Invoke-E2ERest "$ProjectId/_apis/wit/projectprocessmigration" -Org $Org -Method POST -ApiVersion "7.1-preview.1" -Body @{ typeId = $typeId } | Out-Null
-    for ($i = 0; (Get-E2EProjectProcessId $ProjectId $Org) -ne $typeId; $i++) {
-        if ($i -ge 20) { throw "Project $ProjectId in $Org did not switch to process '$Process'." }
-        Start-Sleep -Seconds 3
+    # The switch is a background job that can outlast one wait, so it is asked for again (#3359).
+    $switched = $false
+    for ($attempt = 1; -not $switched -and $attempt -le $script:ProcessSwitchAttempts; $attempt++) {
+        Invoke-E2ERest "$ProjectId/_apis/wit/projectprocessmigration" -Org $Org -Method POST -ApiVersion "7.1-preview.1" -Body @{ typeId = $typeId } | Out-Null
+        for ($i = 0; $i -le $script:ProcessSwitchPolls; $i++) {
+            if ((Get-E2EProjectProcessId $ProjectId $Org) -eq $typeId) { $switched = $true; break }
+            if ($i -lt $script:ProcessSwitchPolls) { Start-Sleep -Seconds 3 }
+        }
+    }
+    if (-not $switched) {
+        $name = try { (Invoke-E2ERest "_apis/projects/$ProjectId" -Org $Org).name } catch { $ProjectId }
+        throw "Project $name in $Org did not switch to process '$Process' after $($script:ProcessSwitchAttempts) attempts; the lease is kept."
     }
     # The switch is confirmed by the work item types too: the project must offer every type the process defines.
     $want = @((Invoke-E2ERest "_apis/work/processes/$typeId/workitemtypes" -Org $Org).value | Where-Object { -not $_.isDisabled } | ForEach-Object name)
@@ -540,6 +556,13 @@ function Reset-E2EPoolProject {
 }
 
 # Releases every pool project held by run $Owner, or every leased one with -All. Reports each; never stops early.
+# Keeps, per <org>/<project>, the last NOT RELEASED line Clear-E2EPool printed; a later "released" line for the same
+# project removes it, since the project stays leased by the run and the next give-back retries it.
+function Update-E2EPoolReleaseState([System.Collections.IDictionary]$NotReleased, [string]$Line) {
+    if ($Line -match '^NOT RELEASED (\S+?):') { $NotReleased[$Matches[1]] = $Line }
+    elseif ($Line -match '^released (\S+) -> ') { $NotReleased.Remove($Matches[1]) }
+}
+
 function Clear-E2EPool {
     param([Parameter(Mandatory)][string]$Org, [string]$Owner, [switch]$All, [switch]$WhatIf)
     if (-not $Owner -and -not $All) { throw "Give -Owner <run> or -All." }
