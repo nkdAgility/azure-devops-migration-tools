@@ -5,15 +5,23 @@ on:
     types: [closed]
 
 jobs:
-  close_pull_request_job:
-    if: github.event_name == 'pull_request' && github.event.action == 'closed' && !(github.event.pull_request.head.repo.fork)
+  pr_cleanup:
     runs-on: ubuntu-latest
-    name: Close Pull Request Job
+    if: ${{ !(github.event.pull_request.head.repo.fork) }}
     steps:
-      - name: Close Pull Request
-        id: closepullrequest
+      - uses: actions/create-github-app-token@v1
+        id: app-token
+        with:
+          app-id: ${{ secrets.NKDAGILITY_BOT_APP_ID }}
+          private-key: ${{ secrets.NKDAGILITY_BOT_CLIENTSECRET }}
+      - name: Clean up pull request environment
         uses: Azure/static-web-apps-deploy@v1
         with:
           azure_static_web_apps_api_token: ${{ secrets.AZURE_STATIC_WEB_APPS_API_TOKEN }}
-          action: "close"
-          app_location: ""
+          action: 'close'
+          # No deployment_environment: on a pull_request event Azure names the preview by the PR number alone, and
+          # close removes that one. The name given here before (canary-<number>) matched no preview, so none was deleted.
+          app_location: ''
+          skip_app_build: true
+          skip_api_build: true
+          repo_token: ${{ secrets.GITHUB_TOKEN }}
