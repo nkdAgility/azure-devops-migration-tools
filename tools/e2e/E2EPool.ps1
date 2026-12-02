@@ -22,7 +22,7 @@ $script:BaseProcess = "amte2e-agile"
 
 # The lease store (#3393). Only the store file touches Azure DevOps for leases, so it can be swapped (for example for an
 # Azure Blob lease) without changing the pool logic below. The reserved project holds the store and is never taken.
-$script:LeaseStore = if ($env:AMTE2E_POOL_LEASE_STORE) { $env:AMTE2E_POOL_LEASE_STORE } else { "GitRef" }
+$script:LeaseStore = "GitRef"
 . (Join-Path $PSScriptRoot "E2EPoolLeaseStore.$($script:LeaseStore).ps1")
 
 # ---------------------------------------------------------------- owner and lease
