@@ -62,6 +62,7 @@ Describe "Remove-E2EObjects.ps1" {
             [pscustomobject]@{ Org = "nkdagility-adomt-source"; Id = "p4"; Name = "amt3278-src"; Slot = 4; Lease = [pscustomobject]@{ Token = "m|3|old"; Expires = [datetime]::UtcNow.AddHours(-1) }; State = "Expired" }
         ) }
         Mock Get-E2EPoolLease { $null }
+        Mock Wait-E2EPoolLeaseOwner { "Held" }
         # Lease store (#3393): no stray records, no old lease teams.
         Mock Get-E2EPoolLeaseRecords { @() }
         Mock Remove-E2EPoolLeaseTeam {}
@@ -112,6 +113,14 @@ Describe "Remove-E2EObjects.ps1" {
     It "with -All gives back an expired pool project of any harness name, amt<issue>- included" {
         & $script:Cleanup -Organisations "nkdagility-adomt-source" -All | Out-Null
         Should -Invoke Reset-E2EPoolProject -Times 1 -Exactly -ParameterFilter { $Name -eq "amt3278-src" -and $StaleOnly }
+    }
+
+    It "waits for a run on this machine that is still exiting, then gives back its lease (#3359)" {
+        Mock Wait-E2EPoolLeaseOwner { "Orphaned" }
+        $out = & $script:Cleanup -Organisations "nkdagility-adomt-source" -Prefix "amte2e-3272-"
+        Should -Invoke Wait-E2EPoolLeaseOwner -Times 1 -Exactly
+        Should -Invoke Reset-E2EPoolProject -Times 1 -Exactly -ParameterFilter { $Name -eq "amte2e-3272-live" -and $StaleOnly }
+        @($out | Where-Object { $_ -like "kept pool project*amte2e-3272-live*" }).Count | Should -Be 0
     }
 
     It "keeps a project a run claimed between the listing and the reset" {
