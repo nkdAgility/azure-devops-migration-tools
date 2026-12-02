@@ -24,7 +24,10 @@ try {
         if ($folder) { $local += ([IO.Path]::GetRelativePath((Get-Location).Path, (Resolve-Path $folder).Path).Replace('\', '/').TrimEnd('/') + '/') }
     }
 } catch { }
-$dirty = @($dirty | Where-Object { $p = $_.Substring(3).Trim('"'); -not ($_.StartsWith('?? ') -and ($local | Where-Object { $p.StartsWith($_) })) })
+# In "artifacts" mode no item folder is ever committed (a tracked one fails below), so every untracked specs/<n>-<name>/
+# is a working copy: a worker on a parent holds its children's folders too, not only the one current.json names.
+$artifacts = try { (Get-ItemDocsMode '.') -eq 'artifacts' } catch { $false }
+$dirty = @($dirty | Where-Object { $p = $_.Substring(3).Trim('"'); -not ($_.StartsWith('?? ') -and (($local | Where-Object { $p.StartsWith($_) }) -or ($artifacts -and $p -match '^specs/\d+-[^/]+/'))) })
 if ($dirty) { $fail.Add("the working tree has uncommitted changes: $(($dirty | ForEach-Object { $_.Substring(3) }) -join ', ')") }
 
 git fetch -q 2>$null
