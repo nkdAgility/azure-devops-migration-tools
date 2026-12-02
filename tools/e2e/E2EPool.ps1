@@ -15,9 +15,15 @@
     Dot-sourced by E2EAzDo.psm1 (so it shares its session state, the token and the guard), whose Invoke-E2ERest, Assert-E2EName, Wait-E2EOperation and Get-E2EProcessId it uses.
 #>
 $script:PoolPrefix = "amte2e-pool-"
+# The lease team of older harness versions (#3393): only cleared now, never created.
 $script:LeaseTeam = "amte2e-pool-lease"
 $script:LeaseHours = 2
 $script:BaseProcess = "amte2e-agile"
+
+# The lease store (#3393). Only the store file touches Azure DevOps for leases, so it can be swapped (for example for an
+# Azure Blob lease) without changing the pool logic below. The reserved project holds the store and is never taken.
+$script:LeaseStore = "GitRef"
+. (Join-Path $PSScriptRoot "E2EPoolLeaseStore.$($script:LeaseStore).ps1")
 
 # ---------------------------------------------------------------- owner and lease
 
@@ -30,9 +36,9 @@ function Get-E2EPoolOwner {
     [pscustomobject]@{ Machine = [Environment]::MachineName; Pid = $ownerPid; Run = $run; Token = "$([Environment]::MachineName)|$ownerPid|$run" }
 }
 
-function ConvertTo-E2EPoolLease([int]$Slot, [datetime]$Claimed, [datetime]$Expires, [string]$Item = "") {
+function ConvertTo-E2EPoolLease([int]$Slot, [datetime]$Claimed, [datetime]$Expires, [string]$Item = "", [string]$Project = "") {
     $o = Get-E2EPoolOwner
-    "slot={0:D2};machine={1};pid={2};run={3};item={4};claimed={5};expires={6}" -f $Slot, $o.Machine, $o.Pid, $o.Run, $Item, $Claimed.ToUniversalTime().ToString("o"), $Expires.ToUniversalTime().ToString("o")
+    "slot={0:D2};project={1};machine={2};pid={3};run={4};item={5};claimed={6};expires={7}" -f $Slot, $Project, $o.Machine, $o.Pid, $o.Run, $Item, $Claimed.ToUniversalTime().ToString("o"), $Expires.ToUniversalTime().ToString("o")
 }
 
 function ConvertFrom-E2EPoolLease([string]$Text) {
@@ -46,7 +52,7 @@ function ConvertFrom-E2EPoolLease([string]$Text) {
     if (-not [datetime]::TryParse("$($h.expires)", $null, "RoundtripKind", [ref]$expires)) { return $null }
     if ($h.claimed -and -not [datetime]::TryParse("$($h.claimed)", $null, "RoundtripKind", [ref]$claimed)) { return $null }
     [pscustomobject]@{
-        Slot = $slot; Machine = $h.machine; Pid = $h.pid; Run = $h.run; Item = $h.item
+        Slot = $slot; Project = $h.project; Machine = $h.machine; Pid = $h.pid; Run = $h.run; Item = $h.item
         Claimed = $claimed.ToUniversalTime()
         Expires = $expires.ToUniversalTime()
         Token = "$($h.machine)|$($h.pid)|$($h.run)"
@@ -66,79 +72,68 @@ function Get-E2EPoolLeaseState($Lease, [datetime]$Now = [datetime]::UtcNow) {
     "Held"
 }
 
-function Get-E2EPoolLeaseTeam([string]$ProjectId, [string]$Org) {
-    $r = Invoke-E2ERest "_apis/projects/$ProjectId/teams?`$top=500" -Org $Org
-    if ($r -is [string]) { $r = $r | ConvertFrom-Json -AsHashtable }
-    @($r.value) | Where-Object { $_.name -eq $script:LeaseTeam } | Select-Object -First 1
-}
-
-# The lease of a project, with the team behind it (Team) so a takeover can delete exactly that team.
-# A lease team with an unreadable description counts as expired, so it cannot block a project for ever.
-function Get-E2EPoolLease([string]$ProjectId, [string]$Org) {
-    $team = Get-E2EPoolLeaseTeam $ProjectId $Org
-    if (-not $team) { return $null }
-    $lease = ConvertFrom-E2EPoolLease $team.description
-    if (-not $lease) { $lease = [pscustomobject]@{ Slot = 0; Machine = ""; Pid = ""; Run = ""; Item = ""; Claimed = [datetime]::MinValue; Expires = [datetime]::MinValue; Token = "||" } }
-    $lease | Add-Member -NotePropertyName Team -NotePropertyValue $team -PassThru -Force
+# The lease of a project, with the store record behind it (Record: Slot, ObjectId, Text) so every later write is a
+# compare-and-swap on exactly what was read. -Records reuses one read of the store for a whole listing.
+# A record whose text does not parse is matched by nothing, so it cannot block a project; -ClearPool removes it.
+function Get-E2EPoolLease([string]$ProjectId, [string]$Org, $Records) {
+    if ($null -eq $Records) { $Records = @(Get-E2EPoolLeaseRecords $Org) }
+    foreach ($r in $Records) {
+        $lease = ConvertFrom-E2EPoolLease $r.Text
+        if ($lease -and $lease.Project -eq $ProjectId) { return ($lease | Add-Member -NotePropertyName Record -NotePropertyValue $r -PassThru -Force) }
+    }
+    $null
 }
 
 # The re-read before every destructive step: stop if this run no longer holds the project.
-# The teams list can briefly leave out a team that exists, so a missing lease is read again before it counts as lost.
-function Assert-E2EPoolLeaseHeld([string]$ProjectId, [string]$Org, [int]$Reads = 4, [int]$WaitSeconds = 5) {
+function Assert-E2EPoolLeaseHeld([string]$ProjectId, [string]$Org) {
     $l = Get-E2EPoolLease $ProjectId $Org
-    for ($i = 1; -not $l -and $i -lt $Reads; $i++) { Start-Sleep -Seconds $WaitSeconds; $l = Get-E2EPoolLease $ProjectId $Org }
     if (-not $l -or $l.Token -ne (Get-E2EPoolOwner).Token) { throw "Lease lost on project $ProjectId in ${Org}: it is now held by $(if ($l) { $l.Token } else { 'nobody' })." }
     $l
 }
 
-# Azure DevOps has no conditional write, so renewal and takeover cannot share a fence. Instead a lease is renewed only
-# while at least $RenewMarginMinutes are left: a takeover needs it expired, so the renewal would have to stall that
-# long between its check and its PATCH to race one. The lease is read again after the PATCH, so a takeover that wins
-# anyway is caught at once and the owner stops.
+# A renewal replaces the lease only if it is still the commit this run read, so a takeover in between makes it fail.
+# It is still renewed only while at least $RenewMarginMinutes are left, so a run never extends a lease that a
+# takeover may already be acting on.
 $script:RenewMarginMinutes = 15
 function Set-E2EPoolLease([string]$ProjectId, [string]$Org, [switch]$Renew) {
     $l = Assert-E2EPoolLeaseHeld $ProjectId $Org
     if ($l.Expires -lt [datetime]::UtcNow.AddMinutes($script:RenewMarginMinutes)) { throw "Lease lost on project $ProjectId in ${Org}: it expires at $($l.Expires.ToString('o')), less than $($script:RenewMarginMinutes) minutes away, so it is not renewed and another run may take it." }
-    $expires = [datetime]::UtcNow.AddHours($script:LeaseHours)
-    $desc = ConvertTo-E2EPoolLease -Slot $l.Slot -Claimed $l.Claimed -Expires $expires -Item $l.Item
-    Invoke-E2ERest "_apis/projects/$ProjectId/teams/$($l.Team.id)" -Org $Org -Method PATCH -Body @{ description = $desc } | Out-Null
-    $after = Assert-E2EPoolLeaseHeld $ProjectId $Org
-    if ($after.Team.id -ne $l.Team.id -or $after.Expires -lt $expires.AddSeconds(-1)) { throw "Lease lost on project $ProjectId in ${Org}: the renewal did not hold (another run took the project)." }
+    $text = ConvertTo-E2EPoolLease -Slot $l.Slot -Claimed $l.Claimed -Expires ([datetime]::UtcNow.AddHours($script:LeaseHours)) -Item $l.Item -Project $ProjectId
+    if (-not (Set-E2EPoolLeaseRecord -Org $Org -Slot $l.Record.Slot -ObjectId $l.Record.ObjectId -Text $text)) { throw "Lease lost on project $ProjectId in ${Org}: the renewal did not hold (another run took the project)." }
+    Assert-E2EPoolLeaseHeld $ProjectId $Org | Out-Null
 }
 
-# Creating the lease team is the claim. Returns $true when this run won it.
+# Creating the slot's lease record is the claim; the store refuses a second one, so exactly one taker wins.
+# Returns $true when this run won it.
 function New-E2EPoolLease([string]$ProjectId, [int]$Slot, [string]$Org) {
     $now = [datetime]::UtcNow
-    $desc = ConvertTo-E2EPoolLease -Slot $Slot -Claimed $now -Expires $now.AddHours($script:LeaseHours) -Item "$env:AMTE2E_POOL_ITEM"
-    try { Invoke-E2ERest "_apis/projects/$ProjectId/teams" -Org $Org -Method POST -Body @{ name = $script:LeaseTeam; description = $desc } | Out-Null }
-    catch {
-        # Azure DevOps unavailable: the claim may have been applied, so the take stops here, keeping only this slot's
-        # lease, instead of claiming one slot after another (#3351). Any other failure means another run won it.
-        if ($_.Exception -is [E2EUnavailableException]) { throw $_.Exception }
-        return $false
-    }
-    # The POST succeeded, so a lease team now exists; the teams list can lag it, so it is read until it shows one.
-    # Another owner's lease means this run lost; a lease never seen is reported, since this run may hold it.
-    for ($i = 0; $i -lt 4; $i++) {
-        if ($i) { Start-Sleep -Seconds 5 }
-        $l = Get-E2EPoolLease $ProjectId $Org
-        if ($l) { return ($l.Token -eq (Get-E2EPoolOwner).Token) }
-    }
-    throw "Claimed project $ProjectId in $Org, but its lease team never showed in the teams list; release it with tools/e2e/Remove-E2EObjects.ps1 -ClearPool if it stays leased."
+    $text = ConvertTo-E2EPoolLease -Slot $Slot -Claimed $now -Expires $now.AddHours($script:LeaseHours) -Item "$env:AMTE2E_POOL_ITEM" -Project $ProjectId
+    # Azure DevOps unavailable is thrown by the store: the claim may have been applied, so the take stops here, keeping
+    # only this slot's lease, instead of claiming one slot after another (#3351).
+    if (-not (New-E2EPoolLeaseRecord -Org $Org -Slot $Slot -Text $text)) { return $false }
+    $l = Get-E2EPoolLease $ProjectId $Org
+    if (-not $l) { throw "Claimed project $ProjectId in $Org, but its lease does not read back; release it with tools/e2e/Remove-E2EObjects.ps1 -ClearPool if it stays leased." }
+    $l.Token -eq (Get-E2EPoolOwner).Token
 }
 
-# Deletes the lease team only if it is still exactly the one that was read (no compare-and-delete exists, so re-read).
+# Deletes the lease only if it is still exactly the one that was read (the store compares the commit).
 # The re-read must also still be stale (Expired or Orphaned), unless -EvenIfLive (the operator's -ClearPool).
 function Remove-E2EPoolStaleLease([string]$ProjectId, $Lease, [string]$Org, [switch]$EvenIfLive) {
     $now = Get-E2EPoolLease $ProjectId $Org
-    if (-not $now -or $now.Team.id -ne $Lease.Team.id -or $now.Team.description -ne $Lease.Team.description) { return $false }
+    if (-not $now -or $now.Record.ObjectId -ne $Lease.Record.ObjectId) { return $false }
     if (-not $EvenIfLive -and (Get-E2EPoolLeaseState $now) -notin "Expired", "Orphaned") { return $false }
-    try { Invoke-E2ERest "_apis/projects/$ProjectId/teams/$($Lease.Team.id)" -Org $Org -Method DELETE | Out-Null; $true } catch { Assert-E2EAvailable $_; $false }
+    Remove-E2EPoolLeaseRecord -Org $Org -Slot $now.Record.Slot -ObjectId $now.Record.ObjectId
 }
 
 function Remove-E2EPoolLease([string]$ProjectId, [string]$Org) {
     $l = Get-E2EPoolLease $ProjectId $Org
-    if ($l -and $l.Token -eq (Get-E2EPoolOwner).Token) { Invoke-E2ERest "_apis/projects/$ProjectId/teams/$($l.Team.id)" -Org $Org -Method DELETE | Out-Null }
+    if ($l -and $l.Token -eq (Get-E2EPoolOwner).Token) { Remove-E2EPoolLeaseRecord -Org $Org -Slot $l.Record.Slot -ObjectId $l.Record.ObjectId | Out-Null }
+}
+
+# Lease teams left by harness versions before #3393, for -ClearPool and the one-off clean-up.
+function Remove-E2EPoolLeaseTeam([string]$ProjectId, [string]$Org) {
+    $r = Invoke-E2ERest "_apis/projects/$ProjectId/teams?`$top=500" -Org $Org
+    foreach ($t in @($r.value) | Where-Object { $_.name -eq $script:LeaseTeam }) { Invoke-E2ERest "_apis/projects/$ProjectId/teams/$($t.id)" -Org $Org -Method DELETE | Out-Null; $t.name }
 }
 
 # ---------------------------------------------------------------- listing
@@ -156,10 +151,12 @@ function Get-E2EGuardedProjects([string]$Org) {
 # so -All and -Owner read the lease of every guarded project. -Owner keeps those held by that run.
 function Get-E2EPoolProject {
     param([Parameter(Mandatory)][string]$Org, [string]$Owner, [switch]$All)
-    $projects = @(Get-E2EGuardedProjects $Org)
+    # The reserved project holds the lease store (#3393): it is never listed, so it is never taken or cleared.
+    $projects = @(Get-E2EGuardedProjects $Org | Where-Object { $_.name -ne $script:LeaseStoreProject })
     if (-not $All -and -not $Owner) { $projects = @($projects | Where-Object { Get-E2EPoolSlot $_.name }) }
+    $records = @(Get-E2EPoolLeaseRecords $Org)
     foreach ($p in $projects) {
-        $lease = Get-E2EPoolLease $p.id $Org
+        $lease = Get-E2EPoolLease $p.id $Org $records
         $slot = if ($lease -and $lease.Slot) { $lease.Slot } else { Get-E2EPoolSlot $p.name }
         if (-not $slot) { continue }
         if ($Owner -and (-not $lease -or $lease.Run -ne $Owner)) { continue }
@@ -221,7 +218,7 @@ function Get-E2EPoolInventory([string]$ProjectId, [string]$Org) {
     [ordered]@{
         workItems          = & $count { Get-E2EProjectWorkItemIds $ProjectId $Org }
         recycleBin         = & $count { Get-E2EList "$ProjectId/_apis/wit/recyclebin" $Org }
-        extraTeams         = & $count { Get-E2EList "_apis/projects/$ProjectId/teams?`$top=500" $Org | Where-Object { $_.id -ne $p.defaultTeam.id -and $_.name -ne $script:LeaseTeam } }
+        extraTeams         = & $count { Get-E2EList "_apis/projects/$ProjectId/teams?`$top=500" $Org | Where-Object { $_.id -ne $p.defaultTeam.id } }
         areaNodes          = & $count { (Get-E2EChildNodes $ProjectId Areas $Org).Children | Where-Object name -ne $script:LeftoverArea }
         leftoverProblems   = & $count { Get-E2EPoolLeftoverProblems $ProjectId $p.name $Org }
         iterationNodes     = & $count { (Get-E2EChildNodes $ProjectId Iterations $Org).Children }
@@ -333,7 +330,7 @@ function Clear-E2EPoolProject([string]$ProjectId, [string]$Org) {
     }
 
     foreach ($x in @(Get-E2EQueryItems $pr $Org)) { Invoke-E2EStep { Invoke-E2ERest "$pr/_apis/wit/queries/$($x.id)" -Org $Org -Method DELETE } "query $($x.path)" $e }
-    foreach ($x in @(Get-E2EList "_apis/projects/$pr/teams?`$top=500" $Org | Where-Object { $_.id -ne $p.defaultTeam.id -and $_.name -ne $script:LeaseTeam })) {
+    foreach ($x in @(Get-E2EList "_apis/projects/$pr/teams?`$top=500" $Org | Where-Object { $_.id -ne $p.defaultTeam.id })) {
         Invoke-E2EStep { Invoke-E2ERest "_apis/projects/$pr/teams/$($x.id)" -Org $Org -Method DELETE } "team $($x.name)" $e
     }
     foreach ($g in "Areas", "Iterations") {
