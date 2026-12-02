@@ -1037,3 +1037,56 @@ Describe "a later release clears an earlier NOT RELEASED (#3359)" {
         }
     }
 }
+
+Describe "Assert-E2EToken refreshes an Entra token before it expires (#3362)" {
+    AfterEach { InModuleScope E2EAzDo { $script:Headers = $null; $script:TokenExpires = $null } }
+
+    It "fetches a new token when the one held has less than 5 minutes left" {
+        InModuleScope E2EAzDo {
+            $script:Headers = @{ Authorization = "Bearer old" }; $script:TokenExpires = [datetime]::UtcNow.AddMinutes(3)
+            Mock Initialize-E2E { $script:Headers = @{ Authorization = "Bearer new" }; $script:TokenExpires = [datetime]::UtcNow.AddMinutes(60) }
+            Assert-E2EToken
+            Should -Invoke Initialize-E2E -Times 1 -Exactly
+            $script:Headers.Authorization | Should -Be "Bearer new"
+        }
+    }
+
+    It "keeps a token with time left, and headers set without an expiry" {
+        InModuleScope E2EAzDo {
+            Mock Initialize-E2E {}
+            $script:Headers = @{ Authorization = "Bearer ok" }; $script:TokenExpires = [datetime]::UtcNow.AddMinutes(40)
+            Assert-E2EToken
+            $script:TokenExpires = $null
+            Assert-E2EToken
+            Should -Invoke Initialize-E2E -Times 0 -Exactly
+        }
+    }
+
+    It "a read retried after the token ran out is sent with the new token" {
+        InModuleScope E2EAzDo {
+            Mock Start-Sleep {}
+            $script:Headers = @{ Authorization = "Bearer old" }; $script:TokenExpires = [datetime]::UtcNow.AddMinutes(30)
+            Mock Initialize-E2E { $script:Headers = @{ Authorization = "Bearer new" }; $script:TokenExpires = [datetime]::UtcNow.AddMinutes(60) }
+            $script:sent = @(); $script:n = 0
+            Mock Invoke-RestMethod {
+                $script:sent += $Headers.Authorization; $script:n++
+                # The first try gets the sign-in page; by the retry the held token has run out.
+                if ($script:n -eq 1) { $script:TokenExpires = [datetime]::UtcNow.AddMinutes(1); return "<html>sign in</html>" }
+                [pscustomobject]@{ value = @() }
+            }
+            Invoke-E2ERest "_apis/projects" -Org "nkdagility-adomt-source" | Out-Null
+            $script:sent | Should -Be @("Bearer old", "Bearer new")
+        }
+    }
+
+    It "reads the token's expiry from az" {
+        InModuleScope E2EAzDo {
+            Remove-Item Env:AMT_TEST_PAT -ErrorAction SilentlyContinue
+            $exp = [DateTimeOffset]::UtcNow.AddMinutes(20).ToUnixTimeSeconds()
+            Mock az { "{ ""t"": ""tok"", ""e"": $exp }" }
+            Initialize-E2E
+            $script:Headers.Authorization | Should -Be "Bearer tok"
+            [math]::Abs(($script:TokenExpires - [DateTimeOffset]::FromUnixTimeSeconds($exp).UtcDateTime).TotalSeconds) | Should -BeLessThan 1
+        }
+    }
+}
