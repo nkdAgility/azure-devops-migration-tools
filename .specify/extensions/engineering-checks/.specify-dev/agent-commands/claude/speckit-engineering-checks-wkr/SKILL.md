@@ -77,6 +77,10 @@ When the policies for In review pass, open the pull request with `open-pr.ps1`; 
 
 Open it as a draft. While anything it needs is missing, it stays a draft. Address every open review comment first, validate the changes locally, then push them together in one commit; reply to each comment with that commit and resolve it. Never push once per comment: each push starts paid CI runs. Mark it ready only through `pr-ready.ps1`. The blind review checks the 'Slice reached:' line against the diff: a step whose Shows: the diff does not make true fails the review. Merge only as the repo's rules allow; otherwise tell the manager it is ready for Martin to merge.
 
+## A parent's work packages
+
+When your item is a parent, you own the parent and every item under it. Once the parent is in Building, build each WP in its spec on its own branch from `origin/main` (`topic/<id>-wp<n>-<short name>`), one at a time. When you start a WP, move its items into Building; they move on together through Validating and In review. Open the WP's pull request with `open-pr.ps1 -Wp <n>`: it names the parent and closes the items its section lists, so they are Closed when it merges. The parent is Closed when all its items are finished. When Martin rejects an item from the parent, remove it as a sub-issue with `reject-item.ps1 -Id <item>`, drop it from its WP in the spec, and tell your manager: it becomes its own item and is specified on its own.
+
 ## Retrospective
 
 Once the pull request has merged, run `retro`: it writes your transcript and has a blind reviewer analyse your turns against the Definition of Workflow, for deviations, constraints, Martin's corrections and changes needed. The item cannot be Closed until the note exists.

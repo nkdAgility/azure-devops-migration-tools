@@ -10,8 +10,24 @@ param([int]$Number)
 $ErrorActionPreference = 'Stop'
 $fail = [Collections.Generic.List[string]]::new()
 
-$dirty = @(git status --porcelain)
+$dirty = @(git status --porcelain -uall)
 if ($LASTEXITCODE -ne 0) { Write-Error 'git status failed; the working tree is not known.'; exit 1 }
+# The item's own local working copies are never committed, so they are not uncommitted work: the run state under
+# .specify/items/, and, where the item's documents are kept as issue artifacts, the item's folder. Only untracked
+# files there are left out; a tracked change in them still counts.
+$local = @('.specify/items/')
+try {
+    Import-Module (Join-Path $PSScriptRoot '..\workflow\Workflow.psm1') -Force
+    if ((Get-ItemDocsMode '.') -eq 'artifacts' -and (Test-Path .specify/items/current.json)) {
+        $cid = (Get-Content .specify/items/current.json -Raw | ConvertFrom-Json).number
+        $folder = Get-ItemFolder '.' $cid
+        if ($folder) { $local += ([IO.Path]::GetRelativePath((Get-Location).Path, (Resolve-Path $folder).Path).Replace('\', '/').TrimEnd('/') + '/') }
+    }
+} catch { }
+# In "artifacts" mode no item folder is ever committed (a tracked one fails below), so every untracked specs/<n>-<name>/
+# is a working copy: a worker on a parent holds its children's folders too, not only the one current.json names.
+$artifacts = try { (Get-ItemDocsMode '.') -eq 'artifacts' } catch { $false }
+$dirty = @($dirty | Where-Object { $p = $_.Substring(3).Trim('"'); -not ($_.StartsWith('?? ') -and (($local | Where-Object { $p.StartsWith($_) }) -or ($artifacts -and $p -match '^specs/\d+-[^/]+/'))) })
 if ($dirty) { $fail.Add("the working tree has uncommitted changes: $(($dirty | ForEach-Object { $_.Substring(3) }) -join ', ')") }
 
 git fetch -q 2>$null

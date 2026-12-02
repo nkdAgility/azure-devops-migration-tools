@@ -138,7 +138,7 @@ namespace MigrationTools.Endpoints
                     activity?.SetTag("migrationtools.client", "TfsObjectModel");
                     try
                     {
-                        _Store = new WorkItemStore(tfs, bypassRules);
+                        _Store = WorkItemStoreSetupGuard.Run(() => new WorkItemStore(tfs, bypassRules), Options.Collection?.ToString());
                         activity?.Stop();
                         activity?.SetStatus(ActivityStatusCode.Ok);
                         activity?.SetTag("http.response.status_code", "200");

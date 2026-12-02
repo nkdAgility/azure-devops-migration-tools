@@ -5,12 +5,22 @@ param([Parameter(Mandatory)]$Id, [Parameter(Mandatory)][string]$To, [Parameter(M
 $ErrorActionPreference = 'Stop'
 Import-Module (Join-Path $PSScriptRoot '..\workflow\Workflow.psm1') -Force
 $cfg = Get-WorkflowConfig -Root $Root
-# A worker's checkout names its item in .specify/items/current.json: a worker moves only that item. The manager has none.
+# A worker's checkout names its item in .specify/items/current.json: a worker moves only that item and its sub-issues,
+# and never moves an item out of Proposed (that is the approval, the manager's move on Martin's word). The manager has none.
 $cur = Join-Path $Root '.specify/items/current.json'
 if (Test-Path $cur) {
-    $mine = (Get-Content $cur -Raw | ConvertFrom-Json).number
-    if ("$mine" -and "$mine" -ne "$Id".TrimStart('#')) { "refused: #$("$Id".TrimStart('#')) is not your item; only the manager moves it"; exit 1 }
+    $mine = "$((Get-Content $cur -Raw | ConvertFrom-Json).number)"
+    $target = "$Id".TrimStart('#')
+    if ($mine) {
+        $item = try { & (Get-BoardAdapter $cfg $Root).GetItem $target } catch { $null }
+        $ofMine = $item -is [System.Collections.IDictionary] -and $item.Contains('parent') -and "$($item['parent'])" -eq $mine
+        if ($target -ne $mine -and -not $ofMine) { "refused: #$target is not your item; only the manager moves it"; exit 1 }
+        if ($item -and $item.state -eq (Get-CategoryState $cfg 'Proposed')) { "refused: #$target is in $($item.state); only the manager moves an item out of it, on Martin's word"; exit 1 }
+    }
 }
+# An issue on a board that has types (GitHub) must have one: the type decides its route (a Bug skips Validating).
+$it = try { & (Get-BoardAdapter $cfg $Root).GetItem "$Id".TrimStart('#') } catch { $null }
+if ($it -is [System.Collections.IDictionary] -and $it.Contains('stateSet') -and -not $it['type']) { "refused: #$("$Id".TrimStart('#')) has no type; set it (Product Backlog Item, Bug or Feedback) first"; exit 1 }
 $r = Move-WorkItem -Config $cfg -Id $Id -To $To -Reason $Reason -Root $Root -WhatIf:$WhatIf
 if ($r.ok) { if ($r.moved) { "moved #$Id $($r.from) -> $($r.to) ($($r.shift))" } else { "#$Id $($r.message ?? "can move $($r.from) -> $($r.to)")" }; exit 0 }
 "refused: #$Id cannot move $($r.from) -> $($r.to):"; $r.failures | ForEach-Object { "  - $_" }
