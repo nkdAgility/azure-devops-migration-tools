@@ -48,6 +48,8 @@ function Test-AgileBased($Project, [string]$Org) {
 
 $failed = $false
 foreach ($org in $Organisations) {
+    # The lease store (#3393) lives in the reserved pool project; its repo is created here once, never elsewhere.
+    if ($PSCmdlet.ShouldProcess("$org/amte2e-pool-01", "Create the lease repo if missing")) { Initialize-E2EPoolLeaseStore $org }
     $all = @((Invoke-E2ERest "_apis/projects?`$top=1000" -Org $org).value)
     $before = $all.Count
     # A leased project carries its seed's name, so its slot is known only from its lease: those slots are taken too.

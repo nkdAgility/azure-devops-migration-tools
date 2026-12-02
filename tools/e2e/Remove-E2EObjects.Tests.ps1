@@ -62,6 +62,9 @@ Describe "Remove-E2EObjects.ps1" {
             [pscustomobject]@{ Org = "nkdagility-adomt-source"; Id = "p4"; Name = "amt3278-src"; Slot = 4; Lease = [pscustomobject]@{ Token = "m|3|old"; Expires = [datetime]::UtcNow.AddHours(-1) }; State = "Expired" }
         ) }
         Mock Get-E2EPoolLease { $null }
+        # Lease store (#3393): no stray records, no old lease teams.
+        Mock Get-E2EPoolLeaseRecords { @() }
+        Mock Remove-E2EPoolLeaseTeam {}
         Mock Reset-E2EPoolProject { "amte2e-pool-02" }
         Mock Remove-E2EProject {}
         Mock Remove-E2EProcess {}
