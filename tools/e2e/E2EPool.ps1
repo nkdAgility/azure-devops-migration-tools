@@ -72,16 +72,6 @@ function Get-E2EPoolLeaseState($Lease, [datetime]$Now = [datetime]::UtcNow) {
     "Held"
 }
 
-# A run that has just stopped can take a few seconds to exit, and until it does its lease reads Held. Clean-up waits
-# up to $Seconds for a lease owner on this machine to exit, then returns the lease's state (#3359).
-function Wait-E2EPoolLeaseOwner($Lease, [int]$Seconds = 120) {
-    $ownerPid = 0
-    if ($Lease -and $Lease.Machine -eq [Environment]::MachineName -and [int]::TryParse("$($Lease.Pid)", [ref]$ownerPid) -and $ownerPid -ne $PID) {
-        Wait-Process -Id $ownerPid -Timeout $Seconds -ErrorAction SilentlyContinue
-    }
-    Get-E2EPoolLeaseState $Lease
-}
-
 # The lease of a project, with the store record behind it (Record: Slot, ObjectId, Text) so every later write is a
 # compare-and-swap on exactly what was read. -Records reuses one read of the store for a whole listing.
 # A record whose text does not parse is matched by nothing, so it cannot block a project; -ClearPool removes it.

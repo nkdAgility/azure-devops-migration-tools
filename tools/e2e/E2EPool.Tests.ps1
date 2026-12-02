@@ -962,16 +962,3 @@ Describe "a later release clears an earlier NOT RELEASED (#3359)" {
         }
     }
 }
-
-Describe "Wait-E2EPoolLeaseOwner (#3359)" {
-    It "waits for an owner on this machine to exit, then reads the lease as Orphaned" {
-        $p = Start-Process pwsh -ArgumentList '-NoProfile','-Command','Start-Sleep -Seconds 2' -PassThru -WindowStyle Hidden
-        $lease = [pscustomobject]@{ Machine = [Environment]::MachineName; Pid = "$($p.Id)"; Expires = [datetime]::UtcNow.AddHours(1) }
-        InModuleScope E2EAzDo -Parameters @{ lease = $lease } { param($lease) Wait-E2EPoolLeaseOwner $lease -Seconds 30 } | Should -Be "Orphaned"
-    }
-
-    It "does not wait for an owner on another machine" {
-        $lease = [pscustomobject]@{ Machine = "elsewhere"; Pid = "$PID"; Expires = [datetime]::UtcNow.AddHours(1) }
-        InModuleScope E2EAzDo -Parameters @{ lease = $lease } { param($lease) Mock Wait-Process {}; Wait-E2EPoolLeaseOwner $lease | Should -Be "Held"; Should -Invoke Wait-Process -Times 0 -Exactly }
-    }
-}
