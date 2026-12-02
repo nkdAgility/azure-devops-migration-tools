@@ -12,7 +12,7 @@ function Get-WorkflowConfig {
     $repoCfg = Join-Path $Root '.specify/memory/workflow.json'
     $path = if (Test-Path $repoCfg) { $repoCfg } else { Join-Path $PSScriptRoot 'workflow.default.json' }
     $cfg = Get-Content $path -Raw | ConvertFrom-Json -AsHashtable
-    $cfg['order'] = if ($cfg.validatingBeforeMerge) { $cfg.orderBeforeMerge } else { $cfg.orderAfterMerge }
+    $cfg['order'] = $cfg.orderAfterMerge  # Validating always follows merge and release: an outcome is read after release.
     $bad = @(Get-WorkflowConfigProblem $cfg)
     if ($bad.Count) { throw "$path is not a valid workflow: $($bad -join '; ')" }
     $cfg
@@ -63,7 +63,22 @@ function Test-IsParent($Item) { $Item.type -in 'Package', 'Work package' -or ($I
 # section per option, and flows through the main order itself; its options do not move on their own, they follow it.
 function Test-OneSpec($Config) { $Config.ContainsKey('groupedWorkPackage') -and "$($Config.groupedWorkPackage)" -eq 'one-spec' }
 
-function Get-ItemOrder($Config, $Item) { if ((Test-IsParent $Item) -and $Config.ContainsKey('parentOrder') -and -not (Test-OneSpec $Config)) { $Config.parentOrder } else { $Config.order } }
+function Get-ItemOrder($Config, $Item) {
+    # An item of a parent waits in Approved, then goes straight to Building with its WP (the parent's one spec covers it):
+    # the states in childSkips are left out. A parent goes from Building to Closed once all its items are finished.
+    # A type may skip states (a Bug has no outcome to read, so it skips Validating).
+    $skip = if ($Config.ContainsKey('typeSkips') -and $Item.type -and $Config.typeSkips.ContainsKey("$($Item.type)")) { @($Config.typeSkips["$($Item.type)"]) } else { @() }
+    if ($Item -is [System.Collections.IDictionary] -and $Item.Contains('parent') -and $Item['parent'] -and $Config.ContainsKey('childSkips')) { @($Config.order | Where-Object { $_ -notin @($Config.childSkips) -and $_ -notin $skip }) }
+    elseif ((Test-IsParent $Item) -and $Config.ContainsKey('parentOrder')) { $Config.parentOrder }
+    else { @($Config.order | Where-Object { $_ -notin $skip }) }
+}
+function Get-EvidenceItem($Item, $Adapter, [string]$Root = '.') {
+    # An item of a parent has no spec of its own: unless it has its own record, its evidence is its parent's.
+    if (-not ($Item -is [System.Collections.IDictionary] -and $Item.Contains('parent') -and $Item['parent'])) { return $Item }
+    if (Test-Path (Get-ItemRecordPath (Get-ItemRoot $Item $Root) $Item.id)) { return $Item }
+    $p = & $Adapter.GetItem $Item['parent']
+    if ($p) { $p } else { $Item }
+}
 
 function Get-StateDef($Config, [string]$Name) {
     $s = $Config.states | Where-Object { $_.name -eq $Name } | Select-Object -First 1
@@ -148,6 +163,7 @@ function New-GitHubBoardAdapter {
             $i = gh issue view $id @r --json $fields | ConvertFrom-Json
             $it = & $toItem $i (& $statusOf @([int]$id))[[int]$id]
             $it.children = @(gh api "repos/$nwo/issues/$id/sub_issues" --jq '.[].number' 2>$null | Where-Object { $_ })
+            $par = gh api "repos/$nwo/issues/$id/parent" --jq '.number' 2>$null; if ($LASTEXITCODE -eq 0 -and $par) { $it.parent = [int]$par }
             $it
         }.GetNewClosure()
         # The built-in Status a state is shown as: the state's category, unless the state is listed by name.
@@ -695,11 +711,13 @@ function Get-SliceProblem([string]$Text, [string[]]$Layers = @()) {
 }
 
 function Test-Check {
-    param($Check, $Item, [string]$Evidence, $Adapter, [string]$Root = '.', [switch]$SkipScripts, $Config)
+    param($Check, $Item, [string]$Evidence, $Adapter, [string]$Root = '.', [switch]$SkipScripts, $Config, $EvidenceItem)
     if ($Check.ContainsKey('types') -and $Check.types -and ($Item.type -notin $Check.types)) { return $null }
-    $Root = Get-ItemRoot $Item $Root
+    # The item whose record holds the evidence: the item itself, or for an item of a parent, the parent.
+    $ev = if ($EvidenceItem) { $EvidenceItem } else { $Item }
+    $Root = Get-ItemRoot $ev $Root
     if ($Check.ContainsKey('source') -and $Check.source -eq 'wkr') {
-        $wkr = Get-ItemRecordPath $Root $Item.id
+        $wkr = Get-ItemRecordPath $Root $ev.id
         $Evidence = if (Test-Path $wkr) { (Get-Content $wkr -Raw) -replace "`r`n", "`n" } else { '' }
     }
     $ok = switch ($Check.type) {
@@ -709,10 +727,10 @@ function Test-Check {
         'frontMatter'     { $fm = Get-FrontMatter $Evidence; $null -ne $fm -and $fm.Contains($Check.field) -and @($fm[$Check.field] | Where-Object { "$_".Trim().Length -ge 3 }).Count -gt 0 }
         'wkrAssigned'     { $script:StoreRoot = $Root; [bool](Get-StoredWkr $Item.id) -or [regex]::IsMatch($Evidence, '(?m)^WKR:\s*\S') }
         'specAgreed'      { $null -eq (Get-SpecApprovalProblem $Evidence $Root) }
-        'retroDone'       { [bool](Get-RetroNote $Config $Item $Root) }
+        'retroDone'       { [bool](Get-RetroNote $Config $ev $Root) }
         'outcomeCurrent'  {
             $head = if ($Check.ContainsKey('head')) { $Check.head } else { git -C $Root rev-parse HEAD 2>$null }
-            (-not (Test-Path (Join-Path $Root '.specify/reviews/outcome-attempt-pending'))) -and $null -eq (Get-OutcomeProblem $Evidence $Item.id "$head")
+            (-not (Test-Path (Join-Path $Root '.specify/reviews/outcome-attempt-pending'))) -and $null -eq (Get-OutcomeProblem $Evidence $ev.id "$head")
         }
         'noOpen'          { $s = Get-Section $Evidence $Check.name; $null -eq $s -or -not [regex]::IsMatch($s, '(?i)\bopen\b') }
         'noOpenQuestions' { @(Get-OpenQuestions $Evidence).Count -eq 0 }
@@ -733,6 +751,7 @@ function Test-Check {
                 [regex]::IsMatch($t, '(?m)^[^\w\n]*Outcome:[^\w\n]*?[^\S\n]*\w[^\n]{2,}$') -and [regex]::IsMatch($t, '(?m)^[^\w\n]*Words:[^\w\n]*?[^\S\n]*\S[^\n]{2,}$')
             }
         }
+        'parentInState'   { $Item -is [System.Collections.IDictionary] -and $Item.Contains('parent') -and $Item['parent'] -and (& $Adapter.GetItem $Item['parent']).state -eq $Check.state }
         'hasChildren'     { @($Item['children']).Count -gt 0 }
         'childrenDone'    {
             $kids = @($Item['children'] | ForEach-Object { & $Adapter.GetItem $_ })
@@ -786,12 +805,16 @@ function Test-Move {
     $order = Get-ItemOrder $Config $Item
     $fi = Get-StateIndex $order $from; $next = if ($fi -ge 0 -and $fi -lt $order.Count - 1) { $order[$fi + 1] } else { $null }
     $isBack = [bool]($Config.backMoves | Where-Object { $_.from -eq $from -and $_.to -eq $To })
+    # A declared extra move (Proposed to Closed for an item already done) has its own policy.
+    $isExtra = $Config.ContainsKey('extraMoves') -and [bool]($Config.extraMoves | Where-Object { $_.from -eq $from -and $_.to -eq $To })
     if ($fromDef.kind -eq 'end') { $failures.Add("$from is finished; it cannot move") }
-    elseif (-not ($To -eq $next -or $isBack -or $To -eq (Get-CategoryState $Config 'Removed'))) { $failures.Add("$from cannot move to $To; the next state is $next") }
+    elseif (-not ($To -eq $next -or $isBack -or $isExtra -or $To -eq (Get-CategoryState $Config 'Removed'))) { $failures.Add("$from cannot move to $To; the next state is $next") }
 
     # WIP limit of the state being entered; an Expedite item is not held by it.
     if ($toDef.wipLimit -and $AllItems -and -not ($Config.tags.expedite -and @($Item.tags) -contains $Config.tags.expedite)) {
-        $inTarget = @($AllItems | Where-Object { $_.state -eq $To -and "$($_.id)" -ne "$($Item.id)" }).Count
+        # A parent and its items share one slot: the parent's items, and the parent itself, are not counted against an item of it.
+        $family = if ($Item -is [System.Collections.IDictionary] -and $Item.Contains('parent') -and $Item['parent']) { "$($Item['parent'])" } else { $null }
+        $inTarget = @($AllItems | Where-Object { $_.state -eq $To -and "$($_.id)" -ne "$($Item.id)" -and -not ($family -and ("$($_.id)" -eq $family -or ($_ -is [System.Collections.IDictionary] -and $_.Contains('parent') -and "$($_['parent'])" -eq $family))) -and -not ($_ -is [System.Collections.IDictionary] -and $_.Contains('parent') -and $_['parent']) }).Count
         if ($inTarget -ge $toDef.wipLimit) { $failures.Add("$To is full ($inTarget of $($toDef.wipLimit))") }
     }
 
@@ -799,9 +822,10 @@ function Test-Move {
     $shift = if ($isBack) { @{ name = 'Back'; checks = @() } } elseif ($Config.shifts.ContainsKey($key)) { $Config.shifts[$key] } else { $null }
     if (-not $shift -and $failures.Count -eq 0) { $failures.Add("no policy is defined for $key") }
     if ($shift) {
-        $evidence = Get-ItemEvidence $Item $Root
+        $evItem = Get-EvidenceItem $Item $Adapter $Root
+        $evidence = Get-ItemEvidence $evItem $Root
         foreach ($c in $shift.checks) {
-            $r = Test-Check -Check $c -Item $Item -Evidence $evidence -Adapter $Adapter -Root $Root -SkipScripts:$SkipScripts -Config $Config
+            $r = Test-Check -Check $c -Item $Item -EvidenceItem $evItem -Evidence $evidence -Adapter $Adapter -Root $Root -SkipScripts:$SkipScripts -Config $Config
             if ($r -and $r.ContainsKey('skipped')) { $skipped.Add($r.message) }
             elseif ($r) { $failures.Add($r.message) }
         }
@@ -983,13 +1007,12 @@ function Invoke-WorkflowManager {
         }
     }
 
-    # One pre-build spec per grouped work package: its options follow it and never move or get pulled on their own.
+    # A parent's items are moved by the parent's worker as each WP is worked, never pulled or moved on by the manager:
+    # they wait in Approved until their WP starts.
     $grouped = @{}
-    if (Test-OneSpec $Config) {
-        foreach ($p in @(& $Adapter.GetItems | Where-Object { Test-IsParent $_ })) {
-            $pf = & $Adapter.GetItem $p.id
-            foreach ($c in @($pf['children'])) { $grouped["$c"] = $p.id }
-        }
+    foreach ($p in @(& $Adapter.GetItems | Where-Object { Test-IsParent $_ })) {
+        $pf = & $Adapter.GetItem $p.id
+        foreach ($c in @($pf['children'])) { $grouped["$c"] = $p.id }
     }
 
     # 1. Move work forward where its policy passes (script checks are left to the run itself).
@@ -1049,17 +1072,6 @@ function Invoke-WorkflowManager {
         }
     }
 
-    # 2b. The options of a one-spec work package take its state.
-    if ($grouped.Count) {
-        $byId = @{}; foreach ($x in @(& $Adapter.GetItems)) { $byId["$($x.id)"] = $x }
-        foreach ($cid in @($grouped.Keys)) {
-            $c = $byId[$cid]; $p = $byId["$($grouped[$cid])"]
-            if (-not $c -or -not $p -or $c.state -eq $p.state) { continue }
-            if (-not $WhatIf) { & $Adapter.SetState $c $p.state }
-            $report.moves += @{ id = $c.id; from = $c.state; to = $p.state; shift = "follows work package #$($p.id)" }
-        }
-    }
-
     # 3. Watchdog and attention list.
     foreach ($item in @(& $Adapter.GetItems)) {
         $def = Get-StateDef $Config $item.state
@@ -1103,6 +1115,6 @@ function Format-AttentionList($Report) {
     $lines -join "`n"
 }
 
-Export-ModuleMember -Function Get-TopicBranch, Get-SupportedState, Get-AdoptionPlan, Format-AdoptionPlan, Invoke-AdoptionApply, Test-IsParent, Get-ItemOrder, Get-WorkflowConfig, Get-WorkflowConfigProblem, Get-OperatorOnlyMatch, Get-StateIndex, Get-PullOrder, Get-SharedDriftAt, Get-SliceLayers, Get-SliceProblem, Get-CategoryState, Get-EntryState, Test-StateFlag, Test-IsFinished, Get-StateDef, New-FileBoardAdapter, New-GitHubBoardAdapter, Get-BoardAdapter,
+Export-ModuleMember -Function Get-EvidenceItem, Get-TopicBranch, Get-SupportedState, Get-AdoptionPlan, Format-AdoptionPlan, Invoke-AdoptionApply, Test-IsParent, Get-ItemOrder, Get-WorkflowConfig, Get-WorkflowConfigProblem, Get-OperatorOnlyMatch, Get-StateIndex, Get-PullOrder, Get-SharedDriftAt, Get-SliceLayers, Get-SliceProblem, Get-CategoryState, Get-EntryState, Test-StateFlag, Test-IsFinished, Get-StateDef, New-FileBoardAdapter, New-GitHubBoardAdapter, Get-BoardAdapter,
     Get-ItemEvidence, Get-Section, Get-ItemMoves, Get-StateSince, Test-Check, Test-Move, Move-WorkItem, Invoke-WorkflowManager, Format-AttentionList, Get-OpenQuestions, Sync-ItemWatch,
     Get-SpecAgreed, Get-SpecApprovalProblem, Resolve-SpecPath, Get-SharedSource, Get-RetroNote, Get-TextHash, Test-TextHash, Get-ItemFolder, Get-ItemRecordPath, New-ItemFolder, Get-ItemDocsMode, Get-ArtifactName, Get-ItemArtifacts, Get-ItemArtifactText, Get-ItemArtifactVersions, Get-ItemDocFiles, Publish-ItemDocs, Get-ItemDocsDrift, Restore-ItemDocs, Get-ItemDocsRepoArgs, Get-LastActivity, Get-StoredWkr, Get-ItemRoot, Get-StoredWorktree, Set-StoredWorktree, Get-FrontMatter, Get-OutcomeProblem, Get-SkillText, Get-SkillCopies, Resolve-SkillsFolder, Get-SharedDrift
