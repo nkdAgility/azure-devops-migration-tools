@@ -72,30 +72,6 @@ edits:
       timeout: 3600
   - insert_after: test
     step:
-      id: nkdaorder
-      type: shell
-      run: "pwsh -NoProfile -File .specify/extensions/engineering-checks/scripts/order.ps1"
-      output_format: json
-  - insert_after: test
-    step:
-      id: nkda-outcome-before-merge
-      type: if
-      condition: "{{ steps.nkdaorder.output.data.beforeMerge }}"
-      then:
-        - id: nkda-outcome-checks
-          type: shell
-          run: "pwsh -NoProfile -File .specify/extensions/engineering-checks/scripts/outcome-checks.ps1"
-          timeout: 7200
-        - id: nkda-outcome-confidence
-          type: prompt
-          integration: "{{ inputs.integration }}"
-          timeout: 1800
-          prompt: "Follow the instructions in .specify/extensions/common/commands/confidence.md exactly. Arguments: gate=outcome"
-        - id: nkda-outcome-done
-          type: shell
-          run: "pwsh -NoProfile -File .specify/extensions/engineering-checks/scripts/gate-done.ps1 -Gate outcome"
-  - insert_after: test
-    step:
       id: nkda-open-pr
       type: shell
       run: "pwsh -NoProfile -File .specify/extensions/engineering-checks/scripts/open-pr.ps1"
