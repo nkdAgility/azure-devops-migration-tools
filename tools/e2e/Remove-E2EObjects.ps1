@@ -67,6 +67,7 @@ function Get-ScopedFields([string]$Org) { if ($fieldFilter) { @(Get-E2EFields -O
 $leftovers = @()
 foreach ($org in $Organisations) {
     Set-E2EOrg $org
+    $keptProcesses = @()
     # Projects are never deleted (#3342): a deleted project counts toward the org's 1,000-project limit for about 28 days.
     # Pool projects leased under this prefix are given back (cleared, back on amte2e-agile, renamed amte2e-pool-NN), so
     # the processes they used can be deleted below. Any other project of the prefix is left and reported.
@@ -77,6 +78,12 @@ foreach ($org in $Organisations) {
     # A take that failed part-way leaves its lease on a project still named amte2e-pool-NN, so an issue's prefix also
     # matches a lease whose item is that issue (#3379).
     foreach ($h in @(Get-E2EPoolProject -Org $org -All | Where-Object { $_.Lease -and ($ClearPool -or $All -or $_.Name.StartsWith($Prefix) -or "$($_.Lease.Label)".StartsWith($Prefix) -or ($prefixItem -and $_.Lease.Item -eq $prefixItem)) })) {
+        # A run stopped moments ago may still be exiting, so its lease reads Held. Its project is kept, and so is the
+        # process it uses (deleting it would fail with VS1300700); the next clean-up or take gives it back (#3359).
+        if (-not $ClearPool -and $h.State -eq "Held" -and $h.Lease.Machine -eq [Environment]::MachineName) {
+            $keptProcesses += "$(Get-E2EProjectProcessId $h.Id $org)"
+            "kept pool project $org/$($h.Name): its run (pid $($h.Lease.Pid)) is still running here; run the clean-up again once it has exited"; continue
+        }
         if (-not $ClearPool -and $h.State -eq "Held") { "kept pool project $org/$($h.Name): held by a live run ($($h.Lease.Token)) until $($h.Lease.Expires.ToString('o'))"; continue }
         if (-not $PSCmdlet.ShouldProcess("$org/$($h.Name)", "Release pool project (held by $($h.Lease.Token))")) { "would release $org/$($h.Name) -> $(Format-E2EPoolName $h.Slot) (held by $($h.Lease.Token))"; continue }
         # -StaleOnly: the lease is checked again at the reset, so a run that claimed or renewed it since the listing keeps it.
@@ -98,7 +105,7 @@ foreach ($org in $Organisations) {
             catch { Assert-E2EAvailable $_; $leftovers += "project $org/$($p.name): soft-deleted, in the recycle bin until Azure DevOps purges it ($(($_.ErrorDetails.Message | ConvertFrom-Json -ErrorAction SilentlyContinue).message))" }
         }
     } catch { Assert-E2EAvailable $_; "recycle bin not listed for $($org): $($_.Exception.Message)" }
-    foreach ($pr in @(Get-E2EProcesses -Org $org -Prefix $Prefix)) {
+    foreach ($pr in @(Get-E2EProcesses -Org $org -Prefix $Prefix | Where-Object { "$($_.typeId)" -notin $keptProcesses })) {
         if (-not $PSCmdlet.ShouldProcess("$org/$($pr.name)", "Delete process")) { "$verb process $org/$($pr.name)"; continue }
         # A process another run's pool project is on, or was on until its give-back, must stay (#3362): deleting it
         # leaves that project's work items with a type Azure DevOps cannot find (VS402805). It is deleted by a later

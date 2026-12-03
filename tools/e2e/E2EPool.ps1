@@ -387,7 +387,14 @@ function Switch-E2EPoolProcess([string]$ProjectId, [string]$Process, [string]$Or
     # The switch is a background job that can outlast one wait, so it is asked for again (#3359).
     $switched = $false
     for ($attempt = 1; -not $switched -and $attempt -le $script:ProcessSwitchAttempts; $attempt++) {
-        Invoke-E2ERest "$ProjectId/_apis/wit/projectprocessmigration" -Org $Org -Method POST -ApiVersion "7.1-preview.1" -Body @{ typeId = $typeId } | Out-Null
+        # A repeat request can be refused because the earlier job still runs; that job may yet finish, so it is waited
+        # on. Any other refusal (a permission error, say) is still reported at once.
+        try { Invoke-E2ERest "$ProjectId/_apis/wit/projectprocessmigration" -Org $Org -Method POST -ApiVersion "7.1-preview.1" -Body @{ typeId = $typeId } | Out-Null }
+        catch {
+            $why = "$($_.ErrorDetails.Message) $($_.Exception.Message)"
+            $busy = "$($_.Exception.Response.StatusCode)" -eq "Conflict" -or $why -match "in progress|already|pending|running"
+            if ($attempt -eq 1 -or $_.Exception -is [E2EUnavailableException] -or -not $busy) { throw }
+        }
         for ($i = 0; $i -le $script:ProcessSwitchPolls; $i++) {
             if ((Get-E2EProjectProcessId $ProjectId $Org) -eq $typeId) { $switched = $true; break }
             if ($i -lt $script:ProcessSwitchPolls) { Start-Sleep -Seconds 3 }

@@ -40,7 +40,8 @@ Each test org keeps a fixed set of projects named `amte2e-pool-NN`, on `amte2e-a
   the lease last; it renames only a crashed run's project from before #3366 back to `amte2e-pool-NN`. If that fails part-way the lease is kept, so a half-cleared project
   is never handed out; the next take after the lease expires clears it first. The process switch is a background job:
   each request is waited on for up to 2 minutes and is made at most 3 times; after that the give-back stops with one
-  line, "did not switch to process '<process>' after 3 attempts; the lease is kept.". A proof gives back again before
+  line, "did not switch to process '<process>' after 3 attempts; the lease is kept.". A repeat request that Azure
+  DevOps refuses (the earlier job is still running) is not an error: that job is waited on instead. A proof gives back again before
   each scenario and at its end, so a project that failed once and was given back later does not fail the proof; it
   fails only for a project still not given back at the end, with its last failure.
 - **Lease.** Leases are not teams (#3393): a team change changes the org's project-tree metadata, which every
@@ -56,7 +57,9 @@ Each test org keeps a fixed set of projects named `amte2e-pool-NN`, on `amte2e-a
   only if it is still the commit it read. The holder re-reads its lease before every destructive step and stops if it is
   no longer its own. A lease whose text cannot be read matches no project, so it blocks nothing; `-ClearPool` removes
   it. A process that takes a project without `AMTE2E_POOL_OWNER` is the owner itself, with its own pid, so its leases
-  read as Orphaned once it exits. The pool logic in `E2EPool.ps1` calls only the store in
+  read as Orphaned once it exits. A clean-up started while a stopped run is still exiting finds its lease Held: it
+  keeps that project and the process it uses, and prints "its run (pid N) is still running here; run the clean-up
+  again once it has exited". The pool logic in `E2EPool.ps1` calls only the store in
   `E2EPoolLeaseStore.GitRef.ps1`, so another store, such as an Azure
   Blob lease, can replace it. `Initialize-E2EPool.ps1` creates the lease repo once; `Remove-E2EObjects.ps1 -ClearPool`
   also deletes stray lease records and lease teams left by earlier harness versions, and
