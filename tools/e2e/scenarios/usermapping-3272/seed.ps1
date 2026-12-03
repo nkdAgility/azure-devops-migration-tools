@@ -10,9 +10,9 @@ Import-Module (Join-Path $PSScriptRoot "..\..\E2EAzDo.psm1") -Force
 $ghost = "Ghost Person <ghost.person@example.invalid>"
 
 Set-E2EOrg nkdagility-adomt-target
-foreach ($t in $Tgt) { New-E2EProject -Name $t -Process "amte2e-agile" | Out-Null }
+$Tgt = @(foreach ($t in $Tgt) { (New-E2EProject -Name $t -Process "amte2e-agile").name })
 Set-E2EOrg nkdagility-adomt-source
-New-E2EProject -Name $Src -Process "amte2e-agile" | Out-Null
+$Src = (New-E2EProject -Name $Src -Process "amte2e-agile").name
 
 $k1 = Set-E2EWorkItem $Src "User Story" -Fields ([ordered]@{ "System.Title" = "3272 K1 mapped ghost" })
 Set-E2EWorkItem -Id $k1.id -BypassRules -Fields ([ordered]@{ "System.AssignedTo" = $ghost }) | Out-Null

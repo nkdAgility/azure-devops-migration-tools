@@ -16,10 +16,10 @@ Add-E2ERule $rp "User Story" @{
     conditions = @(@{ conditionType = "whenChanged"; field = "System.State"; value = $null })
     actions = @(@{ actionType = "copyFromCurrentUser"; targetField = "System.AssignedTo"; value = "" })
 }
-New-E2EProject -Name $Tgt -Process $RuleProcess | Out-Null
+$Tgt = (New-E2EProject -Name $Tgt -Process $RuleProcess).name
 
 Set-E2EOrg nkdagility-adomt-source
-New-E2EProject -Name $Src -Process "amte2e-agile" | Out-Null
+$Src = (New-E2EProject -Name $Src -Process "amte2e-agile").name
 
 # I1: ghost on AssignedTo/ResolvedBy/ClosedBy, explicit ClosedDate.
 $i1 = Set-E2EWorkItem $Src "User Story" -Fields ([ordered]@{ "System.Title" = "identity I1 ghost" })

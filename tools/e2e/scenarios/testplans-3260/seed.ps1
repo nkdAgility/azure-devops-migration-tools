@@ -14,12 +14,12 @@ function Add-ToSuite([int]$PlanId, [int]$SuiteId, [int]$TestCaseId) {
 
 if ($Step -eq 1) {
     Set-E2EOrg nkdagility-adomt-target
-    New-E2EProject -Name $Tgt -Process $Process | Out-Null
+    $Tgt = (New-E2EProject -Name $Tgt -Process $Process).name
 }
 Set-E2EOrg nkdagility-adomt-source
 switch ($Step) {
     1 {
-        New-E2EProject -Name $Src -Process $Process | Out-Null
+        $Src = (New-E2EProject -Name $Src -Process $Process).name
         $tc = Set-E2EWorkItem $Src "Test Case" -Fields ([ordered]@{ "System.Title" = "tc1 root and suite" })
         $plan = Invoke-E2ERest "$Src/_apis/testplan/plans" -Method POST -Body @{ name = "amte2e 3260 plan"; areaPath = $Src }
         $a = Invoke-E2ERest "$Src/_apis/testplan/Plans/$($plan.id)/suites" -Method POST -Body @{ suiteType = "staticTestSuite"; name = "Suite A"; parentSuite = @{ id = $plan.rootSuite.id } }

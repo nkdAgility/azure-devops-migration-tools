@@ -161,6 +161,8 @@ function New-GitHubBoardAdapter {
         GetItem    = {
             param($id)
             $i = gh issue view $id @r --json $fields | ConvertFrom-Json
+            # No issue by that number (a pull request, or none at all): there is no item.
+            if ($LASTEXITCODE -ne 0 -or -not $i) { return $null }
             $it = & $toItem $i (& $statusOf @([int]$id))[[int]$id]
             $it.children = @(gh api "repos/$nwo/issues/$id/sub_issues" --jq '.[].number' 2>$null | Where-Object { $_ })
             $par = gh api "repos/$nwo/issues/$id/parent" --jq '.number' 2>$null; if ($LASTEXITCODE -eq 0 -and $par) { $it.parent = [int]$par }

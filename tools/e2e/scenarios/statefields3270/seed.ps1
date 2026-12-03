@@ -13,9 +13,9 @@ Import-Module (Join-Path $PSScriptRoot "..\..\E2EAzDo.psm1") -Force
 $ghost = "Ghost Person <ghost.person@example.invalid>"
 
 Set-E2EOrg nkdagility-adomt-target
-New-E2EProject -Name $Tgt -Process $Process | Out-Null
+$Tgt = (New-E2EProject -Name $Tgt -Process $Process).name
 Set-E2EOrg nkdagility-adomt-source
-New-E2EProject -Name $Src -Process $Process | Out-Null
+$Src = (New-E2EProject -Name $Src -Process $Process).name
 
 # A state change made in the past by $ghost: the state, the stamped date and By field, and ChangedBy, in one save.
 function Set-State([int]$Id, [string]$State, [System.Collections.IDictionary]$Stamp) {

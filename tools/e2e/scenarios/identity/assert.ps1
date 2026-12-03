@@ -1,6 +1,6 @@
 # identity assertions: every source revision is paired with its target revision (after collapsing date fix-up saves, which are
 # dated <= 1 ms after the revision they fix) and must carry the same ChangedDate, identities and state dates.
-param([string]$Tgt = "amte2e-identity-tgt", [string]$OutFile)
+param([string]$Src = "amte2e-identity-src", [string]$Tgt = "amte2e-identity-tgt", [string]$OutFile)
 $ErrorActionPreference = "Stop"
 Import-Module (Join-Path $PSScriptRoot "..\..\E2EAssert.psm1") -Force
 $s = Read-E2EState $PSScriptRoot
@@ -13,7 +13,7 @@ $r = @()
 foreach ($k in "i1", "i2", "i3") {
     $t = Find-E2ETargetItem $Tgt $s.$k
     if (-not $t) { $r += New-E2EResult "$k src #$($s.$k) migrated" $false "no target item reflects it"; continue }
-    $r += Test-E2EItemFidelity -SourceId $s.$k -SrcProject "amte2e-identity-src" -TgtProject $Tgt | Where-Object { $_.Check -match "revision sequence|dated after|Migration" }
+    $r += Test-E2EItemFidelity -SourceId $s.$k -SrcProject $Src -TgtProject $Tgt | Where-Object { $_.Check -match "revision sequence|dated after|Migration" }
     $sr = @(Get-E2ERevisions $s.$k -Org nkdagility-adomt-source)
     $tr = @(Get-E2ERevisions $t.id -Org nkdagility-adomt-target)
     $collapsed = @(Get-E2ECollapsedRevisions $tr)

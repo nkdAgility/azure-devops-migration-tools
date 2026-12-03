@@ -12,7 +12,7 @@ Import-Module (Join-Path $PSScriptRoot "..\..\E2EProcess.psm1") -Force
 $srcOrg = "nkdagility-adomt-source"; $tgtOrg = "nkdagility-adomt-target"
 
 Set-E2EOrg $tgtOrg
-New-E2EProject -Name $Tgt -Process "amte2e-agile" -Org $tgtOrg | Out-Null
+$Tgt = (New-E2EProject -Name $Tgt -Process "amte2e-agile" -Org $tgtOrg).name
 if (Get-E2EProcessId $Process $tgtOrg) { Write-Warning "Process $Process already exists in $tgtOrg; the run will take the update path instead of create." }
 
 Set-E2EOrg $srcOrg
@@ -57,5 +57,5 @@ Invoke-E2ERest "$layout/$story/layout/systemcontrols/System.Reason" -Method PATC
 $taskPlanning = foreach ($p in (Invoke-E2ERest "$layout/$task/layout").pages) { foreach ($s in $p.sections) { foreach ($g in $s.groups) { if ($g.controls.id -contains "Microsoft.VSTS.Scheduling.RemainingWork") { $g.id } } } }
 Set-ControlVisible $task @($taskPlanning)[0] "Microsoft.VSTS.Scheduling.RemainingWork" $false
 
-New-E2EProject -Name $Src -Process $Process -Org $srcOrg | Out-Null
+$Src = (New-E2EProject -Name $Src -Process $Process -Org $srcOrg).name
 "seeded procdef-visibility in $Process ($procId)"
