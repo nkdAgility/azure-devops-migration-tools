@@ -53,6 +53,17 @@ try {
     $ad = Get-BoardAdapter $cfg $root
     $item = & $ad.GetItem $id
     if (-not $item -or $item.tags -contains $cfg.tags.blocked) { exit 0 }
+    # The manager handed this item to this worker for a free slot: the worker moves it in.
+    $pullTo = & (Get-Module Workflow) { param($i) $s = Read-BoardState; if ($s.ContainsKey("$i")) { $s["$i"]['pullTo'] } } $id
+    if ($pullTo -and $item.state -ne $pullTo) {
+        $r = Move-WorkItem -Config $cfg -Id $id -To $pullTo -Reason "handed a free $pullTo slot by the manager" -Adapter $ad -Root $root
+        if ($r.ok) {
+            & (Get-Module Workflow) { param($i) $s = Read-BoardState; $s["$i"].Remove('pullTo'); Write-BoardState $s } $id
+            if ($r.moved) { "auto-advance: #$id moved from $($r.from) into $($r.to), the slot the manager handed you. Rename your chat for the new state and do its work." }
+        }
+        else { "auto-advance: #$id could not move into $pullTo, the slot the manager handed you: $($r.failures -join '; ')" }
+        exit 0
+    }
     if ((Get-StateDef $cfg $item.state).kind -ne 'work') { exit 0 }
     $order = Get-ItemOrder $cfg $item
     $i = Get-StateIndex $order $item.state
