@@ -57,7 +57,12 @@ Describe "proof.ps1 on an outage" {
         # The trap prints the line and exits; the finally gives back nothing once $unavailable is set.
         $script:Text | Should -Match "trap \{[^\n]*E2EUnavailableException[^\n]*""STOPPED: "
         $script:Text | Should -Match "if \(\`$_\.Exception\.GetType\(\)\.Name -eq 'E2EUnavailableException'\) \{ \`$unavailable = \`$true \}"
-        $script:Text | Should -Match "if \(\`$unavailable\) \{ & \`$progress ""Azure DevOps unavailable: pool projects kept leased"
+        # It names the projects it keeps leased, per org, then the clean-up line (#3369).
+        $script:Text | Should -Match "if \(\`$unavailable\) \{ Get-E2EPoolKeptReport -Orgs \`$poolOrgs -Owner \`$poolRun -Item \`$Item"
+    }
+
+    It "names the kept projects when the outage comes during the last give-back, and still stops (#3369)" {
+        $script:Text | Should -Match "try \{ & \`$releasePool \}\s+catch \{\s+if \(\`$_\.Exception\.GetType\(\)\.Name -eq 'E2EUnavailableException'\) \{ Get-E2EPoolKeptReport [^\n]*\}\s+throw"
     }
 
     It "releases its guard file when it ends, not only when its process does" {

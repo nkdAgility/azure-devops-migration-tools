@@ -69,6 +69,8 @@ Each test org keeps a fixed set of projects named `amte2e-pool-NN`, on `amte2e-a
   6 tries and about 3¾ minutes in all, so a short outage is ridden out; JSON that comes back as text is still a good answer. A write is not sent again, since it may have been applied.
   If it keeps happening, the run stops with one line naming the call and the organisation, and every lease is kept, so
   a later run can take it over once it expires. An unreadable reply is never read as an empty list or as "no lease".
+  A proof stopped this way names the held projects first, one line per project and org (or says it could not list them),
+  then gives the `Remove-E2EObjects.ps1 -Prefix amte2e-<item>-` line and the stop line (`Get-E2EPoolKeptReport`).
 - **Tokens.** Each scenario's run gets its own token (#3362): `proof.ps1` fetches one at the start of every scenario, and the
   seed, the migration and the assert are separate processes that fetch their own; scenario scripts that send requests
   themselves (git, a web page) use `Get-E2EAuthHeader`, never their own `az` call. `az` cannot be made to issue a new
@@ -91,8 +93,11 @@ Each test org keeps a fixed set of projects named `amte2e-pool-NN`, on `amte2e-a
   leftover-titled item is made a leftover too (moved, links removed). Test plans and runs, build and release
   definitions, variable groups, service connections, environments, wikis, extra dashboards, queries, extra teams, area
   and iteration children and tags are deleted, and the Overview dashboards kept but emptied of widgets; the repos are
-  replaced by one new empty repo. "Cleared" is checked by
+  replaced by one new empty repo. Azure DevOps can keep listing a deleted repo for a while, so the clear waits, polling
+  every 5 seconds for up to 5 minutes, until the listing is the new repo by id and nothing else, three reads in a row (the listing can show the deleted repo again after one good read). Past that it stops and
+  names each stale repo (name and id) and the seconds waited, and the lease is kept. "Cleared" is checked by
   an inventory of those surfaces read from the service (`Get-E2EPoolInventory`), not by the clearing code's own list.
+  A repo it cannot read still counts as `-1`, and the failure says which repo and why.
 - **Adding projects.** `tools/e2e/Initialize-E2EPool.ps1` renames idle scratch projects (no lease, nothing changed in
   24 hours, or named with `-Include` by their owner) to `amte2e-pool-NN`. It never touches `migrationSource1` or
   `migrationTarget1`, skips any project whose process is not Agile or inherited from Agile (a take could never switch

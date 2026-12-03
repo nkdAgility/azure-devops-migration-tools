@@ -248,11 +248,17 @@ foreach ($d in Get-ChildItem tools/e2e/scenarios -Directory) {
     # The guard is let go of here, not only when the process ends, so a proof run inside an existing PowerShell
     # session does not hold the worktree after it has finished (#3362).
     $running.Dispose()
-    if ($unavailable) { & $progress "Azure DevOps unavailable: pool projects kept leased; give them back later with tools/e2e/Remove-E2EObjects.ps1 -Prefix amte2e-$Item-" }
+    # Every project this run keeps leased is named (#3369); the STOPPED line with the outage still follows from the trap.
+    if ($unavailable) { Get-E2EPoolKeptReport -Orgs $poolOrgs -Owner $poolRun -Item $Item | ForEach-Object { & $progress $_ } }
     else {
         # Give back every pool project this run holds, whatever else happened above. Each is cleared and renamed back.
         & $progress "giving pool projects back"
-        & $releasePool
+        # An outage during this last give-back keeps the leases too: name them, then let the trap print STOPPED last.
+        try { & $releasePool }
+        catch {
+            if ($_.Exception.GetType().Name -eq 'E2EUnavailableException') { Get-E2EPoolKeptReport -Orgs $poolOrgs -Owner $poolRun -Item $Item | ForEach-Object { & $progress $_ } }
+            throw
+        }
         & $progress "done"
     }
 }

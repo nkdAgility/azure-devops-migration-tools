@@ -168,6 +168,22 @@ function Get-E2EPoolProject {
     }
 }
 
+# What a run stopped by an outage prints about the pool projects it keeps leased (#3369): one line per project, or,
+# where they cannot be listed (Azure DevOps is down, after all), a line saying so. The -Prefix hint closes it either
+# way. It never throws, so it cannot hide the outage line that follows it.
+function Get-E2EPoolKeptReport([string[]]$Orgs, [string]$Owner, [string]$Item) {
+    "Azure DevOps unavailable: pool projects kept leased:"
+    foreach ($org in $Orgs) {
+        try {
+            $held = @(Get-E2EPoolProject -Org $org -Owner $Owner)
+            if (-not $held.Count) { "  $org`: none" }
+            foreach ($h in $held) { "  $org/$($h.Name) (pool slot $(Format-E2EPoolName $h.Slot))" }
+        }
+        catch { "  $org`: could not list them ($($_.Exception.Message))" }
+    }
+    "give them back later with tools/e2e/Remove-E2EObjects.ps1 -Prefix amte2e-$Item-"
+}
+
 # ---------------------------------------------------------------- clearing
 
 function Get-E2EList([string]$Path, [string]$Org, [string]$HostName = "dev.azure.com", [string]$ApiVersion = "7.1") {
@@ -214,11 +230,22 @@ function Get-E2EPoolLeftoverProblems([string]$ProjectId, [string]$ProjectName, [
 # A count per surface, read by REST and independent of Clear-E2EPoolProject's own list. -1 means it could not be read.
 # A cleared project is 0 everywhere: one repo with no refs, the default team, the lease team and default dashboards
 # are what a fresh project has, so they are not counted.
-function Get-E2EPoolInventory([string]$ProjectId, [string]$Org) {
+# -Why, when given, gets the reason behind a repo count of -1 (#3369): which repo could not be read and the error, so a
+# deleted repo that Azure DevOps still lists reads as that, not as a bare -1.
+function Get-E2EPoolInventory([string]$ProjectId, [string]$Org, [hashtable]$Why = @{}) {
     $p = Invoke-E2ERest "_apis/projects/$ProjectId" -Org $Org
     # -1 is "could not be read" for one surface; Azure DevOps being unavailable is not that, so it stops the check.
     $count = { param($s) try { @(& $s).Count } catch { if ($_.Exception -is [E2EUnavailableException]) { throw $_.Exception }; -1 } }
-    $repos = try { @(Get-E2EList "$ProjectId/_apis/git/repositories" $Org) } catch { if ($_.Exception -is [E2EUnavailableException]) { throw $_.Exception }; $null }
+    # Azure DevOps gives its reason (TF401019 and the like) in the body's JSON message; the exception holds only the status.
+    $reason = { param($er) $m = try { ($er.ErrorDetails.Message | ConvertFrom-Json).message } catch { $null }; if ($m) { $m } else { $er.Exception.Message } }
+    $repos = try { @(Get-E2EList "$ProjectId/_apis/git/repositories" $Org) } catch { if ($_.Exception -is [E2EUnavailableException]) { throw $_.Exception }; $Why.reposNotOne = "the repo listing could not be read: $(& $reason $_)"; $null }
+    $refs = -1
+    if ($null -ne $repos -and $repos.Count -eq 1) {
+        $r = $repos[0]
+        $refs = try { @(Get-E2EList "$ProjectId/_apis/git/repositories/$($r.id)/refs" $Org).Count }
+        catch { if ($_.Exception -is [E2EUnavailableException]) { throw $_.Exception }; $Why.repoRefs = "repo $($r.name) ($($r.id)) could not be read: $(& $reason $_)"; -1 }
+    }
+    elseif ($null -ne $repos) { $Why.repoRefs = "the listing holds $($repos.Count) repos$(if ($repos.Count) { ': ' + (($repos | ForEach-Object { "$($_.name) ($($_.id))" }) -join ', ') })" }
     [ordered]@{
         workItems          = & $count { Get-E2EProjectWorkItemIds $ProjectId $Org }
         recycleBin         = & $count { Get-E2EList "$ProjectId/_apis/wit/recyclebin" $Org }
@@ -229,7 +256,7 @@ function Get-E2EPoolInventory([string]$ProjectId, [string]$Org) {
         queries            = & $count { Get-E2EQueryItems $ProjectId $Org }
         tags               = & $count { Get-E2EList "$ProjectId/_apis/wit/tags" $Org }
         reposNotOne        = if ($null -eq $repos) { -1 } else { [Math]::Abs($repos.Count - 1) }
-        repoRefs           = if ($null -eq $repos -or $repos.Count -ne 1) { -1 } else { & $count { Get-E2EList "$ProjectId/_apis/git/repositories/$($repos[0].id)/refs" $Org } }
+        repoRefs           = $refs
         repoRecycleBin     = & $count { Get-E2EList "$ProjectId/_apis/git/recycleBin/repositories" $Org }
         buildDefinitions   = & $count { Get-E2EList "$ProjectId/_apis/build/definitions" $Org }
         releaseDefinitions = & $count { Get-E2EList "$ProjectId/_apis/release/definitions" $Org -HostName "vsrm.dev.azure.com" }
@@ -247,8 +274,39 @@ function Get-E2EPoolInventory([string]$ProjectId, [string]$Org) {
 
 # Returns nothing when the project is cleared, otherwise one "surface=count" per difference.
 function Test-E2EPoolClear([string]$ProjectId, [string]$Org) {
-    $inv = Get-E2EPoolInventory $ProjectId $Org
-    foreach ($k in $inv.Keys) { if ($inv[$k] -ne 0) { "$k=$($inv[$k])" } }
+    $why = @{}
+    $inv = Get-E2EPoolInventory $ProjectId $Org -Why $why
+    foreach ($k in $inv.Keys) { if ($inv[$k] -ne 0) { "$k=$($inv[$k])$(if ($why[$k]) { " ($($why[$k]))" })" } }
+}
+
+# How long a clear waits for Azure DevOps to stop listing the repos it deleted (#3369). Measured lags were up to 6s,
+# and the #3326 runs outlasted 60s; the wait polls by id and fails loudly past the bound, keeping the lease.
+$script:RepoSettleSeconds = 300
+$script:RepoSettlePollSeconds = 5
+# The listing can show only the new repo once and then the deleted one again (seen live in #3369's proof run 10), so
+# it counts as settled only after this many such reads in a row.
+$script:RepoSettleReads = 3
+
+# Waits until the project's repo listing is exactly the repo $NewId, $RepoSettleReads reads in a row. Throws naming
+# every other repo still listed (the stale repos) and the seconds waited; an empty listing or one without the new repo
+# is never taken as done.
+function Wait-E2EPoolRepoSettled([string]$ProjectId, [string]$NewId, [string]$Org) {
+    $tries = [Math]::Max(1, [int][Math]::Ceiling($script:RepoSettleSeconds / $script:RepoSettlePollSeconds))
+    $good = 0
+    for ($i = 0; ; $i++) {
+        $listed = @(Get-E2EList "$ProjectId/_apis/git/repositories" $Org)
+        if ($listed.Count -eq 1 -and $listed[0].id -eq $NewId) { $good++; if ($good -ge $script:RepoSettleReads) { return } } else { $good = 0 }
+        if ($i -ge $tries) { break }
+        Start-Sleep -Seconds $script:RepoSettlePollSeconds
+    }
+    $waited = $tries * $script:RepoSettlePollSeconds
+    $stale = @($listed | Where-Object { $_.id -ne $NewId } | ForEach-Object { "$($_.name) ($($_.id))" })
+    $what = if ($stale.Count) { "still lists the deleted, stale repo $($stale -join ', ')" }
+        elseif ($listed.Count) { "did not list only the new repo $NewId for $script:RepoSettleReads reads in a row (it did $good times at the end)" }
+        else { "lists no repo" }
+    if ($stale.Count -and -not ($listed | Where-Object { $_.id -eq $NewId })) { $what += "; new repo $NewId is not listed" }
+    elseif (-not $listed.Count) { $what += "; new repo $NewId is not listed" }
+    throw "Azure DevOps $what in $Org project $ProjectId after ${waited}s; the clear stops and the lease is kept."
 }
 
 function Invoke-E2EStep([scriptblock]$Step, [string]$What, [System.Collections.Generic.List[string]]$Errors) {
@@ -352,10 +410,12 @@ function Clear-E2EPoolProject([string]$ProjectId, [string]$Org) {
     $old = @(Get-E2EList "$pr/_apis/git/repositories" $Org)
     $keep = if ($old.Count -eq 1 -and -not $old[0].defaultBranch -and -not @(Get-E2EList "$pr/_apis/git/repositories/$($old[0].id)/refs" $Org).Count) { $old[0] }
     if (-not $keep) {
-        $null = Invoke-E2ERest "$pr/_apis/git/repositories" -Org $Org -Method POST -Body @{ name = "amte2e-pool-new-$([Guid]::NewGuid().ToString('N').Substring(0, 6))"; project = @{ id = $pr } }
+        $new = Invoke-E2ERest "$pr/_apis/git/repositories" -Org $Org -Method POST -Body @{ name = "amte2e-pool-new-$([Guid]::NewGuid().ToString('N').Substring(0, 6))"; project = @{ id = $pr } }
+        if (-not $new.id) { throw "Creating the replacement repo in $Org/$($p.name) returned no repo id." }
+        $before = $e.Count
         foreach ($x in $old) { Invoke-E2EStep { Invoke-E2ERest "$pr/_apis/git/repositories/$($x.id)" -Org $Org -Method DELETE } "repo $($x.name)" $e }
-        # A deleted repo can stay in the listing for a moment; wait until only the new one is there.
-        for ($i = 0; $i -lt 20 -and @(Get-E2EList "$pr/_apis/git/repositories" $Org).Count -gt 1; $i++) { Start-Sleep -Seconds 3 }
+        # A deleted repo can stay in the listing for a while (#3369); wait, by id, until only the new one is there.
+        if ($e.Count -eq $before) { Wait-E2EPoolRepoSettled $pr $new.id $Org }
     }
     # The project is never renamed (#3366), so the one repo takes the project's name here; seeds find it by that name.
     $repos = @(Get-E2EList "$pr/_apis/git/repositories" $Org)
