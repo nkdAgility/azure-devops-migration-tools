@@ -301,13 +301,15 @@ function Get-ItemDocFiles([string]$Root = '.', $Id) {
 function Publish-ItemDocs([string]$Root = '.', $Id) {
     # In "artifacts" mode, publishes each file of the item's folder as an artifact on its issue: created when new,
     # edited only when its text changed (so the version history holds real changes only). Returns what it changed.
-    if ((Get-ItemDocsMode $Root) -ne 'artifacts') { return @() }
+    # In "files" mode only the retrospective note, retro.md, is published: it is always kept on the issue.
+    $retroOnly = (Get-ItemDocsMode $Root) -ne 'artifacts'
+    if ($retroOnly -and -not @(Get-ItemDocFiles $Root $Id | Where-Object { $_.rel -eq 'retro.md' })) { return @() }
     $r = Get-ItemDocsRepoArgs $Root
     $existing = @(Get-ItemArtifacts $Root $Id)
     $done = @()
     Push-Location $Root
     try {
-        foreach ($f in @(Get-ItemDocFiles $Root $Id)) {
+        foreach ($f in @(Get-ItemDocFiles $Root $Id | Where-Object { -not $retroOnly -or $_.rel -eq 'retro.md' })) {
             $name = Get-ArtifactName $f.rel
             $text = ConvertTo-DocText ([IO.File]::ReadAllText($f.path))
             $a = @($existing | Where-Object { $_.name -eq $name }) | Select-Object -First 1
@@ -491,12 +493,9 @@ function Get-SharedSource($Config, [string]$Root = '.') {
 }
 
 function Get-RetroNote($Config, $Item, [string]$Root = '.') {
-    # The item's retrospective note in the shared source's feedback/ folder: *-<repo>-<item>.md, or $null.
-    $src = Get-SharedSource $Config $Root
-    if (-not $src) { return $null }
-    $top = git -C $Root rev-parse --show-toplevel 2>$null
-    $repo = if ($Config['board'] -and $Config.board['repo']) { ($Config.board.repo -split '/')[-1] } elseif ($top) { Split-Path $top -Leaf } else { '*' }
-    Get-ChildItem (Join-Path $src 'feedback') -Filter "*-$repo-$($Item.id).md" -ErrorAction SilentlyContinue | Select-Object -First 1
+    # The item's retrospective note: the retro.md artifact on its issue (the operator, 2026-12-03), or $null.
+    $a = try { @(Get-ItemArtifacts $Root $Item.id | Where-Object { $_.name -eq 'retro.md' }) | Select-Object -First 1 } catch { $null }
+    if ($a) { $a } else { $null }
 }
 
 function Resolve-SpecPath([string]$Root = '.', [string]$Path) {
