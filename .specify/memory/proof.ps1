@@ -170,6 +170,8 @@ foreach ($d in Get-ChildItem tools/e2e/scenarios -Directory) {
     # The previous scenario's projects go back to the pool before the next one takes any.
     & $releasePool
     if (-not ((Test-Path $seed) -and (Test-Path $assert) -and (Test-Path $config))) { $notCovered += $d.Name; continue }
+    # This scenario's run gets its own token, fetched now, not one left from an earlier scenario (#3362).
+    $tok = Reset-E2EToken; if ($tok.Expires) { "token for $($d.Name): fetched $(Get-Date -Format HH:mm:ss), expires $($tok.Expires.ToString('HH:mm:ss')) UTC" }
     # Every named resource the seed takes (projects, and processes such as Process or NoBugProcess) gets a scratch
     # name of this run, so nothing shared is seeded or migrated into. The config is re-pointed at the same names,
     # longest value first so that "x" is not replaced inside "x-src". Each script gets only the parameters it declares.

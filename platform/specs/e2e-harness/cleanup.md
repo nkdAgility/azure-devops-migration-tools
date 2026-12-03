@@ -66,6 +66,12 @@ Each test org keeps a fixed set of projects named `amte2e-pool-NN`, on `amte2e-a
   6 tries and about 3¾ minutes in all, so a short outage is ridden out; JSON that comes back as text is still a good answer. A write is not sent again, since it may have been applied.
   If it keeps happening, the run stops with one line naming the call and the organisation, and every lease is kept, so
   a later run can take it over once it expires. An unreadable reply is never read as an empty list or as "no lease".
+- **Tokens.** Each scenario's run gets its own token (#3362): `proof.ps1` fetches one at the start of every scenario, and the
+  seed, the migration and the assert are separate processes that fetch their own; scenario scripts that send requests
+  themselves (git, a web page) use `Get-E2EAuthHeader`, never their own `az` call. `az` cannot be made to issue a new
+  token: `--resource` and every `--scope` spelling return its cached one until about 5 minutes before it expires. So
+  before every request a token with under 5 minutes left is fetched again, which is when `az` issues a new one, and no
+  run outlives its token, however long it takes; a proof needs no wait for a long-lived token before it starts.
 - **Another run's process change.** While another run switches one of its projects between processes in the same org,
   the org's process metadata is briefly inconsistent, and a migration reading it can fail a work item with `VS402805`
   naming that other run's process. When every work item a proof's migration failed failed only that way, and the

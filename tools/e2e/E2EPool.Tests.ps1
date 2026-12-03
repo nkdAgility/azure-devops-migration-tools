@@ -1202,3 +1202,41 @@ Describe "Assert-E2EToken refreshes an Entra token before it expires (#3362)" {
         }
     }
 }
+
+Describe "Each scenario's run gets its own token (#3362)" {
+    It "Reset-E2EToken drops the token held and fetches a new one, even one with time left" {
+        InModuleScope E2EAzDo {
+            $script:Headers = @{ Authorization = "Bearer earlier-scenario" }; $script:TokenExpires = [datetime]::UtcNow.AddMinutes(50)
+            Mock Initialize-E2E { $script:Headers = @{ Authorization = "Bearer this-scenario" }; $script:TokenExpires = [datetime]::UtcNow.AddMinutes(60) }
+            $r = Reset-E2EToken
+            Should -Invoke Initialize-E2E -Times 1 -Exactly
+            $script:Headers.Authorization | Should -Be "Bearer this-scenario"
+            $r.Expires | Should -BeGreaterThan ([datetime]::UtcNow.AddMinutes(55))
+        }
+    }
+
+    It "Get-E2EAuthHeader gives this process's token, renewed when under 5 minutes are left" {
+        InModuleScope E2EAzDo {
+            $script:Headers = @{ Authorization = "Bearer old" }; $script:TokenExpires = [datetime]::UtcNow.AddMinutes(3)
+            Mock Initialize-E2E { $script:Headers = @{ Authorization = "Bearer new" }; $script:TokenExpires = [datetime]::UtcNow.AddMinutes(60) }
+            Get-E2EAuthHeader | Should -Be "Bearer new"
+            Get-E2EAuthHeader | Should -Be "Bearer new"
+            Should -Invoke Initialize-E2E -Times 1 -Exactly
+        }
+    }
+
+    It "no scenario script asks az for a token itself" {
+        $hits = @(Get-ChildItem (Join-Path $PSScriptRoot 'scenarios') -Recurse -Filter *.ps1 | Select-String -Pattern 'get-access-token' -SimpleMatch)
+        $hits | Should -BeNullOrEmpty
+    }
+
+    It "proof.ps1 fetches a token at the start of every scenario, before its seed" {
+        $text = Get-Content (Join-Path $PSScriptRoot '..\..\.specify\memory\proof.ps1') -Raw
+        $loop = $text.LastIndexOf('foreach ($d in Get-ChildItem tools/e2e/scenarios -Directory) {')
+        $reset = $text.IndexOf('Reset-E2EToken', $loop)
+        $seed = $text.IndexOf('pwsh -NoProfile -File $seed', $loop)
+        $loop | Should -BeGreaterThan -1
+        $reset | Should -BeGreaterThan $loop
+        $reset | Should -BeLessThan $seed
+    }
+}

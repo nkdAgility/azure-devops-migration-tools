@@ -38,8 +38,21 @@ function Assert-E2EToken {
     if ($script:TokenExpires -and [datetime]::UtcNow -gt $script:TokenExpires.AddMinutes(-5)) { Initialize-E2E }
 }
 
-function Set-E2EOrg([string]$Org) {
-    if ($script:AllowedOrgs -notcontains $Org) { throw "Organisation '$Org' is not a test organisation." }
+# Each scenario's run gets its own token (#3362): proof.ps1 calls this at the start of every scenario, so nothing in a
+# scenario uses a token fetched for an earlier one. az gives no way to force a new token: `--resource` and every
+# `--scope` spelling return its cached one until about 5 minutes before it expires, and then a new one. So the token is
+# fetched again here, and Assert-E2EToken renews it inside those last 5 minutes, before every request; no run outlives
+# its token, however long it takes. The seed, the migration and the assert are separate processes and fetch their own.
+function Reset-E2EToken {
+    $script:Headers = $null; $script:TokenExpires = $null
+    Initialize-E2E
+    [pscustomobject]@{ Expires = $script:TokenExpires }
+}
+
+# The Authorization header value for a request a script sends itself (git, a web page), from this process's own token.
+function Get-E2EAuthHeader { Assert-E2EToken; $script:Headers.Authorization }
+
+function Set-E2EOrg([string]$Org) {    if ($script:AllowedOrgs -notcontains $Org) { throw "Organisation '$Org' is not a test organisation." }
     $script:DefaultOrg = $Org
 }
 
