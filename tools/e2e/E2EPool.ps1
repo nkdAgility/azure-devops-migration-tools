@@ -236,12 +236,14 @@ function Get-E2EPoolInventory([string]$ProjectId, [string]$Org, [hashtable]$Why 
     $p = Invoke-E2ERest "_apis/projects/$ProjectId" -Org $Org
     # -1 is "could not be read" for one surface; Azure DevOps being unavailable is not that, so it stops the check.
     $count = { param($s) try { @(& $s).Count } catch { if ($_.Exception -is [E2EUnavailableException]) { throw $_.Exception }; -1 } }
-    $repos = try { @(Get-E2EList "$ProjectId/_apis/git/repositories" $Org) } catch { if ($_.Exception -is [E2EUnavailableException]) { throw $_.Exception }; $Why.reposNotOne = "the repo listing could not be read: $($_.Exception.Message)"; $null }
+    # Azure DevOps gives its reason (TF401019 and the like) in the body's JSON message; the exception holds only the status.
+    $reason = { param($er) $m = try { ($er.ErrorDetails.Message | ConvertFrom-Json).message } catch { $null }; if ($m) { $m } else { $er.Exception.Message } }
+    $repos = try { @(Get-E2EList "$ProjectId/_apis/git/repositories" $Org) } catch { if ($_.Exception -is [E2EUnavailableException]) { throw $_.Exception }; $Why.reposNotOne = "the repo listing could not be read: $(& $reason $_)"; $null }
     $refs = -1
     if ($null -ne $repos -and $repos.Count -eq 1) {
         $r = $repos[0]
         $refs = try { @(Get-E2EList "$ProjectId/_apis/git/repositories/$($r.id)/refs" $Org).Count }
-        catch { if ($_.Exception -is [E2EUnavailableException]) { throw $_.Exception }; $Why.repoRefs = "repo $($r.name) ($($r.id)) could not be read: $($_.Exception.Message)"; -1 }
+        catch { if ($_.Exception -is [E2EUnavailableException]) { throw $_.Exception }; $Why.repoRefs = "repo $($r.name) ($($r.id)) could not be read: $(& $reason $_)"; -1 }
     }
     elseif ($null -ne $repos) { $Why.repoRefs = "the listing holds $($repos.Count) repos$(if ($repos.Count) { ': ' + (($repos | ForEach-Object { "$($_.name) ($($_.id))" }) -join ', ') })" }
     [ordered]@{
@@ -299,8 +301,11 @@ function Wait-E2EPoolRepoSettled([string]$ProjectId, [string]$NewId, [string]$Or
     }
     $waited = $tries * $script:RepoSettlePollSeconds
     $stale = @($listed | Where-Object { $_.id -ne $NewId } | ForEach-Object { "$($_.name) ($($_.id))" })
-    $what = if ($stale.Count) { "still lists the deleted, stale repo $($stale -join ', ')" } else { "lists no repo" }
-    if (-not ($listed | Where-Object { $_.id -eq $NewId })) { $what += "; new repo $NewId is not listed" }
+    $what = if ($stale.Count) { "still lists the deleted, stale repo $($stale -join ', ')" }
+        elseif ($listed.Count) { "did not list only the new repo $NewId for $script:RepoSettleReads reads in a row (it did $good times at the end)" }
+        else { "lists no repo" }
+    if ($stale.Count -and -not ($listed | Where-Object { $_.id -eq $NewId })) { $what += "; new repo $NewId is not listed" }
+    elseif (-not $listed.Count) { $what += "; new repo $NewId is not listed" }
     throw "Azure DevOps $what in $Org project $ProjectId after ${waited}s; the clear stops and the lease is kept."
 }
 

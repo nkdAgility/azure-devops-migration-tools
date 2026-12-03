@@ -1036,6 +1036,14 @@ Describe "Clear-E2EPoolProject waits for the repo listing to be the new repo, by
         }
     }
 
+    It "says the listing never held still, not that it lists no repo, when only the new repo shows but never 3 reads in a row" {
+        InModuleScope E2EAzDo {
+            $script:reads = 0
+            Mock Get-E2EList { $script:reads++; if ($script:reads -eq 1) { @($script:oldRepo) } elseif ($script:reads % 2) { @() } else { @($script:newRepo) } } -ParameterFilter { $Path -eq "p1/_apis/git/repositories" }
+            { Clear-E2EPoolProject "p1" "o" } | Should -Throw "*did not list only the new repo new1 for 3 reads in a row*after 300s*"
+        }
+    }
+
     It "does not take a listing of one other repo as done" {
         InModuleScope E2EAzDo {
             $script:listings.Enqueue(@($script:oldRepo))
@@ -1078,6 +1086,20 @@ Describe "Get-E2EPoolInventory names the repo it could not read (#3369)" {
             $inv.reposNotOne | Should -Be 0
             $why.repoRefs | Should -BeLike "*gone (old1)*TF401019*"
             @(Test-E2EPoolClear "p1" "o") | Should -Be @("repoRefs=-1 (repo gone (old1) could not be read: TF401019: The Git repository with name or identifier old1 does not exist)")
+        }
+    }
+
+    It "reports Azure DevOps's own reason from the reply body, not only the HTTP status" {
+        InModuleScope E2EAzDo {
+            Mock Get-E2EList { @([pscustomobject]@{ id = "old1"; name = "gone" }) } -ParameterFilter { $Path -eq "p1/_apis/git/repositories" }
+            Mock Get-E2EList {
+                $er = [Management.Automation.ErrorRecord]::new([Exception]::new("Response status code does not indicate success: 404 (Not Found)."), "x", "NotSpecified", $null)
+                $er.ErrorDetails = [Management.Automation.ErrorDetails]::new('{"message":"TF401019: The Git repository with name or identifier old1 does not exist"}')
+                throw $er
+            } -ParameterFilter { $Path -eq "p1/_apis/git/repositories/old1/refs" }
+            $why = @{}
+            $null = Get-E2EPoolInventory "p1" "o" -Why $why
+            $why.repoRefs | Should -BeLike "*gone (old1) could not be read: TF401019*"
         }
     }
 

@@ -253,7 +253,12 @@ foreach ($d in Get-ChildItem tools/e2e/scenarios -Directory) {
     else {
         # Give back every pool project this run holds, whatever else happened above. Each is cleared and renamed back.
         & $progress "giving pool projects back"
-        & $releasePool
+        # An outage during this last give-back keeps the leases too: name them, then let the trap print STOPPED last.
+        try { & $releasePool }
+        catch {
+            if ($_.Exception.GetType().Name -eq 'E2EUnavailableException') { Get-E2EPoolKeptReport -Orgs $poolOrgs -Owner $poolRun -Item $Item | ForEach-Object { & $progress $_ } }
+            throw
+        }
         & $progress "done"
     }
 }

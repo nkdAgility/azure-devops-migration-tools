@@ -61,6 +61,10 @@ Describe "proof.ps1 on an outage" {
         $script:Text | Should -Match "if \(\`$unavailable\) \{ Get-E2EPoolKeptReport -Orgs \`$poolOrgs -Owner \`$poolRun -Item \`$Item"
     }
 
+    It "names the kept projects when the outage comes during the last give-back, and still stops (#3369)" {
+        $script:Text | Should -Match "try \{ & \`$releasePool \}\s+catch \{\s+if \(\`$_\.Exception\.GetType\(\)\.Name -eq 'E2EUnavailableException'\) \{ Get-E2EPoolKeptReport [^\n]*\}\s+throw"
+    }
+
     It "releases its guard file when it ends, not only when its process does" {
         $fin = $script:Ast.Find({ param($n) $n -is [Management.Automation.Language.TryStatementAst] -and $n.Finally }, $true)
         $fin.Finally.Extent.Text | Should -Match '\$running\.Dispose\(\)'
