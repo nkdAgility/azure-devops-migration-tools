@@ -40,6 +40,11 @@ $seed = Join-Path $PSScriptRoot "seed.ps1"
 try {
     "== 1. first migration"
     & $seed -Step 1 -Src $src -Tgt $tgt -StateDir $WorkDir
+    # The seed took pool projects under the labels $src and $tgt (#3366); from here on use their own names.
+    Import-Module (Join-Path $repo "tools/e2e/E2EAzDo.psm1") -Force
+    $pool = Resolve-E2EPoolName -Labels $src, $tgt
+    foreach ($f in @($cfg.Keys)) { (Get-Content $cfg[$f] -Raw).Replace($src, $pool[$src].Name).Replace($tgt, $pool[$tgt].Name) | Set-Content $cfg[$f] }
+    $src = $pool[$src].Name; $tgt = $pool[$tgt].Name
     Invoke-Step step2-testcases 0; Invoke-Step step3-variables-configurations 0; Invoke-Step step4-plans-suites 0
     Test-Suites "1. first migration" @($tc1) @($tc1)
     "== 2. TC2 added to the root suite and Suite A, re-run"
@@ -62,7 +67,8 @@ finally {
         Import-Module (Join-Path $repo "tools/e2e/E2EAzDo.psm1") -Force
         foreach ($p in @(@{ Org = 'nkdagility-adomt-source'; Name = $src }, @{ Org = 'nkdagility-adomt-target'; Name = $tgt })) {
             Set-E2EOrg $p.Org
-            if (@(Get-E2EProjects -Org $p.Org -Prefix $p.Name) | Where-Object name -eq $p.Name) { Remove-E2EProject $p.Name -Org $p.Org; "gave back pool project $($p.Org)/$($p.Name)" }
+            # A pool name or, if the run stopped before it was resolved, the label; Remove-E2EProject takes either.
+            try { Remove-E2EProject $p.Name -Org $p.Org; "gave back pool project $($p.Org)/$($p.Name)" } catch { "could not give back $($p.Org)/$($p.Name): $_" }
         }
     }
 }

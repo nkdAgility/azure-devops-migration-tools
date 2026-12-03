@@ -12,9 +12,9 @@ $TgtProject = $cfg.MigrationTools.Endpoints.Target.Project
 $srcOrg = "nkdagility-adomt-source"; $tgtOrg = "nkdagility-adomt-target"
 
 Set-E2EOrg $tgtOrg
-New-E2EProject -Name $TgtProject -Process "amte2e-agile" | Out-Null
+$TgtProject = (New-E2EProject -Name $TgtProject -Process "amte2e-agile").name
 Set-E2EOrg $srcOrg
-$sp = New-E2EProject -Name $SrcProject -Process "amte2e-agile"
+$sp = New-E2EProject -Name $SrcProject -Process "amte2e-agile"; $SrcProject = $sp.name
 $repo = (Invoke-E2ERest "$SrcProject/_apis/git/repositories" -Org $srcOrg).value | Where-Object name -eq $SrcProject
 
 if (-not $env:AMT_TEST_PAT) { $tok = az account get-access-token --resource 499b84ac-1321-427f-aa17-267ca6975798 --query accessToken -o tsv 2>$null; $hdr = "Authorization: Bearer $tok" }

@@ -65,9 +65,11 @@ foreach ($org in $Organisations) {
     # the processes they used can be deleted below. Any other project of the prefix is left and reported.
     # A lease a live run still holds is left alone (only -ClearPool overrides it): -All and a prefix only give back
     # projects whose run has expired or exited.
+    # Pool projects keep their own names (#3366), so a project is the prefix's when its lease's label starts with it (or,
+    # for a crashed run from before #3366, its old scenario name does).
     # A take that failed part-way leaves its lease on a project still named amte2e-pool-NN, so an issue's prefix also
     # matches a lease whose item is that issue (#3379).
-    foreach ($h in @(Get-E2EPoolProject -Org $org -All | Where-Object { $_.Lease -and ($ClearPool -or $All -or $_.Name.StartsWith($Prefix) -or ($prefixItem -and $_.Lease.Item -eq $prefixItem)) })) {
+    foreach ($h in @(Get-E2EPoolProject -Org $org -All | Where-Object { $_.Lease -and ($ClearPool -or $All -or $_.Name.StartsWith($Prefix) -or "$($_.Lease.Label)".StartsWith($Prefix) -or ($prefixItem -and $_.Lease.Item -eq $prefixItem)) })) {
         if (-not $ClearPool -and $h.State -eq "Held") { "kept pool project $org/$($h.Name): held by a live run ($($h.Lease.Token)) until $($h.Lease.Expires.ToString('o'))"; continue }
         if (-not $PSCmdlet.ShouldProcess("$org/$($h.Name)", "Release pool project (held by $($h.Lease.Token))")) { "would release $org/$($h.Name) -> $(Format-E2EPoolName $h.Slot) (held by $($h.Lease.Token))"; continue }
         # -StaleOnly: the lease is checked again at the reset, so a run that claimed or renewed it since the listing keeps it.

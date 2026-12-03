@@ -33,10 +33,10 @@ function New-YamlDefinition([string]$Name, $Repo, $QueueId) {
 }
 
 Set-E2EOrg nkdagility-adomt-target
-New-E2EProject -Name $Tgt -Process $Process | Out-Null
+$Tgt = (New-E2EProject -Name $Tgt -Process $Process).name
 $tgtRepo = Initialize-Repo nkdagility-adomt-target $Tgt "amte2e-3312-app"
 Set-E2EOrg nkdagility-adomt-source
-New-E2EProject -Name $Src -Process $Process | Out-Null
+$Src = (New-E2EProject -Name $Src -Process $Process).name
 $appRepo = Initialize-Repo nkdagility-adomt-source $Src "amte2e-3312-app"
 $goneRepo = Initialize-Repo nkdagility-adomt-source $Src "amte2e-3312-gone"
 $queue = (Invoke-E2ERest "$Src/_apis/distributedtask/queues?queueName=Azure%20Pipelines" -ApiVersion "7.1-preview.1").value | Select-Object -First 1

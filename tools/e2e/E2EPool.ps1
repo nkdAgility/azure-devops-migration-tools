@@ -5,11 +5,13 @@
     instead of deleting it, because deleted projects count toward the org's 1,000-project limit for about 28 days.
 
 .DESCRIPTION
-    A free pool project is named amte2e-pool-NN and is on amte2e-agile. Taking one claims it by creating the team
-    amte2e-pool-lease in it: the service refuses a second team of that name, so exactly one taker wins, on any machine.
-    The team description holds the claim (slot, machine, owner pid, run, expiry). The taker clears the project, switches
-    it to the requested process and renames it to the requested name. Releasing clears it, switches it back, renames it
-    back and deletes the lease team last. No project is ever created or deleted here.
+    A free pool project is named amte2e-pool-NN and is on amte2e-agile. Taking one claims it by creating its lease in
+    the lease store (#3393), which refuses a second lease for a slot, so exactly one taker wins, on any machine. The
+    lease holds the claim (slot, project, machine, owner pid, run, item, label, expiry). The taker clears the
+    project and switches it to the requested process; the project keeps its pool name, and the name the caller asked for
+    is recorded as the lease's label (#3366: the tool's work item store can trail a rename by many minutes). Releasing
+    clears it, switches it back and deletes the lease last. No project is ever created, deleted or renamed here,
+    except that a crashed run's project from before #3366 is renamed back to its pool name on release.
 
     Every project name passes Assert-E2EName before it is touched, so migrationSource1/migrationTarget1 never are.
     Dot-sourced by E2EAzDo.psm1 (so it shares its session state, the token and the guard), whose Invoke-E2ERest, Assert-E2EName, Wait-E2EOperation and Get-E2EProcessId it uses.
@@ -36,9 +38,11 @@ function Get-E2EPoolOwner {
     [pscustomobject]@{ Machine = [Environment]::MachineName; Pid = $ownerPid; Run = $run; Token = "$([Environment]::MachineName)|$ownerPid|$run" }
 }
 
-function ConvertTo-E2EPoolLease([int]$Slot, [datetime]$Claimed, [datetime]$Expires, [string]$Item = "", [string]$Project = "") {
+# The label is the name the caller asked for (#3366): the project keeps its pool name, and the label is how the seed,
+# the migration config and the assertions find it again.
+function ConvertTo-E2EPoolLease([int]$Slot, [datetime]$Claimed, [datetime]$Expires, [string]$Item = "", [string]$Project = "", [string]$Label = "") {
     $o = Get-E2EPoolOwner
-    "slot={0:D2};project={1};machine={2};pid={3};run={4};item={5};claimed={6};expires={7}" -f $Slot, $Project, $o.Machine, $o.Pid, $o.Run, $Item, $Claimed.ToUniversalTime().ToString("o"), $Expires.ToUniversalTime().ToString("o")
+    "slot={0:D2};project={1};machine={2};pid={3};run={4};item={5};label={6};claimed={7};expires={8}" -f $Slot, $Project, $o.Machine, $o.Pid, $o.Run, $Item, $Label, $Claimed.ToUniversalTime().ToString("o"), $Expires.ToUniversalTime().ToString("o")
 }
 
 function ConvertFrom-E2EPoolLease([string]$Text) {
@@ -52,7 +56,7 @@ function ConvertFrom-E2EPoolLease([string]$Text) {
     if (-not [datetime]::TryParse("$($h.expires)", $null, "RoundtripKind", [ref]$expires)) { return $null }
     if ($h.claimed -and -not [datetime]::TryParse("$($h.claimed)", $null, "RoundtripKind", [ref]$claimed)) { return $null }
     [pscustomobject]@{
-        Slot = $slot; Project = $h.project; Machine = $h.machine; Pid = $h.pid; Run = $h.run; Item = $h.item
+        Slot = $slot; Project = $h.project; Machine = $h.machine; Pid = $h.pid; Run = $h.run; Item = $h.item; Label = $h.label
         Claimed = $claimed.ToUniversalTime()
         Expires = $expires.ToUniversalTime()
         Token = "$($h.machine)|$($h.pid)|$($h.run)"
@@ -98,16 +102,16 @@ $script:RenewMarginMinutes = 15
 function Set-E2EPoolLease([string]$ProjectId, [string]$Org, [switch]$Renew) {
     $l = Assert-E2EPoolLeaseHeld $ProjectId $Org
     if ($l.Expires -lt [datetime]::UtcNow.AddMinutes($script:RenewMarginMinutes)) { throw "Lease lost on project $ProjectId in ${Org}: it expires at $($l.Expires.ToString('o')), less than $($script:RenewMarginMinutes) minutes away, so it is not renewed and another run may take it." }
-    $text = ConvertTo-E2EPoolLease -Slot $l.Slot -Claimed $l.Claimed -Expires ([datetime]::UtcNow.AddHours($script:LeaseHours)) -Item $l.Item -Project $ProjectId
+    $text = ConvertTo-E2EPoolLease -Slot $l.Slot -Claimed $l.Claimed -Expires ([datetime]::UtcNow.AddHours($script:LeaseHours)) -Item $l.Item -Project $ProjectId -Label $l.Label
     if (-not (Set-E2EPoolLeaseRecord -Org $Org -Slot $l.Record.Slot -ObjectId $l.Record.ObjectId -Text $text)) { throw "Lease lost on project $ProjectId in ${Org}: the renewal did not hold (another run took the project)." }
     Assert-E2EPoolLeaseHeld $ProjectId $Org | Out-Null
 }
 
 # Creating the slot's lease record is the claim; the store refuses a second one, so exactly one taker wins.
 # Returns $true when this run won it.
-function New-E2EPoolLease([string]$ProjectId, [int]$Slot, [string]$Org) {
+function New-E2EPoolLease([string]$ProjectId, [int]$Slot, [string]$Org, [string]$Label = "") {
     $now = [datetime]::UtcNow
-    $text = ConvertTo-E2EPoolLease -Slot $Slot -Claimed $now -Expires $now.AddHours($script:LeaseHours) -Item "$env:AMTE2E_POOL_ITEM" -Project $ProjectId
+    $text = ConvertTo-E2EPoolLease -Slot $Slot -Claimed $now -Expires $now.AddHours($script:LeaseHours) -Item "$env:AMTE2E_POOL_ITEM" -Project $ProjectId -Label $Label
     # Azure DevOps unavailable is thrown by the store: the claim may have been applied, so the take stops here, keeping
     # only this slot's lease, instead of claiming one slot after another (#3351).
     if (-not (New-E2EPoolLeaseRecord -Org $Org -Slot $Slot -Text $text)) { return $false }
@@ -160,7 +164,7 @@ function Get-E2EPoolProject {
         $slot = if ($lease -and $lease.Slot) { $lease.Slot } else { Get-E2EPoolSlot $p.name }
         if (-not $slot) { continue }
         if ($Owner -and (-not $lease -or $lease.Run -ne $Owner)) { continue }
-        [pscustomobject]@{ Org = $Org; Id = $p.id; Name = $p.name; Slot = $slot; Lease = $lease; State = Get-E2EPoolLeaseState $lease }
+        [pscustomobject]@{ Org = $Org; Id = $p.id; Name = $p.name; Slot = $slot; Lease = $lease; State = Get-E2EPoolLeaseState $lease; LastUpdate = $p.lastUpdateTime }
     }
 }
 
@@ -408,6 +412,11 @@ function Clear-E2EPoolProject([string]$ProjectId, [string]$Org) {
         # A deleted repo can stay in the listing for a while (#3369); wait, by id, until only the new one is there.
         if ($e.Count -eq $before) { Wait-E2EPoolRepoSettled $pr $new.id $Org }
     }
+    # The project is never renamed (#3366), so the one repo takes the project's name here; seeds find it by that name.
+    $repos = @(Get-E2EList "$pr/_apis/git/repositories" $Org)
+    if ($repos.Count -eq 1 -and $repos[0].name -ne $p.name) {
+        Invoke-E2EStep { Invoke-E2ERest "$pr/_apis/git/repositories/$($repos[0].id)" -Org $Org -Method PATCH -Body @{ name = $p.name } } "repo rename $($repos[0].name)" $e
+    }
     foreach ($x in Get-E2EList "$pr/_apis/git/recycleBin/repositories" $Org) { Invoke-E2EStep { Invoke-E2ERest "$pr/_apis/git/recycleBin/repositories/$($x.id)" -Org $Org -Method DELETE } "recycled repo $($x.name)" $e }
 
     if ($e.Count) { throw "Could not clear $Org/$($p.name):`n  " + ($e -join "`n  ") }
@@ -484,66 +493,88 @@ function Format-E2EPoolLeases([object[]]$Pool) {
     if ($held.Count) { $held -join "; " } else { "none (the pool has no projects; run tools/e2e/Initialize-E2EPool.ps1)" }
 }
 
-# Takes a pool project and returns it as project $Name on process $Process. Creates no project.
+# A pool project this run holds in $Org under label $Label (the name it was asked for), or $null.
+function Get-E2EPoolHeld([string]$Label, [string]$Org) {
+    Get-E2EPoolProject -Org $Org -Owner (Get-E2EPoolOwner).Run | Where-Object { $_.Lease.Label -eq $Label } | Select-Object -First 1
+}
+
+# Takes a pool project for label $Name on process $Process and returns it under its own name, amte2e-pool-NN. A pool
+# project is never renamed (#3366): the tool's work item store can trail a rename by many minutes, and the pool exists
+# only for the org's project limit. The label, the run and the item are recorded in the lease. Asked again for a label
+# it holds, the run gets the same project, switched to $Process. Creates no project.
 function Request-E2EPoolProject {
     param([Parameter(Mandatory)][string]$Name, [string]$Process = $script:BaseProcess, [Parameter(Mandatory)][string]$Org)
     Assert-E2EName $Name
     $me = (Get-E2EPoolOwner).Token
-    $existing = Get-E2EProjectOrNull $Name $Org
-    if ($existing) {
-        $l = Get-E2EPoolLease $existing.id $Org
-        if ($l -and $l.Token -eq $me) { Set-E2EPoolLease $existing.id $Org -Renew; return $existing | Add-Member -NotePropertyName PoolSlot -NotePropertyValue $l.Slot -PassThru -Force }
-        throw "Project $Org/$Name exists and is not held by this run ($me). It is not a project this run can take."
+    $mine = Get-E2EPoolHeld $Name $Org
+    if (-not $mine -and (Get-E2EPoolSlot $Name)) {
+        # A pool name given directly: only a project this run already holds.
+        $mine = Get-E2EPoolProject -Org $Org -Owner (Get-E2EPoolOwner).Run | Where-Object Name -eq $Name | Select-Object -First 1
+        if (-not $mine) { throw "Pool project $Org/$Name is not held by this run ($me). It is not a project this run can take." }
+    }
+    if ($mine) {
+        Switch-E2EPoolProcess $mine.Id $Process $Org
+        Set-E2EPoolLease $mine.Id $Org -Renew
+        return (Invoke-E2ERest "_apis/projects/$($mine.Id)" -Org $Org) | Add-Member -NotePropertyName PoolSlot -NotePropertyValue $mine.Slot -PassThru -Force
     }
 
-    $pool = @(Get-E2EPoolProject -Org $Org)
-    # Free pool-named slots first, then stale leases, then (a crashed run's projects keep the seed's name) every other
-    # guarded project with a stale lease.
+    # Only pool-named projects are taken: free ones first, then stale leases. A crashed run's project that still has an
+    # old-style scenario name (from before #3366) is left to clean-up, which renames it back; renaming it here, just
+    # before use, would bring the lag back.
     $all = @(Get-E2EPoolProject -Org $Org -All)
-    $poolIds = @($pool.Id)
-    $others = @($all | Where-Object { $_.Id -notin $poolIds -and $_.State -in "Expired", "Orphaned" })
-    $candidates = @($pool | Where-Object State -eq "Free") + @($pool | Where-Object State -in "Expired", "Orphaned") + $others
-    # Every slot found goes into the message if none can be taken, held ones under their scenario names too, so it
-    # says which lease is in the way; only the candidates above are ever taken.
-    $pool = @($pool) + @($all | Where-Object { $_.Id -notin $poolIds })
+    $pool = @($all | Where-Object { Get-E2EPoolSlot $_.Name })
+    # Oldest change first: a project renamed recently (a run on an older harness, a give-back of a project from before
+    # #3366, or Initialize-E2EPool.ps1) can still be missing from the tool's work item store under its pool name, so it
+    # is taken last. This orders the slots; it adds no wait.
+    $oldest = { if ($_.LastUpdate) { [datetime]$_.LastUpdate } else { [datetime]::MinValue } }
+    $candidates = @($pool | Where-Object State -eq "Free" | Sort-Object $oldest) + @($pool | Where-Object State -in "Expired", "Orphaned" | Sort-Object $oldest)
     $errors = @()
     foreach ($c in $candidates) {
         if ($c.State -ne "Free" -and -not (Remove-E2EPoolStaleLease $c.Id $c.Lease $Org)) { continue }
-        if (-not (New-E2EPoolLease $c.Id $c.Slot $Org)) { continue }
+        if (-not (New-E2EPoolLease $c.Id $c.Slot $Org -Label $Name)) { continue }
         try {
             Clear-E2EPoolProject $c.Id $Org
             Switch-E2EPoolProcess $c.Id $Process $Org
-            Rename-E2EPoolProject $c.Id $Name $Org
             Set-E2EPoolLease $c.Id $Org -Renew
             return (Invoke-E2ERest "_apis/projects/$($c.Id)" -Org $Org) | Add-Member -NotePropertyName PoolSlot -NotePropertyValue $c.Slot -PassThru -Force
         }
         catch {
             # The lease is freed (the next take clears the project first) and the next slot is tried, at most three, so a
-            # broken slot cannot block the pool and a fault common to every slot cannot hold the whole pool. The lease is
-            # the only record of the slot while the project has another name, so the pool name comes back first; if it
-            # cannot, the lease is kept and expires, and the slot is still found and cleared on a later take.
+            # broken slot cannot block the pool and a fault common to every slot cannot hold the whole pool.
             $err = "$(Format-E2EPoolName $c.Slot): $($_.Exception.Message)"
             # Azure DevOps stayed unavailable: the next slot would fail the same way, so stop, keeping the lease.
             if ($_.Exception -is [E2EUnavailableException]) { throw $_.Exception }
-            try {
-                $poolName = Format-E2EPoolName $c.Slot
-                if ((Invoke-E2ERest "_apis/projects/$($c.Id)" -Org $Org).name -ne $poolName) { Rename-E2EPoolProject $c.Id $poolName $Org }
-                Remove-E2EPoolLease $c.Id $Org
-                $err += " (lease freed)"
-            } catch {
+            try { Remove-E2EPoolLease $c.Id $Org; $err += " (lease freed)" }
+            catch {
                 # An outage during this recovery stops the take too: the slot keeps its lease and no other is tried.
                 if ($_.Exception -is [E2EUnavailableException]) { throw $_.Exception }
-                $err += " (lease kept until it expires: it could not be given its pool name back: $($_.Exception.Message))"
+                $err += " (lease kept until it expires: $($_.Exception.Message))"
             }
             $errors += $err
             if ($errors.Count -ge 3) { break }
         }
     }
     $why = if ($errors) { " Slots that failed: $($errors -join '; ')." } else { "" }
-    throw "No free pool project in $Org.$why Leases: $(Format-E2EPoolLeases $pool)"
+    throw "No free pool project in $Org.$why Leases: $(Format-E2EPoolLeases $all)"
 }
 
-# Gives a pool project back: clear, back to amte2e-agile, back to amte2e-pool-NN, lease deleted last. Never deletes it.
+# The pool project held under each of $Labels, in either test org (the seed chose the org): label -> @{ Org; Name }.
+# Run-scoped when -Run is given. One scan per org, so a scenario's roles cost two scans in all.
+function Resolve-E2EPoolName {
+    param([Parameter(Mandatory)][string[]]$Labels, [string]$Run, [string[]]$Org = @("nkdagility-adomt-source", "nkdagility-adomt-target"))
+    $found = [ordered]@{}
+    foreach ($o in $Org) {
+        foreach ($p in @(Get-E2EPoolProject -Org $o -All | Where-Object { $_.Lease -and $_.Lease.Label -in $Labels -and (-not $Run -or $_.Lease.Run -eq $Run) })) {
+            if ($found.Contains($p.Lease.Label)) { throw "Label '$($p.Lease.Label)' is held twice: $($found[$p.Lease.Label].Org)/$($found[$p.Lease.Label].Name) and $o/$($p.Name)." }
+            $found[$p.Lease.Label] = [pscustomobject]@{ Org = $o; Name = $p.Name }
+        }
+    }
+    $found
+}
+
+# Gives a pool project back: clear, back to amte2e-agile, lease deleted last. Never deletes or renames it; only a
+# crashed run's project from before #3366, still under an old-style scenario name, is renamed back to amte2e-pool-NN.
+# $Name is the pool name, a label this run holds, or such an old name.
 # A failure keeps the lease, so a half-cleared project is never offered; it is cleared on the next take after expiry.
 function Reset-E2EPoolProject {
     # -Force takes over another run's lease; with -StaleOnly only an Expired or Orphaned one (ordinary clean-up), so a
@@ -551,6 +582,7 @@ function Reset-E2EPoolProject {
     param([Parameter(Mandatory)][string]$Name, [Parameter(Mandatory)][string]$Org, [switch]$Force, [switch]$StaleOnly)
     Assert-E2EName $Name
     $p = Get-E2EProjectOrNull $Name $Org
+    if (-not $p) { $h = Get-E2EPoolHeld $Name $Org; if ($h) { $p = Invoke-E2ERest "_apis/projects/$($h.Id)" -Org $Org } }
     if (-not $p) { return "absent" }
     $l = Get-E2EPoolLease $p.id $Org
     if (-not $l) {
@@ -568,7 +600,7 @@ function Reset-E2EPoolProject {
     }
     Clear-E2EPoolProject $p.id $Org
     Switch-E2EPoolProcess $p.id $script:BaseProcess $Org
-    Rename-E2EPoolProject $p.id (Format-E2EPoolName $l.Slot) $Org
+    if ($p.name -ne (Format-E2EPoolName $l.Slot)) { Rename-E2EPoolProject $p.id (Format-E2EPoolName $l.Slot) $Org }
     Remove-E2EPoolLease $p.id $Org
     Format-E2EPoolName $l.Slot
 }

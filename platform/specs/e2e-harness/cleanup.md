@@ -3,8 +3,8 @@
 `tools/e2e/Remove-E2EObjects.ps1` cleans up e2e scratch objects in the test organisations: it gives back the pool
 projects first, then deletes the inherited processes they used, then `Custom.amte2e*` fields. Processes in use and
 fields in use can't be deleted, which is why it works in that order. It lists whatever is left. With
-`-Prefix amte2e-<issue>-` (or `amt<issue>-`) it gives back the pool projects named with the prefix and also those whose
-lease records that issue: a take that fails part-way leaves its lease on a project still named `amte2e-pool-NN`, and
+`-Prefix amte2e-<issue>-` (or `amt<issue>-`) it gives back the pool projects named with the prefix, those whose
+lease label starts with it (pool projects keep their own names, #3366), and those whose lease records that issue: a take that fails part-way leaves its lease on a project still named `amte2e-pool-NN`, and
 while that lease stays the processes it used can't be deleted (`VS1300700`).
 
 It never deletes a project. A deleted project stays in the organisation's recycle bin for about 28 days and counts
@@ -17,15 +17,18 @@ Each test org keeps a fixed set of projects named `amte2e-pool-NN`, on `amte2e-a
 `tools/e2e/E2EPool.ps1`, used through `New-E2EProject` and `Remove-E2EProject` in `tools/e2e/E2EAzDo.psm1`.
 
 - **Take.** `New-E2EProject -Name <name> -Process <process>` claims a free pool project by creating its lease (see Lease).
-  The lease store refuses a second lease for a slot, so exactly one run gets the project, on any machine. It then clears the project, switches it to the process (`projectprocessmigration`), renames it to the
-  name (the default team and repo follow), and returns it. If no project can be claimed, it fails and names every
-  lease's holder and expiry, held slots under their scenario names included; it never creates a project. A slot that
-  fails part-way gets its pool name back and its lease freed, and the next slot is tried, at most three. If the pool
-  name cannot be given back, the lease is kept until it expires, since while the project has another name its lease is
-  the only record of its slot. The switch is confirmed by the process and by the project offering
+  The lease store refuses a second lease for a slot, so exactly one run gets the project, on
+  any machine. It then clears the project and switches it to the process (`projectprocessmigration`), and returns it
+  under its own name, `amte2e-pool-NN`. It never renames it (#3366): the migration tool's work item store can trail a
+  rename by many minutes. `<name>` is recorded in the lease as its label; the seed uses the returned name, and asking
+  again for a label the run holds returns the same project, switched to the process asked for. `Resolve-E2EPoolName`
+  finds the pool project for a label in either test org. Free slots are taken oldest change first, so a slot another run has just renamed (an older harness, a give-back of a project from before #3366, or Initialize-E2EPool.ps1) is taken last; this orders the slots and adds no wait. If no project can be claimed, it fails and names every lease's
+  holder and expiry; it never creates a project. A slot that fails part-way has its lease freed and the next slot is
+  tried, at most three; if the lease cannot be freed, it is kept until it expires. A crashed run's project from before
+  #3366, still under an old scenario name, is not taken: clean-up renames it back first. The switch is confirmed by the process and by the project offering
   every work item type of that process.
-- **Give back.** `Remove-E2EProject <name>` clears the project, switches it back to `amte2e-agile`, renames it back to
-  `amte2e-pool-NN` and deletes the lease last. If that fails part-way the lease is kept, so a half-cleared project
+- **Give back.** `Remove-E2EProject <name or label>` clears the project, switches it back to `amte2e-agile` and deletes
+  the lease last; it renames only a crashed run's project from before #3366 back to `amte2e-pool-NN`. If that fails part-way the lease is kept, so a half-cleared project
   is never handed out; the next take after the lease expires clears it first. The process switch is a background job:
   each request is waited on for up to 2 minutes and is made at most 3 times; after that the give-back stops with one
   line, "did not switch to process '<process>' after 3 attempts; the lease is kept.". A proof gives back again before
@@ -35,7 +38,7 @@ Each test org keeps a fixed set of projects named `amte2e-pool-NN`, on `amte2e-a
   migration's work item store then downloads again, and on 2026-12-02 that filled 186 GB of cache in 90 minutes. Each
   test org keeps one Git repo, `amte2e-pool-leases`, in the pool project `amte2e-pool-01`, which is reserved for it:
   it is never listed, taken or cleared. Each slot has at most one branch, `lease/<NN>`, whose tip commit message holds
-  `slot`, `project`, `machine`, `pid`, `run`, `item`, `claimed` and `expires` (UTC). Every write is a
+  `slot`, `project`, `machine`, `pid`, `run`, `item`, `label`, `claimed` and `expires` (UTC). Every write is a
   compare-and-swap the service enforces: a take creates the branch (refused if it exists), a renewal and a give-back
   update or delete it only if it is still the commit that was read. The lease lasts two hours and is renewed on every
   take and give-back. The holder is the proof (`AMTE2E_POOL_OWNER`, `<pid>:<run>`), so seeds it starts share its
@@ -84,7 +87,7 @@ Each test org keeps a fixed set of projects named `amte2e-pool-NN`, on `amte2e-a
 
 ## Who owns which objects
 
-Every scratch process name starts with a prefix, and a leased pool project carries the name its run asked for. Every
+Every scratch process name starts with a prefix, and a leased pool project's lease carries the name its run asked for, as its label. Every
 field a scenario creates is named `amte2e<issue>…` (reference `Custom.amte2e<issue>…`), carrying the number of the issue
 it belongs to. For example, the `fields` and `procdef` scenarios came from #3227, so their fields are
 `amte2e3227IssueOnly`, `amte2e3227Legacy` and `amte2e3227Ticket#`. A pool project belongs to whoever holds its lease.

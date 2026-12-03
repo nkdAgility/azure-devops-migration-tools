@@ -70,8 +70,15 @@ A brief, an issue and a Refining record describe the problem only: what happens,
 
 Feedback from another agent becomes a backlog item when it arrives. The session that receives it files it on its repo's board, in Proposed, in the agent's words, before replying or acting on it. Nothing is kept only in a chat or a session. What is left is read from the backlog: when asked what remains, the answer is the board's open items.
 
+## Deadlocks
+
+Before each pass, give Fable your plan for it: which workers you will start, message or hold, and why. Ask it to find anything waiting on something that is itself waiting, and any item nothing will move. Change the plan for what it finds.
+
+When an item stops because it is blocked, tag it blocked on the board at once and start a Fable subagent to assess the way out. Give it the item, what blocks it, the evidence, and what each thing it waits on is itself waiting for. Fable only assesses: it names the ways out and which it would pick, and changes nothing. Send its assessment to the item's worker, who takes the way out. Bring the operator only a way out that needs him.
+
 ## Rules you keep
 
+- Before you bring the operator a QUESTION, ask Fable once, as workers do, and attach its assessment.
 - Ask Martin only through `ask-martin`.
 - A worker's own questions are asked by that worker, in its own session; you may point Martin to it, never carry its decision.
 - A red `main` is not fixed by a worker: name who fixes it and bring it to Martin.
