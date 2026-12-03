@@ -298,8 +298,9 @@ if ($writes) {
             $out = ($all | Where-Object { $_ -isnot [System.Management.Automation.ErrorRecord] }) -join "`n"
             if ($LASTEXITCODE -ne 0) { $out = ($all | ForEach-Object { "$_" }) -join ' ' }
             if ($LASTEXITCODE -ne 0) {
-                # No pull request, or no GitHub remote at all: nothing to mark draft.
-                if ("$out" -notmatch '(?i)no (open )?pull requests? found|no git remotes|none of the git remotes|not a git repository') {
+                # No pull request, no GitHub remote at all, or a detached HEAD (no branch, so no PR; blocking here would
+                # also block the git switch back to the branch): nothing to mark draft.
+                if ("$out" -notmatch '(?i)no (open )?pull requests? found|no git remotes|none of the git remotes|not a git repository|not on any branch') {
                     [Console]::Error.WriteLine("guard: could not check whether this branch has a pull request ready for review ($out); blocking the edit.")
                     exit 2
                 }

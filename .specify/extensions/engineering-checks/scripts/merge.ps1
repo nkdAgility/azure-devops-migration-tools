@@ -13,8 +13,10 @@ if (Test-Path .specify/memory/workflow.json) {
     if ($c.PSObject.Properties['mergeMethod'] -and $c.mergeMethod) { $method = "$($c.mergeMethod)".ToLower() }
 }
 if ($method -notin 'squash', 'merge', 'rebase') { Write-Error "mergeMethod '$method' is not squash, merge or rebase."; exit 1 }
-$files = @(Get-ChildItem .specify/reviews -Filter '*-confidence.md' -ErrorAction SilentlyContinue)
-if (-not $files) { gh pr merge --disable-auto 2>$null; Write-Error "no gate confidence is recorded in .specify/reviews/; auto-merge is off."; exit 1 }
+# Only the Output Done gate's own file: any other *-confidence.md left in the worktree (an older item's outcome
+# score, say) belongs to another item and never decides this merge.
+$files = @(Get-Item .specify/reviews/output-confidence.md -ErrorAction SilentlyContinue)
+if (-not $files) { gh pr merge --disable-auto 2>$null; Write-Error "no Output Done confidence is recorded in .specify/reviews/output-confidence.md; auto-merge is off."; exit 1 }
 foreach ($f in $files) {
     $m = [regex]::Match((Get-Content $f.FullName -Raw), '(?im)^Confidence:\s*(\d{1,3})\s*%')
     if (-not $m.Success) { gh pr merge --disable-auto 2>$null; Write-Error "$($f.Name) has no 'Confidence: N%' line; auto-merge is off."; exit 1 }
