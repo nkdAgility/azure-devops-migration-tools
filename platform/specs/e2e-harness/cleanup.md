@@ -2,7 +2,10 @@
 
 `tools/e2e/Remove-E2EObjects.ps1` cleans up e2e scratch objects in the test organisations: it gives back the pool
 projects first, then deletes the inherited processes they used, then `Custom.amte2e*` fields. Processes in use and
-fields in use can't be deleted, which is why it works in that order. It lists whatever is left.
+fields in use can't be deleted, which is why it works in that order. It lists whatever is left. With
+`-Prefix amte2e-<issue>-` (or `amt<issue>-`) it gives back the pool projects named with the prefix and also those whose
+lease records that issue: a take that fails part-way leaves its lease on a project still named `amte2e-pool-NN`, and
+while that lease stays the processes it used can't be deleted (`VS1300700`).
 
 It never deletes a project. A deleted project stays in the organisation's recycle bin for about 28 days and counts
 toward the 1,000-project limit all that time (hard delete is refused with `VS800076`), which is how the target org
@@ -23,7 +26,11 @@ Each test org keeps a fixed set of projects named `amte2e-pool-NN`, on `amte2e-a
   every work item type of that process.
 - **Give back.** `Remove-E2EProject <name>` clears the project, switches it back to `amte2e-agile`, renames it back to
   `amte2e-pool-NN` and deletes the lease last. If that fails part-way the lease is kept, so a half-cleared project
-  is never handed out; the next take after the lease expires clears it first.
+  is never handed out; the next take after the lease expires clears it first. The process switch is a background job:
+  each request is waited on for up to 2 minutes and is made at most 3 times; after that the give-back stops with one
+  line, "did not switch to process '<process>' after 3 attempts; the lease is kept.". A proof gives back again before
+  each scenario and at its end, so a project that failed once and was given back later does not fail the proof; it
+  fails only for a project still not given back at the end, with its last failure.
 - **Lease.** Leases are not teams (#3393): a team change changes the org's project-tree metadata, which every
   migration's work item store then downloads again, and on 2026-12-02 that filled 186 GB of cache in 90 minutes. Each
   test org keeps one Git repo, `amte2e-pool-leases`, in the pool project `amte2e-pool-01`, which is reserved for it:
@@ -54,7 +61,8 @@ Each test org keeps a fixed set of projects named `amte2e-pool-NN`, on `amte2e-a
   Steps and Shared Parameters can't be deleted by any REST API (only in the web portal), so they are kept as
   leftovers: retitled `amte2e-pool leftover`, moved to the area `pool-leftovers`, every link removed. Every harness
   query leaves them out (`Get-E2EPoolLeftoverFilter`, used by `Get-E2EAllWorkItems` and by the `sharedsteps` and
-  `testplans` source queries). Test plans and runs, build and release
+  `testplans` source queries). A migration copies the leftover title, so after the work items are cleared every
+  leftover-titled item is made a leftover too (moved, links removed). Test plans and runs, build and release
   definitions, variable groups, service connections, environments, wikis, extra dashboards, queries, extra teams, area
   and iteration children and tags are deleted, and the Overview dashboards kept but emptied of widgets; the repos are
   replaced by one new empty repo. "Cleared" is checked by

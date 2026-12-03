@@ -88,6 +88,21 @@ Describe "Remove-E2EObjects.ps1" {
         @($out | Where-Object { $_ -like "kept pool project nkdagility-adomt-source/amte2e-3272-live: held by a live run*" }).Count | Should -Be 1
     }
 
+    It "gives back a failed take's lease on a project still named amte2e-pool-NN by its item, and no other item's (#3379)" {
+        Mock Get-E2EPoolProject { @(
+            [pscustomobject]@{ Org = "nkdagility-adomt-source"; Id = "p10"; Name = "amte2e-pool-10"; Slot = 10; Lease = [pscustomobject]@{ Token = "m|1|run"; Item = "3272"; Expires = [datetime]::UtcNow.AddHours(-1) }; State = "Orphaned" }
+            [pscustomobject]@{ Org = "nkdagility-adomt-source"; Id = "p11"; Name = "amte2e-pool-11"; Slot = 11; Lease = [pscustomobject]@{ Token = "m|2|run"; Item = "3278"; Expires = [datetime]::UtcNow.AddHours(-1) }; State = "Orphaned" }
+            [pscustomobject]@{ Org = "nkdagility-adomt-source"; Id = "p12"; Name = "amte2e-pool-12"; Slot = 12; Lease = [pscustomobject]@{ Token = "m|3|run"; Item = ""; Expires = [datetime]::UtcNow.AddHours(-1) }; State = "Orphaned" }
+        ) }
+        Mock Reset-E2EPoolProject { "amte2e-pool-10" }
+        foreach ($prefix in "amte2e-3272-", "amt3272-") {
+            $out = & $script:Cleanup -Organisations "nkdagility-adomt-source" -Prefix $prefix
+            $out | Should -Contain "released nkdagility-adomt-source/amte2e-pool-10 -> amte2e-pool-10 (cleared)"
+        }
+        Should -Invoke Reset-E2EPoolProject -Times 2 -Exactly -ParameterFilter { $Name -eq "amte2e-pool-10" -and $StaleOnly }
+        Should -Invoke Reset-E2EPoolProject -Times 0 -Exactly -ParameterFilter { $Name -in "amte2e-pool-11", "amte2e-pool-12" }
+    }
+
     It "with -All never deletes or releases a free pool project" {
         & $script:Cleanup -Organisations "nkdagility-adomt-source" -All | Out-Null
         Should -Invoke Remove-E2EProject -Times 0 -Exactly
