@@ -286,6 +286,9 @@ if ($writes) {
     # A file git ignores (an item's working copy kept as issue artifacts, say) is not a change to the branch.
     $editTarget = if ($inputs.file_path) { [string]$inputs.file_path } elseif ($inputs.notebook_path) { [string]$inputs.notebook_path } else { $null }
     if ($inRepo -and $editTarget -and -not $isShell) { git -C $dir check-ignore -q -- $editTarget 2>$null; if ($LASTEXITCODE -eq 0) { $inRepo = $false } }
+    # A shell command that only reads (git status, gh pr view, Get-Content) changes nothing on the branch: the PR stays
+    # ready. Only one that can change files or the branch marks it draft.
+    if ($inRepo -and $isShell -and "$($inputs.command)" -notmatch '(?i)\bgit\s+(commit|push|merge|rebase|reset|cherry-pick|revert|am|apply|checkout|switch|restore|rm|mv|stash|pull)\b|Set-Content|Add-Content|Out-File|New-Item|Remove-Item|Copy-Item|Move-Item|Rename-Item|\[IO\.File\]::Write|(^|[^2&])>{1,2}(?!\s*\$null)|\bsed\s+-i|\btee\b|\b(dotnet|npm|pnpm|yarn|hugo|pwsh|powershell|python3?|node)\b') { $inRepo = $false }
     if ($inRepo) {
         Push-Location $dir
         try {

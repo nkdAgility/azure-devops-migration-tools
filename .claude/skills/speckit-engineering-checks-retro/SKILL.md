@@ -17,7 +17,7 @@ $ARGUMENTS
 2. Start a blind reviewer: a subagent that sees only the evidence, never your account of how it went. Give it exactly these files and nothing else:
    - `.specify/reviews/retro-transcript.md`;
    - the Definition of Workflow: `spec/definition-of-workflow-engineering.md` in the shared source (see step 3);
-   - the repo's rules: `AGENTS.md` and `CLAUDE.md`;
+   - the repo's rules: the agent rules files at the root of the repo;
    - the worker rules: `.specify/extensions/engineering-checks/commands/wkr.md`;
    - the repo's workflow settings: `.specify/memory/workflow.json`.
    Ask it, in these words: "Read the transcript turn by turn against the rules. Report, with the exact turn quoted for each: (1) deviations: where the work did not follow the Definition of Workflow, the worker rules or the repo's rules, including stages skipped, states moved without their steps, gates answered without Martin, scope left, and anything written that the rules forbid; (2) constraints: where the process itself got in the way, refused something correct, gave a misleading message, or could not be followed; (3) corrections: every time Martin had to correct, stop or redirect the work, and what the process should have done instead; (4) changes needed: each change to the rules or the workflow that would have prevented a deviation, removed a constraint or made a correction unnecessary, with the reason. Report only what the transcript shows. Do not judge the code."
