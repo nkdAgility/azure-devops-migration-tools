@@ -816,7 +816,15 @@ function Test-Move {
 
     # Legal route: the next state in the order, a declared back move, or Removed from any unfinished state.
     $order = Get-ItemOrder $Config $Item
-    $fi = Get-StateIndex $order $from; $next = if ($fi -ge 0 -and $fi -lt $order.Count - 1) { $order[$fi + 1] } else { $null }
+    $fi = Get-StateIndex $order $from; $routeFrom = $from
+    if ($fi -lt 0) {
+        # A state the item's route skips (a Bug left in Validating) stands where the last state on its route before it
+        # stands: it moves on, and is checked, as from that state.
+        $full = @($Config.order); $pi = Get-StateIndex $full $from
+        $anchor = @($order | Where-Object { $k = Get-StateIndex $full $_; $k -ge 0 -and $k -lt $pi }) | Select-Object -Last 1
+        if ($pi -ge 0 -and $anchor) { $fi = Get-StateIndex $order $anchor; $routeFrom = $anchor }
+    }
+    $next = if ($fi -ge 0 -and $fi -lt $order.Count - 1) { $order[$fi + 1] } else { $null }
     $isBack = [bool]($Config.backMoves | Where-Object { $_.from -eq $from -and $_.to -eq $To })
     # A declared extra move (Proposed to Closed for an item already done) has its own policy.
     $isExtra = $Config.ContainsKey('extraMoves') -and [bool]($Config.extraMoves | Where-Object { $_.from -eq $from -and $_.to -eq $To })
@@ -831,7 +839,7 @@ function Test-Move {
         if ($inTarget -ge $toDef.wipLimit) { $failures.Add("$To is full ($inTarget of $($toDef.wipLimit))") }
     }
 
-    $key = Get-ShiftKey $Config $from $To
+    $key = Get-ShiftKey $Config $routeFrom $To
     $shift = if ($isBack) { @{ name = 'Back'; checks = @() } } elseif ($Config.shifts.ContainsKey($key)) { $Config.shifts[$key] } else { $null }
     if (-not $shift -and $failures.Count -eq 0) { $failures.Add("no policy is defined for $key") }
     if ($shift) {
