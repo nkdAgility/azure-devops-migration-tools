@@ -667,9 +667,21 @@ jobs:
   DocsRelease:
     name: "Release to Docs"
     runs-on: ubuntu-latest
-    needs: [Setup, BuildDocs]
-    # Always deploy docs (as requested), except for merge queue validation runs
-    if: ${{ !(github.event.pull_request.head.repo.fork) && github.event_name != 'merge_group' }}
+    needs: [Setup, build, BuildDocs, GitHubRelease]
+    # Deploy docs only when the build succeeded (or was skipped because nothing under src changed),
+    # and, on release runs, only after GitHubRelease succeeded. Never on failure or cancellation,
+    # never for merge queue validation runs.
+    if: >-
+      ${{ !cancelled()
+          && !(github.event.pull_request.head.repo.fork)
+          && github.event_name != 'merge_group'
+          && needs.Setup.result == 'success'
+          && needs.BuildDocs.result == 'success'
+          && (needs.build.result == 'success' || needs.build.result == 'skipped')
+          && (needs.Setup.outputs.nkdAgility_RunRelease == 'true'
+                && needs.GitHubRelease.result == 'success'
+              || needs.Setup.outputs.nkdAgility_RunRelease != 'true'
+                && (needs.GitHubRelease.result == 'success' || needs.GitHubRelease.result == 'skipped')) }}
     steps:
       - name: Download a single artifact
         uses: actions/download-artifact@v6
