@@ -41,7 +41,15 @@ namespace MigrationTools.Tools
     /// </summary>
     public class TfsNodeStructureTool : Tool<TfsNodeStructureToolOptions>
     {
-        private readonly Dictionary<string, NodeInfo> _pathToKnownNodeMap = new Dictionary<string, NodeInfo>();
+        private readonly Dictionary<string, NodeInfo> _pathToKnownNodeMap = new Dictionary<string, NodeInfo>(StringComparer.OrdinalIgnoreCase);
+
+        // Target structure roots (\Project\Area, \Project\Iteration) whose whole tree has been read into the map. Looking
+        // a node up one at a time makes the object model download the project tree again whenever it has changed, which on
+        // a busy target never ends and fills the disk (#3408); the tree is read once instead.
+        private readonly HashSet<string> _loadedTargetRoots = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        // Nodes read from the target tree that this run has not yet visited; the first visit still sets iteration dates.
+        private readonly HashSet<string> _preloadedNotVisited = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
         private ICommonStructureService4 _sourceCommonStructureService;
 
@@ -151,18 +159,81 @@ namespace MigrationTools.Tools
             return _lastResortRemapRule.Value;
         }
 
-        private NodeInfo GetOrCreateNode(string nodePath, DateTime? startDate, DateTime? finishDate)
+        internal void UseTargetStructureService(ICommonStructureService4 targetCommonStructureService, string targetProjectName)
+        {
+            _targetCommonStructureService = targetCommonStructureService;
+            _targetProjectName = targetProjectName;
+        }
+
+        /// <summary>Reads the whole tree under a target structure root once and adds every node in it to the map.</summary>
+        internal void LoadTargetTree(NodeInfo root)
+        {
+            if (!_loadedTargetRoots.Add(root.Path))
+            {
+                return;
+            }
+            _pathToKnownNodeMap[root.Path] = root;
+            XmlElement tree = _targetCommonStructureService.GetNodesXml(new[] { root.Uri }, true);
+            int count = 0;
+            foreach (XmlElement node in tree.SelectNodes("//Node").OfType<XmlElement>())
+            {
+                string path = node.GetAttribute("Path");
+                if (string.IsNullOrEmpty(path) || string.Equals(path, root.Path, StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+                if (!_pathToKnownNodeMap.ContainsKey(path))
+                {
+                    _pathToKnownNodeMap[path] = new NodeInfo(node.GetAttribute("NodeID"), node.GetAttribute("Name"), node.GetAttribute("StructureType"), new Property[0], node.GetAttribute("ParentID"), node.GetAttribute("ProjectID"), path);
+                    _preloadedNotVisited.Add(path);
+                    count++;
+                }
+            }
+            Log.LogInformation(" Read the target tree {root} once: {count} existing nodes", root.Path, count);
+        }
+
+        private void EnsureTargetTreeLoaded(string nodePath)
+        {
+            // \Project\Area\... or \Project\Iteration\...: the root is the first two segments.
+            var match = Regex.Match(nodePath, @"^(?<root>\\[^\\]+\\[^\\]+)");
+            if (!match.Success || _loadedTargetRoots.Contains(match.Groups["root"].Value))
+            {
+                return;
+            }
+            NodeInfo root;
+            try
+            {
+                root = _targetCommonStructureService.GetNodeFromPath(match.Groups["root"].Value);
+            }
+            catch (CommonStructureSubsystemException)
+            {
+                return;
+            }
+            LoadTargetTree(root);
+        }
+
+        internal NodeInfo GetOrCreateNode(string nodePath, DateTime? startDate, DateTime? finishDate)
         {
             Log.LogDebug("TfsNodeStructureTool:GetOrCreateNode({nodePath}, {startDate}, {finishDate})", nodePath, startDate, finishDate);
+            EnsureTargetTreeLoaded(nodePath);
             if (_pathToKnownNodeMap.TryGetValue(nodePath, out var info))
             {
-                Log.LogInformation(" Node {0} already migrated, nothing to do", nodePath);
+                if (_preloadedNotVisited.Remove(nodePath))
+                {
+                    Log.LogInformation(" Node {0} already exists in the target", nodePath);
+                    SetIterationDates(info, nodePath, startDate, finishDate);
+                }
+                else
+                {
+                    Log.LogInformation(" Node {0} already migrated, nothing to do", nodePath);
+                }
                 return info;
             }
 
             Log.LogInformation(" Processing Node: {0}, start date: {1}, finish date: {2}", nodePath, startDate, finishDate);
 
-            // We don't know the node yet, so try to find the closest existing ancestor for the node
+            // Find the closest existing ancestor. When the target tree has been read, every existing node is in the map,
+            // so this asks the server nothing.
             var currentAncestorPath = nodePath;
             var pathSegments = new Stack<string>();
             NodeInfo parentNode = null;
@@ -181,7 +252,7 @@ namespace MigrationTools.Tools
                         ? match.Groups["parentPath"].Value
                         : string.Empty;
                     _pathToKnownNodeMap.TryGetValue(currentAncestorPath, out parentNode);
-                    if (parentNode == null)
+                    if (parentNode == null && !IsInLoadedTree(currentAncestorPath))
                     {
                         try
                         {
@@ -211,46 +282,98 @@ namespace MigrationTools.Tools
             {
                 var currentNodeName = pathSegments.Pop();
                 var currentNodePath = $@"{parentNode.Path}\{currentNodeName}";
-                try
+                if (_pathToKnownNodeMap.TryGetValue(currentNodePath, out var known))
                 {
-                    parentNode = _targetCommonStructureService.GetNodeFromPath(currentNodePath);
-                    _pathToKnownNodeMap[parentNode.Path] = parentNode;
-                    Log.LogDebug("  Node {node} already exists", currentNodePath);
-                    Log.LogTrace("{node}", parentNode);
+                    _preloadedNotVisited.Remove(currentNodePath);
+                    parentNode = known;
                 }
-                catch (CommonStructureSubsystemException ex)
+                else if (IsInLoadedTree(currentNodePath))
+                {
+                    // The tree was read and this node is not in it: create it without asking for it first.
+                    parentNode = CreateNode(currentNodeName, currentNodePath, parentNode);
+                }
+                else
                 {
                     try
                     {
-                        var newPathUri = _targetCommonStructureService.CreateNode(currentNodeName, parentNode.Uri);
-                        Log.LogDebug("  Node {newPathUri} has been created", newPathUri);
-                        parentNode = _targetCommonStructureService.GetNode(newPathUri);
+                        parentNode = _targetCommonStructureService.GetNodeFromPath(currentNodePath);
                         _pathToKnownNodeMap[parentNode.Path] = parentNode;
+                        Log.LogDebug("  Node {node} already exists", currentNodePath);
+                        Log.LogTrace("{node}", parentNode);
                     }
-                    catch
+                    catch (CommonStructureSubsystemException)
                     {
-                        Log.LogError(ex, "Creating Node");
-                        throw;
+                        parentNode = CreateNode(currentNodeName, currentNodePath, parentNode);
                     }
                 }
 
-                if (startDate != null && finishDate != null)
-                {
-                    try
-                    {
-                        _targetCommonStructureService.SetIterationDates(parentNode.Uri, startDate, finishDate);
-                        Log.LogDebug("  Node {node} has been assigned {startDate} / {finishDate}", currentNodePath,
-                            startDate, finishDate);
-                    }
-                    catch (CommonStructureSubsystemException ex)
-                    {
-                        Log.LogWarning(ex, " Unable to set {node}dates of {startDate} / {finishDate}", currentNodePath,
-                            startDate, finishDate);
-                    }
-                }
+                SetIterationDates(parentNode, currentNodePath, startDate, finishDate);
             } while (!string.Equals(parentNode.Path, nodePath, StringComparison.InvariantCultureIgnoreCase));
 
             return parentNode;
+        }
+
+        /// <summary>Finds a target node, from the tree read once where it has been; throws when the node does not exist.</summary>
+        internal NodeInfo FindTargetNode(string nodePath)
+        {
+            EnsureTargetTreeLoaded(nodePath);
+            if (_pathToKnownNodeMap.TryGetValue(nodePath, out var node))
+            {
+                return node;
+            }
+            if (IsInLoadedTree(nodePath))
+            {
+                throw new CommonStructureSubsystemException($"{nodePath} is not in the target tree");
+            }
+            return _targetCommonStructureService.GetNodeFromPath(nodePath);
+        }
+
+        private bool IsInLoadedTree(string path) =>
+            _loadedTargetRoots.Any(root => string.Equals(path, root, StringComparison.OrdinalIgnoreCase)
+                || path.StartsWith(root + "\\", StringComparison.OrdinalIgnoreCase));
+
+        private NodeInfo CreateNode(string nodeName, string nodePath, NodeInfo parent)
+        {
+            NodeInfo created;
+            try
+            {
+                var newPathUri = _targetCommonStructureService.CreateNode(nodeName, parent.Uri);
+                Log.LogDebug("  Node {newPathUri} has been created", newPathUri);
+                created = _targetCommonStructureService.GetNode(newPathUri);
+            }
+            catch (CommonStructureSubsystemException createError)
+            {
+                // Someone else may have made it since the tree was read: read this one path before giving up.
+                try
+                {
+                    created = _targetCommonStructureService.GetNodeFromPath(nodePath);
+                    Log.LogDebug("  Node {node} was created by someone else during the run", nodePath);
+                }
+                catch (CommonStructureSubsystemException)
+                {
+                    Log.LogError(createError, "Creating Node {node}", nodePath);
+                    throw createError;
+                }
+            }
+            _pathToKnownNodeMap[created.Path] = created;
+            return created;
+        }
+
+        private void SetIterationDates(NodeInfo node, string nodePath, DateTime? startDate, DateTime? finishDate)
+        {
+            if (startDate == null || finishDate == null)
+            {
+                return;
+            }
+            try
+            {
+                _targetCommonStructureService.SetIterationDates(node.Uri, startDate, finishDate);
+                Log.LogDebug("  Node {node} has been assigned {startDate} / {finishDate}", nodePath, startDate, finishDate);
+            }
+            catch (CommonStructureSubsystemException ex)
+            {
+                Log.LogWarning(ex, " Unable to set {node}dates of {startDate} / {finishDate}", nodePath, startDate, finishDate);
+            }
         }
 
         private List<NodeMapping> GetMaps(TfsNodeStructureType nodeStructureType)
@@ -276,7 +399,7 @@ namespace MigrationTools.Tools
                 if (Options.ReplicateAllExistingNodes)
                 {
                     Log.LogInformation("Migrating all Nodes before the Processor run.");
-                    MigrateAllNodeStructures();
+                    ObjectModelStepGuard.Run("Node structure migration", processor.Target.Options.Collection?.ToString(), MigrateAllNodeStructures);
                     RefreshForProcessorType(processor);
                 }
                 else
@@ -317,8 +440,13 @@ namespace MigrationTools.Tools
 
         protected void RefreshForProcessorType(TfsProcessor processor)
         {
-
-            ((TfsWorkItemMigrationClient)processor.Target.WorkItems).Store?.RefreshCache(true);
+            // Not RefreshCache(true): a forced refresh downloads all the metadata again even when nothing changed (#3408).
+            // The plain refresh still picks up the nodes this run created.
+            var store = ((TfsWorkItemMigrationClient)processor.Target.WorkItems).Store;
+            if (store != null)
+            {
+                ObjectModelStepGuard.Run("Work item store refresh", processor.Target.Options.Collection?.ToString(), () => store.RefreshCache());
+            }
         }
 
         private void CreateNodes(XmlNodeList nodeList, string treeType, TfsNodeStructureType nodeStructureType)
@@ -464,7 +592,7 @@ namespace MigrationTools.Tools
                 throw ex2.AsMigrationToolsException(MigrationToolsException.ExceptionSource.Configuration);
             }
 
-            _pathToKnownNodeMap[structureParent.Path] = structureParent;
+            LoadTargetTree(structureParent);
 
             if (Options.MigrateRootNodes)
             {
@@ -610,7 +738,7 @@ namespace MigrationTools.Tools
                     try
                     {
                         Log.LogDebug("TfsNodeStructureTool:CheckForMissingPaths:CheckTarget::{targetSystemPath}", missingItem.targetSystemPath);
-                        NodeInfo c = _targetCommonStructureService.GetNodeFromPath(missingItem.targetSystemPath);
+                        FindTargetNode(missingItem.targetSystemPath);
                         Log.LogTrace("TfsNodeStructureTool:CheckForMissingPaths:CheckTarget::FOUND::{@missingItem}::FOUND", missingItem);
                     }
                     catch
@@ -619,7 +747,8 @@ namespace MigrationTools.Tools
                         if (Options.ShouldCreateMissingRevisionPaths && ShouldCreateNode(missingItem.targetSystemPath, nodeType))
                         {
 
-                            GetOrCreateNode(missingItem.targetSystemPath, missingItem.startDate, missingItem.finishDate);
+                            ObjectModelStepGuard.Run("Creating missing area and iteration paths", processor.Target.Options.Collection?.ToString(),
+                                () => GetOrCreateNode(missingItem.targetSystemPath, missingItem.startDate, missingItem.finishDate));
                         }
                         else
                         {
