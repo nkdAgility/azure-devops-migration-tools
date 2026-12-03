@@ -10,8 +10,16 @@ if (-not $To) {
     $order = Get-ItemOrder $cfg $item
     # State names match whatever their case, so a board's "building" is the order's "Building".
     $i = Get-StateIndex $order $item.state
-    if ($i -lt 0 -or $i -ge $order.Count - 1) { Write-Error "#$id is in $($item.state), which has no next state on its route."; exit 1 }
-    $To = $order[$i + 1]
+    if ($i -lt 0) {
+        # A state the item's route skips (a Bug left in Validating): the next is the first state on its route that
+        # comes after it in the full order.
+        $full = @($cfg.order); $fi = Get-StateIndex $full $item.state
+        $To = @($order | Where-Object { (Get-StateIndex $full $_) -gt $fi }) | Select-Object -First 1
+        if ($fi -lt 0 -or -not $To) { Write-Error "#$id is in $($item.state), which has no next state on its route."; exit 1 }
+    } else {
+        if ($i -ge $order.Count - 1) { Write-Error "#$id is in $($item.state), which has no next state on its route."; exit 1 }
+        $To = $order[$i + 1]
+    }
 }
 & (Join-Path $PSScriptRoot 'move-state.ps1') -Id $id -To $To -Reason $Reason
 exit $LASTEXITCODE
