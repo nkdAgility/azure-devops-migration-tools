@@ -39,9 +39,11 @@ if (Test-Path .specify/items/current.json) {
     Import-Module (Join-Path $PSScriptRoot '..\workflow\Workflow.psm1') -Force
     $cid = (Get-Content .specify/items/current.json -Raw | ConvertFrom-Json).number
     $topic = Get-TopicBranch '.' $cid
-    $pr = gh pr view $topic --json number,headRefName 2>$null | ConvertFrom-Json
+    $pr = gh pr view $topic --json number,headRefName,body 2>$null | ConvertFrom-Json
 }
-if (-not $pr) { $pr = gh pr view --json number,headRefName 2>$null | ConvertFrom-Json }
+if (-not $pr) { $pr = gh pr view --json number,headRefName,body 2>$null | ConvertFrom-Json }
+# The pull request names its item, so the board links them: a hand-edited description that lost the line is not ready.
+if ($pr -and $cid -and "$($pr.body)" -notmatch "(?i)\b(close[sd]?|fix(e[sd])?|resolve[sd]?|refs?)\s+#$cid\b") { $fail.Add("PR #$($pr.number) does not name its item #$cid in its description (Closes #$cid for a Bug, else Refs #$cid): put the line back") }
 $up = if ($pr) { "origin/$($pr.headRefName)" } else { git rev-parse --abbrev-ref --symbolic-full-name '@{u}' 2>$null }
 $remote = if ($up) { git rev-parse --verify -q "$up" 2>$null } else { $null }
 if (-not $remote) { $fail.Add("the branch has no remote branch$(if ($up) { " ($up)" }): push it first") }
