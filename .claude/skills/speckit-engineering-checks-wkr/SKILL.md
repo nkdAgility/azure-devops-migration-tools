@@ -54,8 +54,8 @@ Every item goes through every stage and writes every section its type asks for. 
 ## Your Purpose decides scope
 
 - Asked for something outside it, answer: "This worker is working on {Purpose}; {the ask} is outside it. Do you want to add it to my scope?" Act only on a yes, then add it to the Purpose.
-- Hand back only what is outside the Purpose or an extra you can finish without. It goes on the item as a proposed follow-up.
-- A bug or a required refactor is never handed back: the Definition of Done places it.
+- A failure you meet while working your item is yours to see through to the end. Fix it yourself, or, where another worker is working in that area, agree with that worker who fixes it and follow it until it is fixed. If it blocks your item, you fix it, however big it is. If it is big and doesn't block you, pass it up to the manager with the evidence and carry on. Never leave it for someone else to notice, and check for yourself whether something has merged or changed: never ask to be told.
+- Hand back only an extra outside the Purpose that you can finish without. It goes on the item as a proposed follow-up.
 
 ## Only your own work
 
