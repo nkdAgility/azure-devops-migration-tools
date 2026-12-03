@@ -102,6 +102,8 @@ if (-not $fail.Count -and (Test-Path .specify/items/current.json) -and -not (Tes
     # An item already in In review or past it (Validating, Delivering) has met that gate: only an earlier one is checked.
     $past = try {
         $rcfg = Get-WorkflowConfig -Root '.'; $ritem = & (Get-BoardAdapter $rcfg '.').GetItem "$rid"; $rorder = Get-ItemOrder $rcfg $ritem
+        # A state the item's route skips (a Bug in Validating) is placed by the full order.
+        if ((Get-StateIndex $rorder $ritem.state) -lt 0) { $rorder = @($rcfg.order) }
         $ri = Get-StateIndex $rorder 'In review'; $ri -ge 0 -and (Get-StateIndex $rorder $ritem.state) -ge $ri
     } catch { $false }
     if (-not $past) { $chk = pwsh -NoProfile -File (Join-Path $PSScriptRoot 'move-state.ps1') -Id $rid -To 'In review' -Reason 'pr-ready check' -WhatIf
