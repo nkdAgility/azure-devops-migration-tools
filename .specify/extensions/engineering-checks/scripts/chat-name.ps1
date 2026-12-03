@@ -20,19 +20,24 @@ try {
     # The worker's number is the item it was created for (its parent, when it holds several items), fixed for its life
     # (Martin, 2026-12-02). It is kept in .specify/items/worker.json; a worker that has none yet keeps the number its
     # chat already carries, else takes its current item's.
-    $wf = Join-Path $root '.specify/items/worker.json'
-    $wid = if (Test-Path $wf) { "$((Get-Content $wf -Raw | ConvertFrom-Json).number)" } else { $null }
-    if (-not $wid) {
-        $m = if ($title) { [regex]::Match($title, '^\[WKR#(\d+)\]') } else { $null }
-        $wid = if ($m -and $m.Success) { $m.Groups[1].Value } else { $id }
-        @{ number = $wid } | ConvertTo-Json | Set-Content $wf -Encoding utf8
-    }
     Import-Module (Join-Path $PSScriptRoot '..\workflow\Workflow.psm1') -Force
     $cfg = Get-WorkflowConfig -Root $root
     $ad = Get-BoardAdapter $cfg $root
-    # The state shown is the worker's own item's; where its number is not an item (an older worker number), the current item's.
-    $own = try { & $ad.GetItem $wid } catch { $null }
-    $state = if ($own -and $own.state) { $own.state } else { (& $ad.GetItem $id).state }
+    $get = { param($n) try { $it = & $ad.GetItem "$n" 2>$null; if ($it -and $it.state) { $it } } catch { $null } }
+    # A worker number is always an item on the board: an older WKR number that is not an item (WKR#083) is never kept.
+    $wf = Join-Path $root '.specify/items/worker.json'
+    $wid = if (Test-Path $wf) { "$((Get-Content $wf -Raw | ConvertFrom-Json).number)" } else { $null }
+    $own = if ($wid) { & $get $wid } else { $null }
+    if (-not $own) {
+        $m = if ($title) { [regex]::Match($title, '^\[WKR#(\d+)\]') } else { $null }
+        $own = if ($m -and $m.Success) { & $get $m.Groups[1].Value } else { $null }
+        $wid = if ($own) { "$([int]$m.Groups[1].Value)" } else { $id }
+        if (-not $own) { $own = & $get $id }
+        @{ number = $wid } | ConvertTo-Json | Set-Content $wf -Encoding utf8
+    }
+    # A failed lookup never stands in for a state: say so and leave the name alone.
+    if (-not $own) { [Console]::Error.WriteLine("chat-name: #$wid could not be read from the board, so the chat name was not checked."); exit 0 }
+    $state = $own.state
     $id = $wid
     $want = "[WKR#$id][$state] - "
     if ($title -and $title.StartsWith($want) -and $title -match '^\[WKR#\d+\]\[[^\]]+\] - \S.* - \S') { exit 0 }
