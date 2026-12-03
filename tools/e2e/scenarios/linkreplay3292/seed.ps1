@@ -11,9 +11,9 @@ Import-Module (Join-Path $PSScriptRoot "..\..\E2ESeed.psm1") -Force
 Import-Module (Join-Path $PSScriptRoot "..\..\E2EAzDo.psm1") -Force
 
 Set-E2EOrg nkdagility-adomt-target
-New-E2EProject -Name $Tgt -Process $Process | Out-Null
+$Tgt = (New-E2EProject -Name $Tgt -Process $Process).name
 Set-E2EOrg nkdagility-adomt-source
-New-E2EProject -Name $Src -Process $Process | Out-Null
+$Src = (New-E2EProject -Name $Src -Process $Process).name
 
 function New-Item3292([string]$Type, [string]$Title, [object[]]$Ops = @()) { Set-E2EWorkItem $Src $Type -Fields ([ordered]@{ "System.Title" = $Title }) -Ops $Ops }
 # A link-only change makes no revision, so each change also sets a field unless -LinkOnly.

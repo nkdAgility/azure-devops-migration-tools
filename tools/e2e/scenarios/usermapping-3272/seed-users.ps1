@@ -12,9 +12,9 @@ $ErrorActionPreference = "Stop"
 Import-Module (Join-Path $PSScriptRoot "..\..\E2EAzDo.psm1") -Force
 
 Set-E2EOrg nkdagility-adomt-target
-foreach ($t in $Tgt) { New-E2EProject -Name $t -Process "amte2e-agile" | Out-Null }
+$Tgt = @(foreach ($t in $Tgt) { (New-E2EProject -Name $t -Process "amte2e-agile").name })
 Set-E2EOrg nkdagility-adomt-source
-New-E2EProject -Name $Src -Process "amte2e-agile" | Out-Null
+$Src = (New-E2EProject -Name $Src -Process "amte2e-agile").name
 
 $w1 = Set-E2EWorkItem $Src "User Story" -Fields ([ordered]@{ "System.Title" = "3272 W1 mapped and email-matched" })
 Set-E2EWorkItem -Id $w1.id -BypassRules -Fields ([ordered]@{ "System.AssignedTo" = "Ghost Person <ghost.person@example.invalid>" }) | Out-Null
