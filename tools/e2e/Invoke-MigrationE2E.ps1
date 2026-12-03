@@ -38,6 +38,8 @@ param(
 $ErrorActionPreference = "Stop"
 # Resolved here rather than as parameter defaults: Windows PowerShell 5.1 leaves $PSScriptRoot empty in the param block.
 if (-not $RepoRoot) { $RepoRoot = (Resolve-Path (Join-Path (Split-Path -Parent $MyInvocation.MyCommand.Path) "..\..")).Path }
+# AMTE2E_BUILD_OUTPUT lets a whole proof (seed, migration and the assert's own runs) use another build, such as main's.
+if (-not $BuildOutput -and $env:AMTE2E_BUILD_OUTPUT) { $BuildOutput = $env:AMTE2E_BUILD_OUTPUT }
 if (-not $BuildOutput) { $BuildOutput = Join-Path $RepoRoot "src\MigrationTools.ConsoleFull\bin\Debug\net472" }
 $AllowedOrganisation = @($AllowedOrganisation | ForEach-Object { $_.TrimEnd('/') })
 
