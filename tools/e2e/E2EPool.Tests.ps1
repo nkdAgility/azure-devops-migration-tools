@@ -136,7 +136,7 @@ Describe "Request-E2EPoolProject" {
                 [pscustomobject]@{ Id = "p2"; Name = "amte2e-pool-02"; Slot = 2; Lease = $null; State = "Free" }
             ) }
             Mock New-E2EPoolLease { $ProjectId -eq "p2" }
-            Mock Clear-E2EPoolProject {}; Mock Switch-E2EPoolProcess {}; Mock Rename-E2EPoolProject {}; Mock Set-E2EPoolLease {}
+            Mock Clear-E2EPoolProject {}; Mock Switch-E2EPoolProcess {}; Mock Assert-E2EPoolOffProcess {}; Mock Rename-E2EPoolProject {}; Mock Set-E2EPoolLease {}
             (Request-E2EPoolProject -Name "amte2e-x-tgt" -Org "nkdagility-adomt-target").PoolSlot | Should -Be 2
             Should -Invoke Clear-E2EPoolProject -Times 1 -Exactly -ParameterFilter { $ProjectId -eq "p2" }
         }
@@ -149,7 +149,7 @@ Describe "Request-E2EPoolProject" {
             Mock New-E2EPoolLease { $true }
             Mock Clear-E2EPoolProject { throw "VS403000 no permission to destroy" } -ParameterFilter { $ProjectId -eq "p1" }
             Mock Clear-E2EPoolProject {}
-            Mock Switch-E2EPoolProcess {}
+            Mock Switch-E2EPoolProcess {}; Mock Assert-E2EPoolOffProcess {}
             Mock Rename-E2EPoolProject {}
             Mock Set-E2EPoolLease {}
             Mock Invoke-E2ERest { [pscustomobject]@{ id = "p2"; name = "amte2e-x-tgt" } } -ParameterFilter { $Path -eq "_apis/projects/p2" }
@@ -164,7 +164,7 @@ Describe "Request-E2EPoolProject" {
         InModuleScope E2EAzDo {
             Mock Get-E2EPoolProject { @() } -ParameterFilter { $Owner }
             Mock Get-E2EPoolProject { @([pscustomobject]@{ Id = "p1"; Name = "amte2e-pool-01"; Slot = 1; Lease = $null; State = "Free" }) } -ParameterFilter { $All }
-            Mock New-E2EPoolLease { $true }; Mock Clear-E2EPoolProject {}; Mock Switch-E2EPoolProcess {}; Mock Set-E2EPoolLease {}
+            Mock New-E2EPoolLease { $true }; Mock Clear-E2EPoolProject {}; Mock Switch-E2EPoolProcess {}; Mock Assert-E2EPoolOffProcess {}; Mock Set-E2EPoolLease {}
             Mock Rename-E2EPoolProject { throw "no rename expected" }
             Mock Invoke-E2ERest { [pscustomobject]@{ id = "p1"; name = "amte2e-pool-01" } } -ParameterFilter { $Path -eq "_apis/projects/p1" }
             (Request-E2EPoolProject -Name "amte2e-x-tgt" -Org "nkdagility-adomt-target").name | Should -Be "amte2e-pool-01"
@@ -180,7 +180,7 @@ Describe "Request-E2EPoolProject" {
                 [pscustomobject]@{ Id = "p32"; Name = "amte2e-pool-32"; Slot = 32; Lease = $null; State = "Free"; LastUpdate = "2026-12-01T17:55:00Z" }
                 [pscustomobject]@{ Id = "p25"; Name = "amte2e-pool-25"; Slot = 25; Lease = $null; State = "Free"; LastUpdate = "2026-11-28T19:37:10Z" }
             ) } -ParameterFilter { $All }
-            Mock New-E2EPoolLease { $true }; Mock Clear-E2EPoolProject {}; Mock Switch-E2EPoolProcess {}; Mock Set-E2EPoolLease {}
+            Mock New-E2EPoolLease { $true }; Mock Clear-E2EPoolProject {}; Mock Switch-E2EPoolProcess {}; Mock Assert-E2EPoolOffProcess {}; Mock Set-E2EPoolLease {}
             Mock Invoke-E2ERest { [pscustomobject]@{ id = "p25"; name = "amte2e-pool-25" } } -ParameterFilter { $Path -eq "_apis/projects/p25" }
             (Request-E2EPoolProject -Name "amte2e-x-tgt" -Org "nkdagility-adomt-target").name | Should -Be "amte2e-pool-25"
             Should -Invoke New-E2EPoolLease -Times 0 -Exactly -ParameterFilter { $ProjectId -eq "p32" }
@@ -191,7 +191,7 @@ Describe "Request-E2EPoolProject" {
         InModuleScope E2EAzDo {
             Mock Get-E2EPoolProject { @() } -ParameterFilter { $Owner }
             Mock Get-E2EPoolProject { @([pscustomobject]@{ Id = "p1"; Name = "amte2e-pool-01"; Slot = 1; Lease = $null; State = "Free" }) } -ParameterFilter { $All }
-            Mock New-E2EPoolLease { $true }; Mock Clear-E2EPoolProject {}; Mock Switch-E2EPoolProcess {}
+            Mock New-E2EPoolLease { $true }; Mock Clear-E2EPoolProject {}; Mock Switch-E2EPoolProcess {}; Mock Assert-E2EPoolOffProcess {}
             Mock Set-E2EPoolLease { throw "renew failed" }
             Mock Rename-E2EPoolProject { throw "no rename expected" }
             Mock Remove-E2EPoolLease {}
@@ -346,11 +346,11 @@ Describe "Reset-E2EPoolProject" {
             Mock Invoke-E2ERest { [pscustomobject]@{ id = "p1"; name = "amte2e-x-tgt" } } -ParameterFilter { -not $Method -or $Method -eq "GET" }
             Mock Get-E2EPoolLease { [pscustomobject]@{ Slot = 4; Token = (Get-E2EPoolOwner).Token } }
             Mock Clear-E2EPoolProject { $script:order.Add("clear") }
-            Mock Switch-E2EPoolProcess { $script:order.Add("switch $Process") }
+            Mock Switch-E2EPoolProcess { $script:order.Add("switch $Process") }; Mock Assert-E2EPoolOffProcess { $script:order.Add("off $Process") }
             Mock Rename-E2EPoolProject { $script:order.Add("rename $Name") }
             Mock Remove-E2EPoolLease { $script:order.Add("lease") }
             Reset-E2EPoolProject -Name "amte2e-x-tgt" -Org "nkdagility-adomt-target" | Should -Be "amte2e-pool-04"
-            $script:order | Should -Be @("clear", "switch amte2e-agile", "rename amte2e-pool-04", "lease")
+            $script:order | Should -Be @("clear", "switch amte2e-agile", "off amte2e-agile", "rename amte2e-pool-04", "lease")
         }
     }
 
@@ -464,8 +464,8 @@ Describe "replies that are not JSON (#3351)" {
             Mock Invoke-RestMethod { $script:n++; if ($script:n -lt 3) { $Html } else { [pscustomobject]@{ value = @(@{ name = "t" }) } } }
             (Invoke-E2ERest "_apis/projects/p1/teams" -Org $Org).value[0].name | Should -Be "t"
             Should -Invoke Invoke-RestMethod -Times 3 -Exactly
-            Should -Invoke Start-Sleep -Times 1 -Exactly -ParameterFilter { $Seconds -eq 5 }
             Should -Invoke Start-Sleep -Times 1 -Exactly -ParameterFilter { $Seconds -eq 15 }
+            Should -Invoke Start-Sleep -Times 1 -Exactly -ParameterFilter { $Seconds -eq 30 }
         }
     }
 
@@ -481,7 +481,7 @@ Describe "replies that are not JSON (#3351)" {
         }
     }
 
-    It "permanent HTML: one clear line naming the call and the organisation, after 4 tries" {
+    It "permanent HTML: one clear line naming the call and the organisation, after 6 tries" {
         InModuleScope E2EAzDo -Parameters @{ Html = $Html; Org = $Org } {
             param($Html, $Org)
             $script:Headers = @{ Authorization = "x" }
@@ -489,8 +489,8 @@ Describe "replies that are not JSON (#3351)" {
             Mock Invoke-RestMethod { $Html }
             $e = { Invoke-E2ERest "_apis/projects/p1/teams" -Org $Org } | Should -Throw -PassThru
             $e.Exception | Should -BeOfType [E2EUnavailableException]
-            $e.Exception.Message | Should -Be "GET _apis/projects/p1/teams in $Org returned HTML instead of JSON after 4 tries; Azure DevOps is unavailable. Every lease is kept."
-            Should -Invoke Invoke-RestMethod -Times 4 -Exactly
+            $e.Exception.Message | Should -Be "GET _apis/projects/p1/teams in $Org returned HTML instead of JSON after 6 tries; Azure DevOps is unavailable. Every lease is kept."
+            Should -Invoke Invoke-RestMethod -Times 6 -Exactly
         }
     }
 
@@ -557,7 +557,7 @@ Describe "replies that are not JSON (#3351)" {
             Mock Get-E2EProjectOrNull { $null }
             Mock Get-E2EPoolProject { @([pscustomobject]@{ Org = $Org; Id = "p1"; Name = "amte2e-pool-01"; Slot = 1; Lease = $null; State = "Free" }, [pscustomobject]@{ Org = $Org; Id = "p2"; Name = "amte2e-pool-02"; Slot = 2; Lease = $null; State = "Free" }) }
             Mock New-E2EPoolLease { $true }
-            Mock Clear-E2EPoolProject { throw [E2EUnavailableException]::new("GET x in $Org returned HTML instead of JSON after 4 tries; Azure DevOps is unavailable. Every lease is kept.") }
+            Mock Clear-E2EPoolProject { throw [E2EUnavailableException]::new("GET x in $Org returned HTML instead of JSON after 6 tries; Azure DevOps is unavailable. Every lease is kept.") }
             Mock Remove-E2EPoolLease {}
             { Request-E2EPoolProject -Name "amte2e-new-src" -Org $Org } | Should -Throw "GET x in $Org returned HTML*"
             Should -Invoke Remove-E2EPoolLease -Times 0 -Exactly
@@ -579,7 +579,7 @@ Describe "replies that are not JSON (#3351)" {
 Describe "replies that are not JSON: limits and lease safety (#3351 review)" {
     BeforeEach { $env:AMTE2E_POOL_OWNER = "4242:runA" }
 
-    It "a persistent HTTP <Status> on a read stops after 4 tries, waiting 5, 15 and 30 seconds" -ForEach @(@{ Status = 429 }, @{ Status = 503 }) {
+    It "a persistent HTTP <Status> on a read stops after 6 tries, waiting 5, 15 and 30 seconds" -ForEach @(@{ Status = 429 }, @{ Status = 503 }) {
         InModuleScope E2EAzDo -Parameters @{ Status = $Status } {
             param($Status)
             $script:Headers = @{ Authorization = "x" }; $script:s = $Status
@@ -587,9 +587,9 @@ Describe "replies that are not JSON: limits and lease safety (#3351 review)" {
             Mock Invoke-RestMethod { throw [Microsoft.PowerShell.Commands.HttpResponseException]::new("busy", [System.Net.Http.HttpResponseMessage]::new($script:s)) }
             $e = { Invoke-E2ERest "_apis/projects" -Org "nkdagility-adomt-source" } | Should -Throw -PassThru
             $e.Exception | Should -BeOfType [E2EUnavailableException]
-            $e.Exception.Message | Should -Be "GET _apis/projects in nkdagility-adomt-source returned HTTP $Status after 4 tries; Azure DevOps is unavailable. Every lease is kept."
-            Should -Invoke Invoke-RestMethod -Times 4 -Exactly
-            foreach ($w in 5, 15, 30) { Should -Invoke Start-Sleep -Times 1 -Exactly -ParameterFilter { $Seconds -eq $w } }
+            $e.Exception.Message | Should -Be "GET _apis/projects in nkdagility-adomt-source returned HTTP $Status after 6 tries; Azure DevOps is unavailable. Every lease is kept."
+            Should -Invoke Invoke-RestMethod -Times 6 -Exactly
+            foreach ($w in 15, 30) { Should -Invoke Start-Sleep -Times 1 -Exactly -ParameterFilter { $Seconds -eq $w } }; Should -Invoke Start-Sleep -Times 3 -Exactly -ParameterFilter { $Seconds -eq 60 }
         }
     }
 
@@ -598,8 +598,23 @@ Describe "replies that are not JSON: limits and lease safety (#3351 review)" {
             $script:Headers = @{ Authorization = "x" }; $script:n = 0
             Mock Start-Sleep {}
             Mock Invoke-RestMethod { $script:n++; if ($script:n -le 2) { throw [System.Net.Http.HttpRequestException]::new("dropped") }; "<html>busy</html>" }
-            { Invoke-E2ERest "_apis/projects" -Org "nkdagility-adomt-source" } | Should -Throw "*HTML instead of JSON after 4 tries*"
-            Should -Invoke Invoke-RestMethod -Times 6 -Exactly
+            { Invoke-E2ERest "_apis/projects" -Org "nkdagility-adomt-source" } | Should -Throw "*HTML instead of JSON after 6 tries*"
+            Should -Invoke Invoke-RestMethod -Times 8 -Exactly
+        }
+    }
+
+    It "a dropped connection is an outage: a write is not sent again, a read stops after 3 tries" {
+        InModuleScope E2EAzDo {
+            $script:Headers = @{ Authorization = "x" }
+            Mock Start-Sleep {}
+            Mock Invoke-RestMethod { throw [System.Net.Http.HttpRequestException]::new("forcibly closed") }
+            $e = $null; try { Invoke-E2ERest "_apis/wit/workitems/`$Bug" -Org "nkdagility-adomt-source" -Method POST -Body @() } catch { $e = $_.Exception }
+            $e.GetType().Name | Should -Be "E2EUnavailableException"
+            $e.Message | Should -BeLike "*connection was dropped*not sent again*"
+            Should -Invoke Invoke-RestMethod -Times 1 -Exactly
+            $e = $null; try { Invoke-E2ERest "_apis/projects" -Org "nkdagility-adomt-source" } catch { $e = $_.Exception }
+            $e.GetType().Name | Should -Be "E2EUnavailableException"
+            $e.Message | Should -BeLike "*connection was dropped*after 3 tries*"
         }
     }
 
@@ -608,7 +623,7 @@ Describe "replies that are not JSON: limits and lease safety (#3351 review)" {
             $script:Headers = @{ Authorization = "x" }
             Mock Start-Sleep {}
             Mock Invoke-RestMethod { "" }
-            { Get-E2EPoolLease "p1" "nkdagility-adomt-source" } | Should -Throw "*returned an empty reply after 4 tries*"
+            { Get-E2EPoolLease "p1" "nkdagility-adomt-source" } | Should -Throw "*returned an empty reply after 6 tries*"
             { Invoke-E2ERest "_apis/projects/p1/teams/t1" -Org "nkdagility-adomt-source" -Method DELETE } | Should -Not -Throw
         }
     }
@@ -626,7 +641,7 @@ Describe "replies that are not JSON: limits and lease safety (#3351 review)" {
     It "clearing a project stops at once on an unavailable Azure DevOps, rather than collecting it as one step's failure" {
         InModuleScope E2EAzDo {
             $errors = [System.Collections.Generic.List[string]]::new()
-            { Invoke-E2EStep { throw [E2EUnavailableException]::new("GET x in o returned HTML instead of JSON after 4 tries; Azure DevOps is unavailable. Every lease is kept.") } "a step" $errors } | Should -Throw "GET x in o returned HTML*"
+            { Invoke-E2EStep { throw [E2EUnavailableException]::new("GET x in o returned HTML instead of JSON after 6 tries; Azure DevOps is unavailable. Every lease is kept.") } "a step" $errors } | Should -Throw "GET x in o returned HTML*"
             $errors.Count | Should -Be 0
         }
     }
@@ -638,7 +653,7 @@ Describe "replies that are not JSON: limits and lease safety (#3351 review)" {
             Mock Invoke-RestMethod { "<html>busy</html>" }
             $e = { Wait-E2EOperation ([pscustomobject]@{ id = 1; url = "https://dev.azure.com/nkdagility-adomt-source/_apis/operations/1" }) } | Should -Throw -PassThru
             $e.Exception | Should -BeOfType [E2EUnavailableException]
-            $e.Exception.Message | Should -Be "GET _apis/operations/1 in nkdagility-adomt-source returned HTML instead of JSON after 4 tries; Azure DevOps is unavailable. Every lease is kept."
+            $e.Exception.Message | Should -Be "GET _apis/operations/1 in nkdagility-adomt-source returned HTML instead of JSON after 6 tries; Azure DevOps is unavailable. Every lease is kept."
             # The proof's stop line trims a child's error text down to this message; it must come out clean.
             ("     | " + $e.Exception.Message) -replace '^.*?(\S+ \S+ in \S+ returned)', '$1' | Should -Be $e.Exception.Message
         }
@@ -684,7 +699,7 @@ Describe "unavailable Azure DevOps during the clear check (#3351, Codex review)"
     It "the inventory stops on an unavailable Azure DevOps instead of counting the surface as unreadable" {
         InModuleScope E2EAzDo {
             Mock Invoke-E2ERest { [pscustomobject]@{ id = "p1"; name = "amte2e-x"; defaultTeam = @{ id = "t0" } } } -ParameterFilter { $Path -eq "_apis/projects/p1" }
-            Mock Get-E2EList { throw [E2EUnavailableException]::new("GET p1/_apis/git/repositories in o returned HTML instead of JSON after 4 tries; Azure DevOps is unavailable. Every lease is kept.") }
+            Mock Get-E2EList { throw [E2EUnavailableException]::new("GET p1/_apis/git/repositories in o returned HTML instead of JSON after 6 tries; Azure DevOps is unavailable. Every lease is kept.") }
             { Get-E2EPoolInventory "p1" "o" } | Should -Throw "GET p1/_apis/git/repositories in o returned HTML*"
         }
     }
@@ -722,7 +737,7 @@ Describe "busy and empty replies to writes (#3351, CodeRabbit review)" {
             $script:Headers = @{ Authorization = "x" }
             Mock Start-Sleep {}
             Mock Invoke-RestMethod { "" }
-            { Get-E2EProjectWorkItemIds "p1" "nkdagility-adomt-source" } | Should -Throw "POST p1/_apis/wit/wiql*returned an empty reply after 4 tries; Azure DevOps is unavailable*"
+            { Get-E2EProjectWorkItemIds "p1" "nkdagility-adomt-source" } | Should -Throw "POST p1/_apis/wit/wiql*returned an empty reply after 6 tries; Azure DevOps is unavailable*"
         }
     }
 
@@ -753,7 +768,7 @@ Describe "an outage during a failed slot's recovery (#3351, CodeRabbit review)" 
 }
 
 Describe "every catch that answers for a failure passes an outage on (#3351, CodeRabbit review)" {
-    BeforeAll { $script:Down = "GET x in o returned HTML instead of JSON after 4 tries; Azure DevOps is unavailable. Every lease is kept." }
+    BeforeAll { $script:Down = "GET x in o returned HTML instead of JSON after 6 tries; Azure DevOps is unavailable. Every lease is kept." }
     BeforeEach { $env:AMTE2E_POOL_OWNER = "4242:runA" }
 
     It "releasing the pool stops at the first outage and does not go on to release the next project" {
@@ -806,7 +821,7 @@ Describe "a renamed project is ready only when the work item store knows its nam
         InModuleScope E2EAzDo {
             Mock Get-E2EProjectOrNull { [pscustomobject]@{ id = "p4"; name = "amte2e-pool-04" } }
             Mock Get-E2EPoolLease { [pscustomobject]@{ Slot = 4; Token = (Get-E2EPoolOwner).Token; Label = "amte2e-x-src" } }
-            Mock Clear-E2EPoolProject {}; Mock Switch-E2EPoolProcess {}; Mock Remove-E2EPoolLease {}
+            Mock Clear-E2EPoolProject {}; Mock Switch-E2EPoolProcess {}; Mock Assert-E2EPoolOffProcess {}; Mock Remove-E2EPoolLease {}
             Mock Rename-E2EPoolProject { throw "no rename expected" }
             Reset-E2EPoolProject -Name "amte2e-pool-04" -Org "o" | Should -Be "amte2e-pool-04"
             Should -Invoke Rename-E2EPoolProject -Times 0 -Exactly
@@ -820,7 +835,7 @@ Describe "a renamed project is ready only when the work item store knows its nam
             Mock Get-E2EPoolHeld { [pscustomobject]@{ Id = "p4"; Name = "amte2e-pool-04"; Slot = 4 } }
             Mock Invoke-E2ERest { [pscustomobject]@{ id = "p4"; name = "amte2e-pool-04" } } -ParameterFilter { $Path -eq "_apis/projects/p4" }
             Mock Get-E2EPoolLease { [pscustomobject]@{ Slot = 4; Token = (Get-E2EPoolOwner).Token; Label = "amte2e-x-src" } }
-            Mock Clear-E2EPoolProject {}; Mock Switch-E2EPoolProcess {}; Mock Remove-E2EPoolLease {}; Mock Rename-E2EPoolProject {}
+            Mock Clear-E2EPoolProject {}; Mock Switch-E2EPoolProcess {}; Mock Assert-E2EPoolOffProcess {}; Mock Remove-E2EPoolLease {}; Mock Rename-E2EPoolProject {}
             Remove-E2EProject "amte2e-x-src" -Org "o"
             Should -Invoke Clear-E2EPoolProject -Times 1 -Exactly -ParameterFilter { $ProjectId -eq "p4" }
             Should -Invoke Rename-E2EPoolProject -Times 0 -Exactly
@@ -831,7 +846,7 @@ Describe "a renamed project is ready only when the work item store knows its nam
         InModuleScope E2EAzDo {
             Mock Get-E2EProjectOrNull { [pscustomobject]@{ id = "p5"; name = "amte2e-3258-old-src" } }
             Mock Get-E2EPoolLease { [pscustomobject]@{ Slot = 5; Token = (Get-E2EPoolOwner).Token; Label = "" } }
-            Mock Clear-E2EPoolProject {}; Mock Switch-E2EPoolProcess {}; Mock Remove-E2EPoolLease {}; Mock Rename-E2EPoolProject {}
+            Mock Clear-E2EPoolProject {}; Mock Switch-E2EPoolProcess {}; Mock Assert-E2EPoolOffProcess {}; Mock Remove-E2EPoolLease {}; Mock Rename-E2EPoolProject {}
             Reset-E2EPoolProject -Name "amte2e-3258-old-src" -Org "o" | Should -Be "amte2e-pool-05"
             Should -Invoke Rename-E2EPoolProject -Times 1 -Exactly -ParameterFilter { $ProjectId -eq "p5" -and $Name -eq "amte2e-pool-05" }
         }
@@ -902,8 +917,8 @@ Describe "an HTML page parsed as XML (#3351, Codex review)" {
             $script:Headers = @{ Authorization = "x" }
             Mock Start-Sleep {}
             Mock Invoke-RestMethod { [xml]'<html><head><title>Azure DevOps</title></head><body>busy</body></html>' }
-            { Get-E2EPoolLease "p1" "nkdagility-adomt-source" } | Should -Throw "*returned HTML instead of JSON after 4 tries*"
-            Should -Invoke Invoke-RestMethod -Times 4 -Exactly
+            { Get-E2EPoolLease "p1" "nkdagility-adomt-source" } | Should -Throw "*returned HTML instead of JSON after 6 tries*"
+            Should -Invoke Invoke-RestMethod -Times 6 -Exactly
         }
     }
 
@@ -1092,6 +1107,86 @@ Describe "Get-E2EPoolInventory names the repo it could not read (#3369)" {
     }
 }
 
+Describe "Assert-E2EPoolOffProcess (#3362)" {
+    BeforeEach {
+        InModuleScope E2EAzDo {
+            Mock Start-Sleep {}
+            Mock Get-E2EProcessId { "agile-id" }
+            Mock Invoke-E2ERest { [pscustomobject]@{ value = @([pscustomobject]@{ name = "Bug" }, [pscustomobject]@{ name = "Task" }) } } -ParameterFilter { $Path -like "_apis/work/processes/*/workitemtypes" }
+            # Called with the project id (a GUID), as the pool does; a harness-name check on it would refuse it.
+            Mock Invoke-E2ERest { [pscustomobject]@{ workItems = @([pscustomobject]@{ id = 1 }, [pscustomobject]@{ id = 2 }) } } -ParameterFilter { $Path -like "*/_apis/wit/wiql*" -and $Method -eq "POST" }
+            Mock Invoke-E2ERest { [pscustomobject]@{ value = @(
+                [pscustomobject]@{ referenceName = "Microsoft.BugCategory"; workItemTypes = @([pscustomobject]@{ name = "Bug" }) },
+                [pscustomobject]@{ referenceName = "Microsoft.HiddenCategory"; workItemTypes = @([pscustomobject]@{ name = "Shared Steps" }, [pscustomobject]@{ name = "Shared Parameter" }) }) } } -ParameterFilter { $Path -like "*/_apis/wit/workitemtypecategories" }
+        }
+    }
+
+    It "counts the shared system types (Shared Steps, Shared Parameter) as on the process" {
+        InModuleScope E2EAzDo {
+            Mock Invoke-E2ERest { [pscustomobject]@{ value = @([pscustomobject]@{ fields = @{ 'System.WorkItemType' = "Shared Steps" } }, [pscustomobject]@{ fields = @{ 'System.WorkItemType' = "Shared Parameter" } }) } } -ParameterFilter { $Path -like "_apis/wit/workitems?ids=*" }
+            { Assert-E2EPoolOffProcess "2f412c3a-ff84-4a15-a3af-57a032c071de" "amte2e-agile" "org" -Tries 1 } | Should -Not -Throw
+        }
+    }
+
+    It "waits while work items still read with the old process's types, then returns" {
+        InModuleScope E2EAzDo {
+            $script:reads = 0
+            Mock Invoke-E2ERest {
+                $script:reads++
+                $t = if ($script:reads -lt 3) { "Old Bug" } else { "Bug" }
+                [pscustomobject]@{ value = @([pscustomobject]@{ fields = @{ 'System.WorkItemType' = $t } }, [pscustomobject]@{ fields = @{ 'System.WorkItemType' = "Task" } }) }
+            } -ParameterFilter { $Path -like "_apis/wit/workitems?ids=*" }
+            { Assert-E2EPoolOffProcess "2f412c3a-ff84-4a15-a3af-57a032c071de" "amte2e-agile" "org" } | Should -Not -Throw
+            $script:reads | Should -Be 3
+        }
+    }
+
+    It "counts a VS402805 read as not yet moved" {
+        InModuleScope E2EAzDo {
+            $script:reads = 0
+            Mock Invoke-E2ERest {
+                $script:reads++
+                if ($script:reads -eq 1) { throw "VS402805: Cannot find work item type with reference name 'amte2e-x-process.Bug'" }
+                [pscustomobject]@{ value = @([pscustomobject]@{ fields = @{ 'System.WorkItemType' = "Bug" } }) }
+            } -ParameterFilter { $Path -like "_apis/wit/workitems?ids=*" }
+            { Assert-E2EPoolOffProcess "2f412c3a-ff84-4a15-a3af-57a032c071de" "amte2e-agile" "org" } | Should -Not -Throw
+            $script:reads | Should -Be 2
+        }
+    }
+
+    It "throws one line naming the project and the types left when they never move" {
+        InModuleScope E2EAzDo {
+            Mock Invoke-E2ERest { [pscustomobject]@{ value = @([pscustomobject]@{ fields = @{ 'System.WorkItemType' = "Old Bug" } }) } } -ParameterFilter { $Path -like "_apis/wit/workitems?ids=*" }
+            { Assert-E2EPoolOffProcess "2f412c3a-ff84-4a15-a3af-57a032c071de" "amte2e-agile" "org" -Tries 3 } | Should -Throw "*2f412c3a*Old Bug*lease is kept*"
+        }
+    }
+
+    It "passes an outage on" {
+        InModuleScope E2EAzDo {
+            Mock Invoke-E2ERest { throw [E2EUnavailableException]::new("GET x returned HTTP 503 after 6 tries") } -ParameterFilter { $Path -like "_apis/wit/workitems?ids=*" }
+            { Assert-E2EPoolOffProcess "2f412c3a-ff84-4a15-a3af-57a032c071de" "amte2e-agile" "org" } | Should -Throw "*HTTP 503*"
+            Should -Invoke Invoke-E2ERest -Times 1 -ParameterFilter { $Path -like "_apis/wit/workitems?ids=*" }
+        }
+    }
+}
+
+Describe "give-back keeps the lease until the work items are off the old process (#3362)" {
+    It "does not release the lease when the check fails" {
+        InModuleScope E2EAzDo {
+            $env:AMTE2E_POOL_OWNER = "4242:runA"
+            Mock Get-E2EProjectOrNull { [pscustomobject]@{ id = "p1"; name = "amte2e-x-tgt" } }
+            Mock Get-E2EPoolLease { [pscustomobject]@{ Token = (Get-E2EPoolOwner).Token; Slot = 1 } }
+            Mock Clear-E2EPoolProject {}
+            Mock Switch-E2EPoolProcess {}
+            Mock Assert-E2EPoolOffProcess { throw "still on the old process" }
+            Mock Rename-E2EPoolProject {}
+            Mock Remove-E2EPoolLease {}
+            { Reset-E2EPoolProject -Name "amte2e-x-tgt" -Org "org" } | Should -Throw "*old process*"
+            Should -Invoke Remove-E2EPoolLease -Times 0
+        }
+    }
+}
+
 Describe "the process switch is asked for again (#3359)" {
     BeforeEach {
         InModuleScope E2EAzDo {
@@ -1220,5 +1315,96 @@ Describe "a later release clears an earlier NOT RELEASED (#3359)" {
             Update-E2EPoolReleaseState $n "released p/amte2e-x-tgt -> amte2e-pool-01 (cleared)"
             @($n.Keys) | Should -Be @("o/amte2e-x-tgt")
         }
+    }
+}
+
+Describe "Assert-E2EToken refreshes an Entra token before it expires (#3362)" {
+    AfterEach { InModuleScope E2EAzDo { $script:Headers = $null; $script:TokenExpires = $null } }
+
+    It "fetches a new token when the one held has less than 5 minutes left" {
+        InModuleScope E2EAzDo {
+            $script:Headers = @{ Authorization = "Bearer old" }; $script:TokenExpires = [datetime]::UtcNow.AddMinutes(3)
+            Mock Initialize-E2E { $script:Headers = @{ Authorization = "Bearer new" }; $script:TokenExpires = [datetime]::UtcNow.AddMinutes(60) }
+            Assert-E2EToken
+            Should -Invoke Initialize-E2E -Times 1 -Exactly
+            $script:Headers.Authorization | Should -Be "Bearer new"
+        }
+    }
+
+    It "keeps a token with time left, and headers set without an expiry" {
+        InModuleScope E2EAzDo {
+            Mock Initialize-E2E {}
+            $script:Headers = @{ Authorization = "Bearer ok" }; $script:TokenExpires = [datetime]::UtcNow.AddMinutes(40)
+            Assert-E2EToken
+            $script:TokenExpires = $null
+            Assert-E2EToken
+            Should -Invoke Initialize-E2E -Times 0 -Exactly
+        }
+    }
+
+    It "a read retried after the token ran out is sent with the new token" {
+        InModuleScope E2EAzDo {
+            Mock Start-Sleep {}
+            $script:Headers = @{ Authorization = "Bearer old" }; $script:TokenExpires = [datetime]::UtcNow.AddMinutes(30)
+            Mock Initialize-E2E { $script:Headers = @{ Authorization = "Bearer new" }; $script:TokenExpires = [datetime]::UtcNow.AddMinutes(60) }
+            $script:sent = @(); $script:n = 0
+            Mock Invoke-RestMethod {
+                $script:sent += $Headers.Authorization; $script:n++
+                # The first try gets the sign-in page; by the retry the held token has run out.
+                if ($script:n -eq 1) { $script:TokenExpires = [datetime]::UtcNow.AddMinutes(1); return "<html>sign in</html>" }
+                [pscustomobject]@{ value = @() }
+            }
+            Invoke-E2ERest "_apis/projects" -Org "nkdagility-adomt-source" | Out-Null
+            $script:sent | Should -Be @("Bearer old", "Bearer new")
+        }
+    }
+
+    It "reads the token's expiry from az" {
+        InModuleScope E2EAzDo {
+            Remove-Item Env:AMT_TEST_PAT -ErrorAction SilentlyContinue
+            $exp = [DateTimeOffset]::UtcNow.AddMinutes(20).ToUnixTimeSeconds()
+            Mock az { "{ ""t"": ""tok"", ""e"": $exp }" }
+            Initialize-E2E
+            $script:Headers.Authorization | Should -Be "Bearer tok"
+            [math]::Abs(($script:TokenExpires - [DateTimeOffset]::FromUnixTimeSeconds($exp).UtcDateTime).TotalSeconds) | Should -BeLessThan 1
+        }
+    }
+}
+
+Describe "Each scenario's run gets its own token (#3362)" {
+    It "Reset-E2EToken drops the token held and fetches a new one, even one with time left" {
+        InModuleScope E2EAzDo {
+            $script:Headers = @{ Authorization = "Bearer earlier-scenario" }; $script:TokenExpires = [datetime]::UtcNow.AddMinutes(50)
+            Mock Initialize-E2E { $script:Headers = @{ Authorization = "Bearer this-scenario" }; $script:TokenExpires = [datetime]::UtcNow.AddMinutes(60) }
+            $r = Reset-E2EToken
+            Should -Invoke Initialize-E2E -Times 1 -Exactly
+            $script:Headers.Authorization | Should -Be "Bearer this-scenario"
+            $r.Expires | Should -BeGreaterThan ([datetime]::UtcNow.AddMinutes(55))
+        }
+    }
+
+    It "Get-E2EAuthHeader gives this process's token, renewed when under 5 minutes are left" {
+        InModuleScope E2EAzDo {
+            $script:Headers = @{ Authorization = "Bearer old" }; $script:TokenExpires = [datetime]::UtcNow.AddMinutes(3)
+            Mock Initialize-E2E { $script:Headers = @{ Authorization = "Bearer new" }; $script:TokenExpires = [datetime]::UtcNow.AddMinutes(60) }
+            Get-E2EAuthHeader | Should -Be "Bearer new"
+            Get-E2EAuthHeader | Should -Be "Bearer new"
+            Should -Invoke Initialize-E2E -Times 1 -Exactly
+        }
+    }
+
+    It "no scenario script asks az for a token itself" {
+        $hits = @(Get-ChildItem (Join-Path $PSScriptRoot 'scenarios') -Recurse -Filter *.ps1 | Select-String -Pattern 'get-access-token' -SimpleMatch)
+        $hits | Should -BeNullOrEmpty
+    }
+
+    It "proof.ps1 fetches a token at the start of every scenario, before its seed" {
+        $text = Get-Content (Join-Path $PSScriptRoot '..\..\.specify\memory\proof.ps1') -Raw
+        $loop = $text.LastIndexOf('foreach ($d in Get-ChildItem tools/e2e/scenarios -Directory) {')
+        $reset = $text.IndexOf('Reset-E2EToken', $loop)
+        $seed = $text.IndexOf('pwsh -NoProfile -File $seed', $loop)
+        $loop | Should -BeGreaterThan -1
+        $reset | Should -BeGreaterThan $loop
+        $reset | Should -BeLessThan $seed
     }
 }

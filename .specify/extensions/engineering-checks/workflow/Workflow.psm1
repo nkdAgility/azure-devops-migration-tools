@@ -194,7 +194,19 @@ function New-GitHubBoardAdapter {
         ToStatus   = $toStatus
         AddComment = { param($item, $text) gh issue comment $item.id @r --body $text | Out-Null; if ($LASTEXITCODE -ne 0) { throw "commenting on #$($item.id) failed" } }.GetNewClosure()
         SetTag     = { param($item, $tag, [bool]$on) gh label create $tag @r --force | Out-Null; if ($on) { gh issue edit $item.id @r --add-label $tag | Out-Null } else { gh issue edit $item.id @r --remove-label $tag | Out-Null } }.GetNewClosure()
-        GetPrState = { param($item) $pr = gh pr list @r --state all --search "$($item.id) in:body" --json number,state --limit 1 | ConvertFrom-Json; if ($pr) { $pr[0].state } else { $null } }.GetNewClosure()
+        GetPrState = {
+            # The item's own pull requests: those whose description links it (Closes/Fixes/Resolves/Refs #id), never one
+            # that only mentions it. An open one on the item's own branch (topic/<id>-...) means its work is not merged
+            # yet; otherwise one merged is enough.
+            param($item)
+            $prs = @(gh pr list @r --state all --search "$($item.id) in:body" --json number,state,body,headRefName --limit 50 | ConvertFrom-Json |
+                Where-Object { "$($_.body)" -match "(?i)\b(close[sd]?|fix(e[sd])?|resolve[sd]?|refs?)\s+#$($item.id)\b" })
+            if (-not $prs) { return $null }
+            if ($prs | Where-Object { $_.state -eq 'OPEN' -and $_.headRefName -like "topic/$($item.id)-*" }) { return 'OPEN' }
+            if ($prs | Where-Object { $_.state -eq 'MERGED' }) { return 'MERGED' }
+            if ($prs | Where-Object { $_.state -eq 'OPEN' }) { return 'OPEN' }
+            'CLOSED'
+        }.GetNewClosure()
     }
 }
 function Get-BoardAdapter {

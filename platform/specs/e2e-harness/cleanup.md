@@ -7,6 +7,12 @@ fields in use can't be deleted, which is why it works in that order. It lists wh
 lease label starts with it (pool projects keep their own names, #3366), and those whose lease records that issue: a take that fails part-way leaves its lease on a project still named `amte2e-pool-NN`, and
 while that lease stays the processes it used can't be deleted (`VS1300700`).
 
+A process is deleted only when no project is on it and no leased pool project is on it. Otherwise it prints
+`kept process <org>/<name>: in use by <projects>` and leaves it for a later clean-up; that is not a leftover. Deleting a
+process that another run's project has just come off would leave that project's work items with a type Azure DevOps
+cannot find (`VS402805`), and fail the other run's proof (#3362). If Azure DevOps is unavailable during the clean-up, it
+stops with the one line and sends no delete again.
+
 It never deletes a project. A deleted project stays in the organisation's recycle bin for about 28 days and counts
 toward the 1,000-project limit all that time (hard delete is refused with `VS800076`), which is how the target org
 filled up (#3342). Projects come from the scratch project pool instead.
@@ -26,7 +32,10 @@ Each test org keeps a fixed set of projects named `amte2e-pool-NN`, on `amte2e-a
   holder and expiry; it never creates a project. A slot that fails part-way has its lease freed and the next slot is
   tried, at most three; if the lease cannot be freed, it is kept until it expires. A crashed run's project from before
   #3366, still under an old scenario name, is not taken: clean-up renames it back first. The switch is confirmed by the process and by the project offering
-  every work item type of that process.
+  every work item type of that process. Azure DevOps moves the work items in the background, after the project reports
+  its new process, so a take and a give-back also wait (up to about a minute) until every work item in the project,
+  leftovers included, reads with a type the process defines. A read that answers `VS402805` counts as not moved yet. If
+  they never move, it stops with one line naming the project and the types left, and the lease is kept.
 - **Give back.** `Remove-E2EProject <name or label>` clears the project, switches it back to `amte2e-agile` and deletes
   the lease last; it renames only a crashed run's project from before #3366 back to `amte2e-pool-NN`. If that fails part-way the lease is kept, so a half-cleared project
   is never handed out; the next take after the lease expires clears it first. The process switch is a background job:
@@ -53,12 +62,23 @@ Each test org keeps a fixed set of projects named `amte2e-pool-NN`, on `amte2e-a
   also deletes stray lease records and lease teams left by earlier harness versions, and
   `Test-E2EPool.ps1 -CheckLeaseStore` checks the store live, including two processes racing for one slot.
 - **Unavailable Azure DevOps.** Azure DevOps sometimes answers with an HTML page (a throttle or sign-in page) instead
-  of JSON, or with HTTP 429 or 503. A read that gets one waits 5, 15 and then 30 seconds and reads again, 4 tries in
-  all; JSON that comes back as text is still a good answer. A write is not sent again, since it may have been applied.
+  of JSON, or with HTTP 429 or 503. A read that gets one waits 15, 30, 60, 60 and then 60 seconds and reads again,
+  6 tries and about 3¾ minutes in all, so a short outage is ridden out; JSON that comes back as text is still a good answer. A write is not sent again, since it may have been applied.
   If it keeps happening, the run stops with one line naming the call and the organisation, and every lease is kept, so
   a later run can take it over once it expires. An unreadable reply is never read as an empty list or as "no lease".
   A proof stopped this way names the held projects first, one line per project and org (or says it could not list them),
   then gives the `Remove-E2EObjects.ps1 -Prefix amte2e-<item>-` line and the stop line (`Get-E2EPoolKeptReport`).
+- **Tokens.** Each scenario's run gets its own token (#3362): `proof.ps1` fetches one at the start of every scenario, and the
+  seed, the migration and the assert are separate processes that fetch their own; scenario scripts that send requests
+  themselves (git, a web page) use `Get-E2EAuthHeader`, never their own `az` call. `az` cannot be made to issue a new
+  token: `--resource` and every `--scope` spelling return its cached one until about 5 minutes before it expires. So
+  before every request a token with under 5 minutes left is fetched again, which is when `az` issues a new one, and no
+  run outlives its token, however long it takes; a proof needs no wait for a long-lived token before it starts.
+- **Another run's process change.** While another run switches one of its projects between processes in the same org,
+  the org's process metadata is briefly inconsistent, and a migration reading it can fail a work item with `VS402805`
+  naming that other run's process. When every work item a proof's migration failed failed only that way, and the
+  process named is not one of the scenario's own, the proof says so and runs the migration once more after a minute
+  (#3362); the tool skips what it already migrated. `VS402805` on the scenario's own process still fails it.
 - **Renamed projects.** REST answers to a renamed project before the work item store does, and the migration tool
   finds its project in the work item store. So a project is handed out only once a WIQL query naming it is accepted;
   until then Azure DevOps answers "not found in hierarchy", and the pool waits up to 2 minutes.

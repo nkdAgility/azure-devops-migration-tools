@@ -9,8 +9,7 @@ $tgtProject = $cfg.MigrationTools.Endpoints.Target.Project
 $repo = (Invoke-E2ERest "$tgtProject/_apis/git/repositories" -Org "nkdagility-adomt-target").value | Where-Object name -eq $tgtProject
 if (-not $repo) { throw "target repository $tgtProject not found" }
 if (-not (Test-Path (Join-Path $WorkDir "main"))) { throw "work directory $WorkDir from seed.ps1 not found" }
-if (-not $env:AMT_TEST_PAT) { $tok = az account get-access-token --resource 499b84ac-1321-427f-aa17-267ca6975798 --query accessToken -o tsv 2>$null; $hdr = "Authorization: Bearer $tok" }
-else { $hdr = "Authorization: Basic " + [Convert]::ToBase64String([Text.Encoding]::ASCII.GetBytes(":$($env:AMT_TEST_PAT)")) }
+$hdr = "Authorization: $(Get-E2EAuthHeader)"  # this run's own token (#3362)
 $env:GIT_CONFIG_COUNT = "1"; $env:GIT_CONFIG_KEY_0 = "http.extraHeader"; $env:GIT_CONFIG_VALUE_0 = $hdr
 Push-Location (Join-Path $WorkDir "main")
 try {
