@@ -89,6 +89,16 @@ Describe "Remove-E2EObjects.ps1" {
         @($out | Where-Object { $_ -like "kept pool project nkdagility-adomt-source/amte2e-3272-live: held by a live run*" }).Count | Should -Be 1
     }
 
+    It "gives back a pool project by the label in its lease, since it keeps its pool name (#3366)" {
+        Mock Get-E2EPoolProject { @(
+            [pscustomobject]@{ Org = "nkdagility-adomt-source"; Id = "p7"; Name = "amte2e-pool-07"; Slot = 7; Lease = [pscustomobject]@{ Token = "m|1|run"; Label = "amte2e-3272-p1-wicore-src"; Expires = [datetime]::UtcNow.AddHours(-1) }; State = "Expired" }
+            [pscustomobject]@{ Org = "nkdagility-adomt-source"; Id = "p8"; Name = "amte2e-pool-08"; Slot = 8; Lease = [pscustomobject]@{ Token = "m|1|run"; Label = "amte2e-3359-p1-wicore-src"; Expires = [datetime]::UtcNow.AddHours(-1) }; State = "Expired" }
+        ) }
+        & $script:Cleanup -Organisations "nkdagility-adomt-source" -Prefix "amte2e-3272-" | Out-Null
+        Should -Invoke Reset-E2EPoolProject -Times 1 -Exactly -ParameterFilter { $Name -eq "amte2e-pool-07" }
+        Should -Invoke Reset-E2EPoolProject -Times 0 -Exactly -ParameterFilter { $Name -eq "amte2e-pool-08" }
+    }
+
     It "gives back a failed take's lease on a project still named amte2e-pool-NN by its item, and no other item's (#3379)" {
         Mock Get-E2EPoolProject { @(
             [pscustomobject]@{ Org = "nkdagility-adomt-source"; Id = "p10"; Name = "amte2e-pool-10"; Slot = 10; Lease = [pscustomobject]@{ Token = "m|1|run"; Item = "3272"; Expires = [datetime]::UtcNow.AddHours(-1) }; State = "Orphaned" }

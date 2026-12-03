@@ -11,20 +11,20 @@ Import-Module (Join-Path $PSScriptRoot "..\..\E2ESeed.psm1") -Force
 $src = "nkdagility-adomt-source"; $tgt = "nkdagility-adomt-target"
 
 Set-E2EOrg $tgt
-$tp = New-E2EProject -Name "amte2e-git-tgt" -Process "amte2e-agile"
+$tp = New-E2EProject -Name "amte2e-git-tgt" -Process "amte2e-agile"; $GitTgt = $tp.name
 Set-E2EOrg $src
-$sp = New-E2EProject -Name "amte2e-git-src" -Process "amte2e-agile"
-$op = New-E2EProject -Name "amte2e-git-other" -Process "amte2e-agile"
+$sp = New-E2EProject -Name "amte2e-git-src" -Process "amte2e-agile"; $GitSrc = $sp.name
+$op = New-E2EProject -Name "amte2e-git-other" -Process "amte2e-agile"; $GitOther = $op.name
 
 function Get-Repo([string]$Org, [string]$Project, [string]$Name) {
     $r = (Invoke-E2ERest "$Project/_apis/git/repositories" -Org $Org).value | Where-Object name -eq $Name
     if (-not $r) { $pid_ = (Invoke-E2ERest "_apis/projects/$Project" -Org $Org).id; $r = Invoke-E2ERest "$Project/_apis/git/repositories" -Org $Org -Method POST -Body @{ name = $Name; project = @{ id = $pid_ } } }
     $r
 }
-$srcRepo = Get-Repo $src "amte2e-git-src" "amte2e-git-src"
-$otherRepo = Get-Repo $src "amte2e-git-other" "amte2e-shared"
-$tgtRepo = Get-Repo $tgt "amte2e-git-tgt" "amte2e-git-tgt"
-$tgtShared = Get-Repo $tgt "amte2e-git-tgt" "amte2e-shared"
+$srcRepo = Get-Repo $src $GitSrc $GitSrc
+$otherRepo = Get-Repo $src $GitOther "amte2e-shared"
+$tgtRepo = Get-Repo $tgt $GitTgt $GitTgt
+$tgtShared = Get-Repo $tgt $GitTgt "amte2e-shared"
 
 # git auth through environment config, so the token is never on a command line.
 if (-not $env:AMT_TEST_PAT) { $tok = az account get-access-token --resource 499b84ac-1321-427f-aa17-267ca6975798 --query accessToken -o tsv 2>$null; $hdr = "Authorization: Bearer $tok" }
@@ -61,9 +61,9 @@ $links = [ordered]@{
     s1other   = & $commitLink $op.id $otherRepo.id $s1
     malformed = "vstfs:///Git/Commit/$($sp.id)%2F%2F$c1"
     newformat = "vstfs:///Git/Commit/$($sp.id)/$($srcRepo.id)/$c1"   # ids, not names: not the #3070 format
-    newbyname = "vstfs:///Git/Commit/amte2e-git-src/amte2e-git-src/$c1" # #3070 format: projectName/repoName/commitId
+    newbyname = "vstfs:///Git/Commit/$GitSrc/$GitSrc/$c1" # #3070 format: projectName/repoName/commitId
 }
-$item = Set-E2EWorkItem "amte2e-git-src" "User Story" -Fields ([ordered]@{ "System.Title" = "git links item" })
+$item = Set-E2EWorkItem $GitSrc "User Story" -Fields ([ordered]@{ "System.Title" = "git links item" })
 $added = [ordered]@{}
 foreach ($k in $links.Keys) {
     try {

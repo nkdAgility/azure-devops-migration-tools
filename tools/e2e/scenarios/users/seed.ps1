@@ -12,9 +12,9 @@ Import-Module (Join-Path $PSScriptRoot "..\..\E2ESeed.psm1") -Force
 $ghost = "Ghost Person <ghost.person@example.invalid>"
 
 Set-E2EOrg nkdagility-adomt-target
-foreach ($t in $Tgt) { New-E2EProject -Name $t -Process "amte2e-agile" | Out-Null }
+$Tgt = @(foreach ($t in $Tgt) { (New-E2EProject -Name $t -Process "amte2e-agile").name })
 Set-E2EOrg nkdagility-adomt-source
-New-E2EProject -Name $Src -Process "amte2e-agile" | Out-Null
+$Src = (New-E2EProject -Name $Src -Process "amte2e-agile").name
 $me = (Invoke-E2ERest "_apis/connectionData" -ApiVersion "7.1-preview").authenticatedUser
 
 $u1 = Set-E2EWorkItem $Src "User Story" -Fields ([ordered]@{ "System.Title" = "users U1 ghost" })

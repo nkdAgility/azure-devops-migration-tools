@@ -6,7 +6,7 @@ param([switch]$Check, [switch]$AfterWorkItems)
 $ErrorActionPreference = "Stop"
 Import-Module (Join-Path $PSScriptRoot "..\..\E2EAzDo.psm1") -Force
 $tgtOrg = "nkdagility-adomt-target"
-Set-E2EOrg $tgtOrg
+Set-E2EOrg $tgtOrg; $tgtLabel = "amte2e-amt3241-tgt"; $tgt = (Resolve-E2EPoolName -Labels $tgtLabel -Org $tgtOrg)[$tgtLabel].Name  # pool projects keep their own names (#3366)
 $failures = [System.Collections.Generic.List[string]]::new()
 function Expect([bool]$Condition, [string]$What) { if (-not $Condition) { $failures.Add($What) } }
 
@@ -51,7 +51,7 @@ if ($procId) {
     Expect ((@($witFields) | Where-Object referenceName -eq "Custom.amte2e3241Colour").defaultValue -eq "Green") "User Story Colour default should be Green"
 }
 
-$ids = try { (Invoke-E2ERest "amte2e-amt3241-tgt/_apis/wit/wiql" -Org $tgtOrg -Method POST -Body @{ query = "SELECT [System.Id] FROM WorkItems WHERE [System.TeamProject] = 'amte2e-amt3241-tgt'" }).workItems.id } catch { Write-Warning "target project amte2e-amt3241-tgt not created yet"; @() }
+$ids = try { (Invoke-E2ERest "$tgt/_apis/wit/wiql" -Org $tgtOrg -Method POST -Body @{ query = "SELECT [System.Id] FROM WorkItems WHERE [System.TeamProject] = '$tgt'" }).workItems.id } catch { Write-Warning "target project amte2e-amt3241-tgt not created yet"; @() }
 $story = $null
 foreach ($id in $ids) {
     $wi = Invoke-E2ERest "_apis/wit/workitems/$id" -Org $tgtOrg

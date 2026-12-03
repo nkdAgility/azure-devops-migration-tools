@@ -27,13 +27,13 @@ function New-PicklistField([string]$Name, [string]$Type, [string[]]$Items, [bool
 
 if ($TargetProject) {
     Set-E2EOrg $tgtOrg
-    New-E2EProject -Name $tgt -Process $targetProcess -Org $tgtOrg | Out-Null
+    $tgt = (New-E2EProject -Name $tgt -Process $targetProcess -Org $tgtOrg).name
     "created target project $tgt on $targetProcess"
     return
 }
 
 Set-E2EOrg $tgtOrg
-New-E2EProject -Name $tgt0 -Process "amte2e-agile" -Org $tgtOrg | Out-Null
+$tgt0 = (New-E2EProject -Name $tgt0 -Process "amte2e-agile" -Org $tgtOrg).name
 if (Get-E2EProcessId $targetProcess $tgtOrg) { throw "Process $targetProcess already exists in $tgtOrg; remove it first." }
 New-E2EField "amte2e3241AsText" -Org $tgtOrg | Out-Null
 New-PicklistField "amte2e3241Diff" "String" @("One", "Four") $false $tgtOrg | Out-Null
@@ -59,7 +59,7 @@ foreach ($k in $fields.Keys) {
     $has = (Invoke-E2ERest "_apis/work/processes/$procId/workitemtypes/$wit/fields" -Org $srcOrg).value | Where-Object referenceName -eq $fields[$k]
     if (-not $has) { Invoke-E2ERest "_apis/work/processes/$procId/workitemtypes/$wit/fields" -Org $srcOrg -Method POST -Body $body | Out-Null }
 }
-New-E2EProject -Name $src -Process $process -Org $srcOrg | Out-Null
+$src = (New-E2EProject -Name $src -Process $process -Org $srcOrg).name
 $wi = Set-E2EWorkItem -Project $src -Type "User Story" -Org $srcOrg -Fields ([ordered]@{
     "System.Title" = "amt3241 picklist story"
     $fields.Colour = "Blue"; $fields.Points = 5; $fields.Tag = "Gamma"; $fields.AsText = "High"; $fields.Diff = "Three"

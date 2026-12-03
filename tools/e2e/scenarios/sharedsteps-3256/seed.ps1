@@ -12,10 +12,10 @@ Set-E2EOrg nkdagility-adomt-target
 # Each project is recorded before it is claimed: New-E2EProject can throw after the claim (while it waits for the
 # classification nodes), and releasing a project this run never claimed is a no-op or refused by the lease check.
 $Progress.Target = $true
-New-E2EProject -Name $Tgt -Process $Process | Out-Null
+$Tgt = (New-E2EProject -Name $Tgt -Process $Process).name
 Set-E2EOrg nkdagility-adomt-source
 $Progress.Source = $true
-New-E2EProject -Name $Src -Process $Process | Out-Null
+$Src = (New-E2EProject -Name $Src -Process $Process).name
 
 $ssSteps = '<steps id="0" last="2"><step id="2" type="ActionStep"><parameterizedString isformatted="true">open @app</parameterizedString><parameterizedString isformatted="true">app opens</parameterizedString><description/></step></steps>'
 $ss = Set-E2EWorkItem $Src "Shared Steps" -Fields ([ordered]@{ "System.Title" = "ss shared steps"; "Microsoft.VSTS.TCM.Steps" = $ssSteps })
