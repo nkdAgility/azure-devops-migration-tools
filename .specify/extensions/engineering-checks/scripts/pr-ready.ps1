@@ -3,7 +3,8 @@
 #   1. the working tree is clean (nothing uncommitted or untracked);
 #   2. the branch has a remote branch and matches it (nothing unpushed, nothing to pull);
 #   3. the shared copies under .specify/extensions/ match their source (nkda-speckit's extensions/);
-#   4. done-checks.ps1 passes.
+#   4. the PR's required CI checks have passed. No local proof runs here: the live end-to-end proof is the merge
+#      queue's required check on the combined result.
 # The source is NKDA_SPECKIT_SOURCE, or `sharedSource` in .specify/memory/workflow.json, relative to the
 # repo's main checkout. In the source repo itself there are no copies to compare.
 param([int]$Number)
@@ -98,7 +99,7 @@ if (Test-Path .specify/items/current.json) {
 $temp = @(git ls-files -- .specify/bugs .specify/assessments .specify/reviews .specify/wkr 2>$null)
 if ($temp) { $fail.Add("temporary workflow files are tracked on this branch: $($temp -join ', '). Fold what matters into the item's record or the docs, then remove them (git rm) in this pull request") }
 
-# Ready means Output Done: the item is in In review, or its move there passes (real-system checks included).
+# Ready means the item is in In review, or its move there passes.
 if (-not $fail.Count -and (Test-Path .specify/items/current.json) -and -not (Test-Path 'extensions/engineering-checks/extension.yml')) {
     $rid = (Get-Content .specify/items/current.json -Raw | ConvertFrom-Json).number
     # An item already in In review or past it (Validating, Delivering) has met that gate: only an earlier one is checked.
@@ -111,10 +112,11 @@ if (-not $fail.Count -and (Test-Path .specify/items/current.json) -and -not (Tes
     if (-not $past) { $chk = pwsh -NoProfile -File (Join-Path $PSScriptRoot 'move-state.ps1') -Id $rid -To 'In review' -Reason 'pr-ready check' -WhatIf
     if ($LASTEXITCODE -ne 0) { $fail.Add("#$rid does not meet the policies for In review yet: $(($chk | Select-Object -Skip 1) -join ' ')") } }
 }
-if (-not $fail.Count) {
-    $done =@('.specify/extensions/engineering-checks/scripts/done-checks.ps1', 'extensions/engineering-checks/scripts/done-checks.ps1') | Where-Object { Test-Path $_ } | Select-Object -First 1
-    if (-not $done) { $fail.Add('done-checks.ps1 was not found') }
-    else { pwsh -NoProfile -File $done; if ($LASTEXITCODE -ne 0) { $fail.Add('done-checks.ps1 failed') } }
+if (-not $fail.Count -and $pr) {
+    # The PR's own CI must have passed (failing or still running both stop it). The live end-to-end proof is the
+    # merge queue's required check on the combined result, never a local run (the operator, 2026-12-03).
+    $ci = gh pr checks $pr.number --required 2>&1
+    if ($LASTEXITCODE -ne 0) { $fail.Add("the pull request's required CI checks have not passed: $(($ci | Select-Object -First 5) -join '; ')") }
 }
 
 if ($fail.Count) { $fail | ForEach-Object { Write-Error "not ready: $_" -ErrorAction Continue }; exit 1 }
