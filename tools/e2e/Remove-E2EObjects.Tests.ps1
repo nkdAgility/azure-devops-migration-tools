@@ -125,6 +125,21 @@ Describe "Remove-E2EObjects.ps1" {
         Should -Invoke Reset-E2EPoolProject -Times 1 -Exactly -ParameterFilter { $Name -eq "amt3278-src" -and $StaleOnly }
     }
 
+    It "keeps a pool project whose run is still exiting on this machine, and the process it uses (#3359)" {
+        Mock Get-E2EPoolProject { @(
+            [pscustomobject]@{ Org = "nkdagility-adomt-source"; Id = "p5"; Name = "amte2e-3272-src"; Slot = 5; Lease = [pscustomobject]@{ Machine = [Environment]::MachineName; Pid = "4242"; Token = "x|4242|run"; Expires = [datetime]::UtcNow.AddHours(1) }; State = "Held" }
+        ) }
+        Mock Get-E2EProjectProcessId { "proc-in-use" }
+        Mock Get-E2EProcesses { @(
+            [pscustomobject]@{ name = "amte2e-3272-proc"; typeId = "proc-in-use" }
+            [pscustomobject]@{ name = "amte2e-3272-free"; typeId = "proc-free" }
+        ) }
+        $out = & $script:Cleanup -Organisations "nkdagility-adomt-source" -Prefix "amte2e-3272-"
+        Should -Invoke Reset-E2EPoolProject -Times 0 -Exactly
+        $out | Should -Contain "kept pool project nkdagility-adomt-source/amte2e-3272-src: its run (pid 4242) is still running here; run the clean-up again once it has exited"
+        Should -Invoke Remove-E2EProcess -Times 0 -Exactly -ParameterFilter { $Name -eq "amte2e-3272-proc" }
+        Should -Invoke Remove-E2EProcess -Times 1 -Exactly -ParameterFilter { $Name -eq "amte2e-3272-free" }
+    }
     It "keeps a project a run claimed between the listing and the reset" {
         Mock Reset-E2EPoolProject { throw "Project nkdagility-adomt-source/amte2e-3272-src is held by a live run (m|9|new) until later; kept." }
         $out = & $script:Cleanup -Organisations "nkdagility-adomt-source" -Prefix "amte2e-3272-"

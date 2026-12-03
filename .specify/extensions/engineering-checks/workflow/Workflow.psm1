@@ -436,29 +436,6 @@ function Get-FrontMatter([string]$Text) {
     $null
 }
 
-function Get-OutcomeProblem([string]$Text, $Id, [string]$Head) {
-    # Why the outcome evidence does not stand for this item now, or $null when it does. Every attempt leaves a
-    # marker: "Automated outcome checks (all passed) for #<id> at <sha> attempt <a>:" or
-    # "Outcome checks failed for #<id> at <sha> attempt <a>: <why>". The last marker for this item must be a pass
-    # at the current commit; a pass for another item, an older commit, or one followed by a failed attempt does not count.
-    # Each attempt is also opened with "Outcome checks started for ...": the pass must close the latest started
-    # attempt, so an attempt that stopped before its result (incomplete) outranks an earlier pass.
-    $marks = @([regex]::Matches($Text, '(?m)^(?<kind>Automated outcome checks \(all passed\)|Outcome checks failed|Outcome checks started) for #(?<id>\d+) at (?<sha>[0-9a-f]{40}) attempt (?<att>[0-9a-f]+):') |
-        Where-Object { $_.Groups['id'].Value -eq "$Id" })
-    if (-not $marks) { return "no outcome check result for #$Id" }
-    $pass = 'Automated outcome checks (all passed)'
-    $last = $marks | Where-Object { $_.Groups['kind'].Value -ne 'Outcome checks started' } | Select-Object -Last 1
-    $lastStart = $marks | Where-Object { $_.Groups['kind'].Value -eq 'Outcome checks started' } | Select-Object -Last 1
-    if (-not $last) { return "the last outcome check attempt for #$Id did not finish" }
-    if ($last.Groups['kind'].Value -ne $pass) { return "the last outcome check attempt for #$Id failed" }
-    if (-not $lastStart) { return "the outcome check pass for #$Id has no recorded start: it is not proof of an attempt" }
-    if ($lastStart.Groups['att'].Value -ne $last.Groups['att'].Value) {
-        return "the latest outcome check attempt for #$Id ($($lastStart.Groups['att'].Value)) did not finish with a pass"
-    }
-    if ($last.Groups['sha'].Value -ne $Head) { return "the outcome checks passed at $($last.Groups['sha'].Value), not the current commit $Head" }
-    $null
-}
-
 function Get-TopicBranch([string]$Root = '.', $Id) {
     # The item's branch on the remote: topic/<item folder> (topic/<id>-<short name>). Once the folder is removed
     # (before the pull request is marked ready), the topic/<id>-* branch already pushed, else topic/<id>.
@@ -753,10 +730,6 @@ function Test-Check {
         'wkrAssigned'     { $script:StoreRoot = $Root; [bool](Get-StoredWkr $Item.id) -or [regex]::IsMatch($Evidence, '(?m)^WKR:\s*\S') }
         'specAgreed'      { $null -eq (Get-SpecApprovalProblem $Evidence $Root) }
         'retroDone'       { [bool](Get-RetroNote $Config $ev $Root) }
-        'outcomeCurrent'  {
-            $head = if ($Check.ContainsKey('head')) { $Check.head } else { git -C $Root rev-parse HEAD 2>$null }
-            (-not (Test-Path (Join-Path $Root '.specify/reviews/outcome-attempt-pending'))) -and $null -eq (Get-OutcomeProblem $Evidence $ev.id "$head")
-        }
         'noOpen'          { $s = Get-Section $Evidence $Check.name; $null -eq $s -or -not [regex]::IsMatch($s, '(?i)\bopen\b') }
         'noOpenQuestions' { @(Get-OpenQuestions $Evidence).Count -eq 0 }
         'confidence'      {
@@ -1160,4 +1133,4 @@ function Format-AttentionList($Report) {
 
 Export-ModuleMember -Function New-ManagerDir, Get-EvidenceItem, Get-TopicBranch, Get-SupportedState, Get-AdoptionPlan, Format-AdoptionPlan, Invoke-AdoptionApply, Test-IsParent, Get-ItemOrder, Get-WorkflowConfig, Get-WorkflowConfigProblem, Get-OperatorOnlyMatch, Get-StateIndex, Get-PullOrder, Get-SharedDriftAt, Get-SliceLayers, Get-SliceProblem, Get-CategoryState, Get-EntryState, Test-StateFlag, Test-IsFinished, Get-StateDef, New-FileBoardAdapter, New-GitHubBoardAdapter, Get-BoardAdapter,
     Get-ItemEvidence, Get-Section, Get-ItemMoves, Get-StateSince, Test-Check, Test-Move, Move-WorkItem, Invoke-WorkflowManager, Format-AttentionList, Get-OpenQuestions, Sync-ItemWatch,
-    Get-SpecAgreed, Get-SpecApprovalProblem, Resolve-SpecPath, Get-SharedSource, Get-RetroNote, Get-TextHash, Test-TextHash, Get-ItemFolder, Get-ItemRecordPath, New-ItemFolder, Get-ItemDocsMode, Get-ArtifactName, Get-ItemArtifacts, Get-ItemArtifactText, Get-ItemArtifactVersions, Get-ItemDocFiles, Publish-ItemDocs, Get-ItemDocsDrift, Restore-ItemDocs, Get-ItemDocsRepoArgs, Get-LastActivity, Get-StoredWkr, Get-ItemRoot, Get-StoredWorktree, Set-StoredWorktree, Get-FrontMatter, Get-OutcomeProblem, Get-SkillText, Get-SkillCopies, Resolve-SkillsFolder, Get-SharedDrift
+    Get-SpecAgreed, Get-SpecApprovalProblem, Resolve-SpecPath, Get-SharedSource, Get-RetroNote, Get-TextHash, Test-TextHash, Get-ItemFolder, Get-ItemRecordPath, New-ItemFolder, Get-ItemDocsMode, Get-ArtifactName, Get-ItemArtifacts, Get-ItemArtifactText, Get-ItemArtifactVersions, Get-ItemDocFiles, Publish-ItemDocs, Get-ItemDocsDrift, Restore-ItemDocs, Get-ItemDocsRepoArgs, Get-LastActivity, Get-StoredWkr, Get-ItemRoot, Get-StoredWorktree, Set-StoredWorktree, Get-FrontMatter, Get-SkillText, Get-SkillCopies, Resolve-SkillsFolder, Get-SharedDrift

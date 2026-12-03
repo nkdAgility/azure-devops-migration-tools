@@ -51,8 +51,12 @@ namespace MigrationTools.Tools
             {
                 throw new ArgumentNullException(nameof(processor));
             }
-            ((TfsWorkItemMigrationClient)processor.Target.WorkItems).Store?.RefreshCache(true);
-
+            // Not RefreshCache(true): a forced refresh downloads all the metadata again even when nothing changed (#3408).
+            var store = ((TfsWorkItemMigrationClient)processor.Target.WorkItems).Store;
+            if (store != null)
+            {
+                ObjectModelStepGuard.Run("Work item store refresh", processor.Target.Options.Collection?.ToString(), () => store.RefreshCache());
+            }
         }
 
         public List<RevisionItem> GetRevisionsToMigrate(List<RevisionItem> sourceRevisions, List<RevisionItem> targetRevisions)

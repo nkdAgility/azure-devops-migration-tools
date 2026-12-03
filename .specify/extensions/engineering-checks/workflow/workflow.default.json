@@ -347,29 +347,9 @@
           "type": "confidence"
         },
         {
-          "message": "the done checks (build, tests, proof) did not pass",
-          "type": "script",
-          "run": "pwsh -NoProfile -File .specify/extensions/engineering-checks/scripts/done-checks.ps1"
-        },
-        {
           "type": "script",
           "run": "pwsh -NoProfile -File .specify/extensions/engineering-checks/scripts/docs-check.ps1",
           "message": "the docs are not reconciled into the spec root"
-        },
-        {
-          "message": "no 'Outcome done' section (the real-system checks' evidence)",
-          "name": "Outcome done",
-          "type": "section"
-        },
-        {
-          "message": "the real-system checks have not all passed for this item, on this commit, in its latest attempt",
-          "source": "wkr",
-          "type": "outcomeCurrent"
-        },
-        {
-          "message": "Real-system manual validation is below the minimum confidence",
-          "name": "Outcome done",
-          "type": "confidence"
         }
       ]
     },

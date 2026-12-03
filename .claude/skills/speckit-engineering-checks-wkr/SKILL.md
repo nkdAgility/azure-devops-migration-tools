@@ -91,6 +91,10 @@ When your item is a parent, you own the parent and every item under it. Once the
 
 Once the pull request has merged, run `retro`: it writes your transcript and has a blind reviewer analyse your turns against the Definition of Workflow, for deviations, constraints, Martin's corrections and changes needed. The item cannot be Closed until the note exists.
 
+## Status
+
+When the operator asks for status, show one card for yourself in the same format as the manager's status (`manager.md`, Status): your WKR id, your system, and a one-line summary of your items. Under it, one row per item: the issue number, a plain title, how long it has been open, its state as read from the board, how long it has been in that state, and where it stands (the next step, or what it waits on). For a parent, show its row, then each child indented with its own state and where it stands. Then your open PRs, one row each. Read every state from the board, never from memory. Draw it as a visual card in the chat with the same state colours, never as text, a list or a table.
+
 ## Report
 
 When the item moves, is blocked or needs Martin, report to the manager in one or two lines. When the manager checks in, answer all three from your transcript and the item's evidence, not from memory. Name every rule you broke, including one you have since put right. Watch your item with `watch.ps1 -Id <id>` and act on what it reports. After your session is compacted, re-read this and your item's record before the next step.
