@@ -20,6 +20,12 @@ if ($Gate -eq 'outcome') {
     # The report itself must be a pass for this item at this commit (an earlier pass on the WKR cannot stand in
     # for a report about another item), and it must close the latest attempt recorded on the WKR.
     $own = [regex]::Match($r, '(?m)^Automated outcome checks \(all passed\) for #(\d+) at ([0-9a-f]{40}) attempt [0-9a-f]+:')
+    # A pass on an earlier commit still stands when everything changed since is a sync of nkda-speckit's process files
+    # (.specify/, .claude/ and the generated speckit skills), never the product (the operator, 2026-12-03).
+    if ($own.Success -and $own.Groups[2].Value -ne $head) {
+        $changed = @(git diff --name-only "$($own.Groups[2].Value)" $head 2>$null)
+        if ($LASTEXITCODE -eq 0 -and -not @($changed | Where-Object { $_ -notmatch '^(\.specify/|\.claude/)|/skills/speckit-[^/]+/' })) { $head = $own.Groups[2].Value }
+    }
     $problem = if (-not $own.Success) { "$report is not a pass report" }
         elseif ($own.Groups[1].Value -ne "$id") { "$report is for #$($own.Groups[1].Value), not #$id" }
         elseif ($own.Groups[2].Value -ne $head) { "$report is for $($own.Groups[2].Value), not the current commit $head" }
