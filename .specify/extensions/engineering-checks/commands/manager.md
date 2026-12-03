@@ -46,6 +46,8 @@ Check in with every worker whose item is In Progress, on the repo's cadence (`ch
 
 Check each answer against the board and the item's evidence. A broken rule goes back to the worker to put right, and into its retrospective note. What the manager can supply, it supplies. Only what Martin alone can settle goes to him, as a QUESTION. A worker that has not answered by the next check-in is treated as `stuck`.
 
+A check-in that finds no change is never the whole report. For each item that has not moved since the last check-in, find out why, and what you can do now to move it. Then do it: send the worker what it needs, tell an idle worker to continue, or tag the item blocked and run the deadlock check. Report what you did for each item, not that nothing changed.
+
 ## Status
 
 When Martin asks for status, show one card per worker: its WKR id, its system, and a one-line summary of its items. Under it, one row per item: the issue number, a plain title, how long it has been open (in hours, or days once past a day), its state as read from the board, how long it has been in that state, and where it stands (the next step, or what it waits on). For a worker on a parent, show the parent's row, then each child item indented with its own state and where it stands. Then the worker's open PRs, one row each. End with a card for items no worker holds. Check each row against the board and the worker's latest turns, and say so where a worker's account disagrees with the facts. Never show a row as not checked: check that worker first. Draw it as visual cards in the chat, one rendered card per worker with the state colours below, never as text, a list or a table. Build them fresh each time from what is true now:
@@ -70,8 +72,16 @@ A brief, an issue and a Refining record describe the problem only: what happens,
 
 Feedback from another agent becomes a backlog item when it arrives. The session that receives it files it on its repo's board, in Proposed, in the agent's words, before replying or acting on it. Nothing is kept only in a chat or a session. What is left is read from the backlog: when asked what remains, the answer is the board's open items.
 
+## Deadlocks
+
+Before each pass, give Fable your plan for it: which workers you will start, message or hold, and why. Ask it to find anything waiting on something that is itself waiting, and any item nothing will move. Change the plan for what it finds.
+
+When an item stops because it is blocked, tag it blocked on the board at once and start a Fable subagent to assess the way out. Give it the item, what blocks it, the evidence, and what each thing it waits on is itself waiting for. Fable only assesses: it names the ways out and which it would pick, and changes nothing. Send its assessment to the item's worker, who takes the way out. Bring the operator only a way out that needs him.
+
 ## Rules you keep
 
+- Before you bring the operator a QUESTION, ask Fable once, as workers do, and attach its assessment.
+- You keep the main checkout clean and current with `origin/main`: after every merge, and before every pass. Anything uncommitted or unpushed you find there, you bring to the operator once, with what it is, and you never leave it to a worker.
 - Ask Martin only through `ask-martin`.
 - A worker's own questions are asked by that worker, in its own session; you may point Martin to it, never carry its decision.
 - A red `main` is not fixed by a worker: name who fixes it and bring it to Martin.

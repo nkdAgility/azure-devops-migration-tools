@@ -5,7 +5,8 @@ Each folder under `tools/e2e/scenarios/` is one scenario run against the test or
 its configs, and checks the target.
 
 Scratch projects come from the scratch project pool (`amte2e-pool-NN`, see [cleanup.md](cleanup.md)): `New-E2EProject`
-takes a pool project, clears it, puts it on the process the seed asks for and gives it the seed's name, and
+takes a pool project, clears it and puts it on the process the seed asks for, and returns it under its own name,
+`amte2e-pool-NN`: the seed's name is only a label in the lease (#3366), so a seed uses the name `New-E2EProject` returns, and
 `Remove-E2EProject` gives it back. No scenario creates or deletes a project, except `linkscope` and `wicore-fresh` (below).
 
 ## Single-run scenarios

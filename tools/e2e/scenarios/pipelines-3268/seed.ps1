@@ -49,10 +49,10 @@ function New-ReleaseWithArtifact([string]$Name, $Build, $Project, $QueueId) {
 }
 
 Set-E2EOrg nkdagility-adomt-target
-New-E2EProject -Name $Tgt -Process $Process | Out-Null
+$Tgt = (New-E2EProject -Name $Tgt -Process $Process).name
 Initialize-Repo nkdagility-adomt-target $Tgt | Out-Null
 Set-E2EOrg nkdagility-adomt-source
-$proj = New-E2EProject -Name $Src -Process $Process
+$proj = New-E2EProject -Name $Src -Process $Process; $Src = $proj.name
 $repo = Initialize-Repo nkdagility-adomt-source $Src
 $queue = (Invoke-E2ERest "$Src/_apis/distributedtask/queues?queueName=Azure%20Pipelines" -ApiVersion "7.1-preview.1").value | Select-Object -First 1
 

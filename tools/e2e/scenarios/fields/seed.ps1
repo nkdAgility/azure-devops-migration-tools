@@ -13,7 +13,7 @@ Import-Module (Join-Path $PSScriptRoot "..\..\E2ESeed.psm1") -Force
 $org = "nkdagility-adomt-source"
 
 Set-E2EOrg "nkdagility-adomt-target"
-New-E2EProject -Name "amte2e-fields-tgt" -Process "amte2e-agile" | Out-Null
+$FieldsTgt = (New-E2EProject -Name "amte2e-fields-tgt" -Process "amte2e-agile").name
 
 Set-E2EOrg $org
 $legacyRef = New-E2EField "amte2e3227Legacy" -Org $org
@@ -22,16 +22,16 @@ $oldProc = New-E2EBaseProcess -Name "amte2e-fields-old" -Org $org
 Add-E2EFieldToWit $oldProc "User Story" $legacyRef
 $srcProc = New-E2EBaseProcess -Name "amte2e-fields-srcproc" -Org $org
 Add-E2EFieldToWit $srcProc "Issue" $issueRef
-New-E2EProject -Name "amte2e-fields-old" -Process "amte2e-fields-old" | Out-Null
-New-E2EProject -Name "amte2e-fields-src" -Process "amte2e-fields-srcproc" | Out-Null
+$FieldsOld = (New-E2EProject -Name "amte2e-fields-old" -Process "amte2e-fields-old").name
+$FieldsSrc = (New-E2EProject -Name "amte2e-fields-src" -Process "amte2e-fields-srcproc").name
 
-$legacy = Set-E2EWorkItem "amte2e-fields-old" "User Story" -Fields ([ordered]@{ "System.Title" = "fields legacy (moved)"; $legacyRef = "legacy-value" })
+$legacy = Set-E2EWorkItem $FieldsOld "User Story" -Fields ([ordered]@{ "System.Title" = "fields legacy (moved)"; $legacyRef = "legacy-value" })
 Set-E2EWorkItem -Id $legacy.id -Fields ([ordered]@{ "System.History" = "edited in old project" }) | Out-Null
-Set-E2EWorkItem -Id $legacy.id -Fields ([ordered]@{ "System.TeamProject" = "amte2e-fields-src"; "System.AreaPath" = "amte2e-fields-src"; "System.IterationPath" = "amte2e-fields-src" }) | Out-Null
+Set-E2EWorkItem -Id $legacy.id -Fields ([ordered]@{ "System.TeamProject" = $FieldsSrc; "System.AreaPath" = $FieldsSrc; "System.IterationPath" = $FieldsSrc }) | Out-Null
 Set-E2EWorkItem -Id $legacy.id -Fields ([ordered]@{ "System.History" = "edited after move" }) | Out-Null
 
-$issue = Set-E2EWorkItem "amte2e-fields-src" "Issue" -Fields ([ordered]@{ "System.Title" = "fields issue"; $issueRef = "issue-value" })
-$reflect = Set-E2EWorkItem "amte2e-fields-src" "Task" -Fields ([ordered]@{ "System.Title" = "fields reflect (single revision)" })
+$issue = Set-E2EWorkItem $FieldsSrc "Issue" -Fields ([ordered]@{ "System.Title" = "fields issue"; $issueRef = "issue-value" })
+$reflect = Set-E2EWorkItem $FieldsSrc "Task" -Fields ([ordered]@{ "System.Title" = "fields reflect (single revision)" })
 
 Save-E2EState $PSScriptRoot @{ legacy = $legacy.id; issue = $issue.id; reflect = $reflect.id; legacyRef = $legacyRef; issueRef = $issueRef }
 "seeded fields: legacy $($legacy.id) ($legacyRef), issue $($issue.id) ($issueRef), reflect $($reflect.id)"

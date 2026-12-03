@@ -180,7 +180,8 @@ function Remove-E2EProcess([string]$Name, [string]$Org = $script:DefaultOrg) {
 
 # Projects come from the scratch project pool (E2EPool.ps1, #3342): deleted projects count toward the org's
 # 1,000-project limit for about 28 days, so the harness never creates or deletes one. New-E2EProject takes a free
-# pool project, clears it, puts it on $Process and renames it $Name; Remove-E2EProject gives it back.
+# pool project for label $Name, clears it and puts it on $Process, and returns it under its own name, amte2e-pool-NN:
+# it is never renamed (#3366), so callers use the returned .name. Remove-E2EProject gives it back.
 . (Join-Path $PSScriptRoot "E2EPool.ps1")
 
 function New-E2EProject {
@@ -188,19 +189,16 @@ function New-E2EProject {
     # The pool's projects all derive from Agile; plain "Agile" (the old default) means the shared amte2e-agile.
     if ($Process -eq "Agile") { $Process = "amte2e-agile" }
     $p = Request-E2EPoolProject -Name $Name -Process $Process -Org $Org
-    # Classification nodes can lag a rename; wait until the project answers by its new name.
+    # The same checks as before #3366, on the project's own name: it answers by name, and WIQL accepts it.
     for ($i = 0; ; $i++) {
-        try { Invoke-E2ERest "$Name/_apis/wit/classificationnodes" -Org $Org | Out-Null; break }
+        try { Invoke-E2ERest "$($p.name)/_apis/wit/classificationnodes" -Org $Org | Out-Null; break }
         catch { Assert-E2EAvailable $_; if ($i -ge 19) { throw }; Start-Sleep -Seconds 3 }
     }
-    Wait-E2EProjectInHierarchy $Name $Org
+    Wait-E2EProjectInHierarchy $p.name $Org
     $p
 }
 
-# The migration tool finds its project by name in the work item store (TfsWorkItemMigrationClient: Store.Projects),
-# which can still list the old name for a while after REST answers to the new one (#3351: "The configured project
-# does not exist in the collection"). A WIQL query naming the project is checked against that same hierarchy, so the
-# project is ready for a migration once such a query is accepted ("not found in hierarchy" until then).
+# A WIQL query naming the project must be accepted ("not found in hierarchy" until then), as before #3366.
 function Wait-E2EProjectInHierarchy([string]$Name, [string]$Org, [int]$Tries = 40, [int]$WaitSeconds = 3) {
     for ($i = 1; ; $i++) {
         try {
@@ -209,7 +207,7 @@ function Wait-E2EProjectInHierarchy([string]$Name, [string]$Org, [int]$Tries = 4
         }
         catch {
             Assert-E2EAvailable $_
-            if ($i -ge $Tries) { throw "Project $Org/$Name answers by its new name, but the work item store still did not know it after $($Tries * $WaitSeconds) seconds, so a migration would not find it." }
+            if ($i -ge $Tries) { throw "Project $Org/$Name answers by its name, but the work item store still did not know it after $($Tries * $WaitSeconds) seconds, so a migration would not find it." }
             Start-Sleep -Seconds $WaitSeconds
         }
     }

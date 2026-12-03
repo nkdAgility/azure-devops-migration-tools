@@ -9,11 +9,11 @@ $b = (Get-Content (Join-Path $PSScriptRoot "config-b.json") -Raw | ConvertFrom-J
 Import-Module (Join-Path $PSScriptRoot "..\..\E2EAzDo.psm1") -Force
 Import-Module (Join-Path $PSScriptRoot "..\..\E2ESeed.psm1") -Force
 Set-E2EOrg nkdagility-adomt-target
-New-E2EProject -Name $a.Target.Project -Process $Process | Out-Null
-New-E2EProject -Name $b.Target.Project -Process $Process | Out-Null
+$a = (New-E2EProject -Name $a.Target.Project -Process $Process).name
+$b = (New-E2EProject -Name $b.Target.Project -Process $Process).name
 Set-E2EOrg nkdagility-adomt-source
-New-E2EProject -Name $a.Source.Project -Process $Process | Out-Null
-New-E2EProject -Name $b.Source.Project -Process $Process | Out-Null
+$a = (New-E2EProject -Name $a.Source.Project -Process $Process).name
+$b = (New-E2EProject -Name $b.Source.Project -Process $Process).name
 $bf = Set-E2EWorkItem $b.Source.Project "Feature" -Fields ([ordered]@{ "System.Title" = "xp3299 BF" })
 $b1 = Set-E2EWorkItem $b.Source.Project "User Story" -Fields ([ordered]@{ "System.Title" = "xp3299 B1" })
 $a1 = Set-E2EWorkItem $a.Source.Project "User Story" -Fields ([ordered]@{ "System.Title" = "xp3299 A1" }) -Ops @(Add-E2ELinkOp "System.LinkTypes.Related" $b1.id "to B1")
