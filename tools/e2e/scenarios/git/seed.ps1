@@ -27,8 +27,7 @@ $tgtRepo = Get-Repo $tgt $GitTgt $GitTgt
 $tgtShared = Get-Repo $tgt $GitTgt "amte2e-shared"
 
 # git auth through environment config, so the token is never on a command line.
-if (-not $env:AMT_TEST_PAT) { $tok = az account get-access-token --resource 499b84ac-1321-427f-aa17-267ca6975798 --query accessToken -o tsv 2>$null; $hdr = "Authorization: Bearer $tok" }
-else { $hdr = "Authorization: Basic " + [Convert]::ToBase64String([Text.Encoding]::ASCII.GetBytes(":$($env:AMT_TEST_PAT)")) }
+$hdr = "Authorization: $(Get-E2EAuthHeader)"  # this run's own token (#3362)
 $env:GIT_CONFIG_COUNT = "1"; $env:GIT_CONFIG_KEY_0 = "http.extraHeader"; $env:GIT_CONFIG_VALUE_0 = $hdr
 $env:GIT_AUTHOR_NAME = "amte2e"; $env:GIT_AUTHOR_EMAIL = "amte2e@example.invalid"; $env:GIT_COMMITTER_NAME = "amte2e"; $env:GIT_COMMITTER_EMAIL = "amte2e@example.invalid"
 $env:GIT_AUTHOR_DATE = "2026-10-01T10:00:00Z"; $env:GIT_COMMITTER_DATE = "2026-10-01T10:00:00Z"

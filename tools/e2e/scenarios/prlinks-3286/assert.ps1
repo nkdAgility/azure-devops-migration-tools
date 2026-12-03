@@ -29,7 +29,7 @@ else {
     $r += New-E2EResult "exactly one hyperlink to the source pull request" ($prHyperlinks.Count -eq 1) "$($prHyperlinks.Count) x $($s.prWebUrl)"
     $comment = $prHyperlinks | Select-Object -First 1 | ForEach-Object { $_.attributes.comment }
     $r += New-E2EResult "hyperlink comment names the pull request" ($comment -eq "Pull request $($s.prId): $($s.prTitle)") "comment '$comment'"
-    $web = try { (Invoke-WebRequest $s.prWebUrl -Headers @{ Authorization = "Bearer $(az account get-access-token --resource 499b84ac-1321-427f-aa17-267ca6975798 --query accessToken -o tsv 2>$null)" } -MaximumRedirection 0 -SkipHttpErrorCheck).StatusCode } catch { 0 }
+    $web = try { (Invoke-WebRequest $s.prWebUrl -Headers @{ Authorization = (Get-E2EAuthHeader) } -MaximumRedirection 0 -SkipHttpErrorCheck).StatusCode } catch { 0 }
     $r += New-E2EResult "hyperlink opens the source pull request" ($web -eq 200) "HTTP $web"
 }
 $log = Get-ChildItem $LogDirectory -Recurse -Filter "migration2*.log" | Sort-Object LastWriteTime | Select-Object -Last 1

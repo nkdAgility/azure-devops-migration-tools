@@ -48,7 +48,8 @@ Describe "Remove-E2EObjects.ps1" {
         Mock Set-E2EOrg {}
         Mock Invoke-E2ERest { [pscustomobject]@{ value = @() } }
         Mock Get-E2EProjects { @([pscustomobject]@{ name = "amte2e-3272-src" }) }
-        Mock Get-E2EProcesses { @([pscustomobject]@{ name = "amte2e-3272-proc" }) }
+        Mock Get-E2EProcesses { @([pscustomobject]@{ name = "amte2e-3272-proc"; typeId = "t-proc" }) }
+        Mock Get-E2EProjectProcessId { "t-agile" }
         Mock Get-E2EFields { @(
             [pscustomobject]@{ referenceName = "Custom.amte2e3272Kept" }
             [pscustomobject]@{ referenceName = "Custom.amte2e32720Other" }
@@ -202,5 +203,52 @@ Describe "Remove-E2EObjects.ps1" {
     It "with -All deletes every e2e field" {
         & $script:Cleanup -Organisations "nkdagility-adomt-source" -All | Out-Null
         Should -Invoke Remove-E2EField -Times 3 -Exactly
+    }
+}
+
+Describe "Remove-E2EObjects.ps1 never pulls a process from under another run (#3362)" {
+    BeforeEach {
+        Mock Set-E2EOrg {}
+        Mock Invoke-E2ERest { [pscustomobject]@{ value = @() } }
+        Mock Get-E2EProjects { @() }
+        Mock Get-E2EProcesses { @([pscustomobject]@{ name = "amte2e-3362-a-process"; typeId = "t-a" }, [pscustomobject]@{ name = "amte2e-3362-b-process"; typeId = "t-b" }) }
+        Mock Get-E2EFields { @() }
+        Mock Get-E2EPoolProject { @(
+            [pscustomobject]@{ Id = "p5"; Name = "amte2e-3999-tgt"; Slot = 5; Lease = [pscustomobject]@{ Token = "m|9|other" }; State = "Held" }
+        ) }
+        Mock Get-E2EProjectProcessId { "t-agile" }
+        Mock Get-E2EPoolLease { $null }
+        Mock Remove-E2EProcess {}
+        Mock Start-Sleep {}
+    }
+
+    It "keeps a process a project is on and deletes the rest" {
+        Mock Invoke-E2ERest { [pscustomobject]@{ projects = @([pscustomobject]@{ name = "amte2e-pool-07" }) } } -ParameterFilter { $Path -like "_apis/work/processes/t-a?*" }
+        $out = & (Join-Path $PSScriptRoot "Remove-E2EObjects.ps1") -Organisations "nkdagility-adomt-source" -Prefix "amte2e-3362-"
+        $out | Should -Contain "kept process nkdagility-adomt-source/amte2e-3362-a-process: in use by amte2e-pool-07"
+        Should -Invoke Remove-E2EProcess -Times 0 -Exactly -ParameterFilter { $Name -eq "amte2e-3362-a-process" }
+        Should -Invoke Remove-E2EProcess -Times 1 -Exactly -ParameterFilter { $Name -eq "amte2e-3362-b-process" }
+        @($out | Where-Object { $_ -like "LEFTOVERS*" }).Count | Should -Be 0
+    }
+
+    It "keeps a process a leased pool project is on" {
+        Mock Get-E2EProjectProcessId { "t-b" } -ParameterFilter { $ProjectId -eq "p5" }
+        $out = & (Join-Path $PSScriptRoot "Remove-E2EObjects.ps1") -Organisations "nkdagility-adomt-source" -Prefix "amte2e-3362-"
+        $out | Should -Contain "kept process nkdagility-adomt-source/amte2e-3362-b-process: in use by amte2e-3999-tgt"
+        Should -Invoke Remove-E2EProcess -Times 0 -Exactly -ParameterFilter { $Name -eq "amte2e-3362-b-process" }
+    }
+
+    It "stops on an outage during the delete and never sends it again" {
+        Mock Remove-E2EProcess { & (Get-Module E2EAzDo) { throw [E2EUnavailableException]::new("DELETE _apis/work/processes/t-a in org returned HTTP 503; it is not sent again") } }
+        { & (Join-Path $PSScriptRoot "Remove-E2EObjects.ps1") -Organisations "nkdagility-adomt-source" -Prefix "amte2e-3362-" } | Should -Throw "*HTTP 503*"
+        Should -Invoke Remove-E2EProcess -Times 1 -Exactly
+    }
+
+    It "passes an outage on from the <Catch> catch" -ForEach @(
+        @{ Catch = "recycle bin" }, @{ Catch = "field" }
+    ) {
+        if ($Catch -eq "recycle bin") { Mock Invoke-E2ERest { & (Get-Module E2EAzDo) { throw [E2EUnavailableException]::new("GET projects returned HTTP 503 after 6 tries") } } -ParameterFilter { $Path -like "_apis/projects?stateFilter=deleted*" } }
+        else { Mock Get-E2EFields { @([pscustomobject]@{ referenceName = "Custom.amte2e3362X" }) }; Mock Remove-E2EField { & (Get-Module E2EAzDo) { throw [E2EUnavailableException]::new("DELETE field returned HTTP 503") } } }
+        { & (Join-Path $PSScriptRoot "Remove-E2EObjects.ps1") -Organisations "nkdagility-adomt-source" -Prefix "amte2e-3362-" } | Should -Throw "*HTTP 503*"
     }
 }
