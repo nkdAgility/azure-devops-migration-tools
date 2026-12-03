@@ -24,7 +24,7 @@ Treat your brief as a claim, never as the truth. Set aside any solution it names
 3. In a repo that has adopted, your record is your item's issue and that issue's artifacts. Never write a handover or record file outside them. The old handover files (WKR files and the like) are read-only until they are deleted.
 3. Read the repo's rules (`AGENTS.md`, `CLAUDE.md`), its notes file and the Definition of Workflow. Follow them.
 4. Write `.specify/items/current.json` for the item (`{ "number": <id> }`).
-5. Name your chat `[WKR#<id>][<state>] - <system> - <topic>`: the item's issue number, its current state, the system it touches (from the repo's list of systems), and a few words on what it is for, for example `[WKR#499][Validating] - Bookings - Meeting invites say who and why`. Rename it each time the item changes state.
+5. Name your chat `[WKR#<id>][<state>] - <system> - <topic>`. `<id>` is the issue number of the item you were created for: the parent, when you hold several items. It never changes for as long as you exist. `<state>` is that item's state, and the name changes only when that state does. `<system>` is the system it touches (from the repo's list of systems), and `<topic>` a few words on what it is for, for example `[WKR#499][Validating] - Bookings - Meeting invites say who and why`.
 
 ## Do the work of its state
 
