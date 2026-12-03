@@ -9,8 +9,9 @@ $ErrorActionPreference = "Stop"
 Import-Module (Join-Path $PSScriptRoot "..\..\E2EAzDo.psm1") -Force
 Import-Module (Join-Path $PSScriptRoot "..\..\E2ESeed.psm1") -Force
 $so = "nkdagility-adomt-source"; $to = "nkdagility-adomt-target"
-Set-E2EOrg $to; New-E2EProject -Name $Tgt -Process $Process | Out-Null
-Set-E2EOrg $so; $sp = New-E2EProject -Name $Src -Process $Process
+# Pool projects keep their own names (#3366): -Name is only a label, so use the name each project comes back with.
+Set-E2EOrg $to; $Tgt = (New-E2EProject -Name $Tgt -Process $Process).name
+Set-E2EOrg $so; $sp = New-E2EProject -Name $Src -Process $Process; $Src = $sp.name
 
 function Get-Repo([string]$Org, [string]$Project) {
     $r = (Invoke-E2ERest "$Project/_apis/git/repositories" -Org $Org).value | Where-Object name -eq $Project
