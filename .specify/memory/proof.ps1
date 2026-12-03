@@ -81,9 +81,37 @@ $stopIfUnavailable = { param([string]$Log)
     # Every form of the pool's line (a read that kept failing, a write that is not sent again) ends like this. A child's
     # error view can wrap the line ("     | " on each continuation), so the log is joined back before it is matched.
     $text = if (Test-Path $Log) { ((Get-Content $Log -Raw) -replace '\r?\n\s*\|\s?', ' ' -replace '\r?\n', "`n") } else { '' }
-    $m = [regex]::Matches($text, '(\S+ \S+ in \S+ returned [^\n]*?Every lease is kept\.)') | Select-Object -Last 1
+    # Some error views wrap the line with no "|" at all (OperationStopped), so the match also spans plain line breaks.
+    # A path has no spaces, so a path broken across lines is joined back without one.
+    $m = [regex]::Matches($text, '\b(GET|POST|PATCH|PUT|DELETE)\s+(\S+(?:\s+\S+)*?)\s+in\s+(\S+)\s+(returned\s[\s\S]*?Every lease is kept\.)') | Select-Object -Last 1
     # The exception type lives in the module (Import-Module does not export classes), so it is thrown there.
-    if ($m) { & (Get-Module E2EAzDo) { param($msg) throw [E2EUnavailableException]::new($msg) } ($m.Groups[1].Value -replace '\s+', ' ').Trim() }
+    if ($m) {
+        $line = "$($m.Groups[1].Value) $($m.Groups[2].Value -replace '\s', '') in $($m.Groups[3].Value) $(($m.Groups[4].Value -replace '\s+', ' ').Trim())"
+        & (Get-Module E2EAzDo) { param($msg) throw [E2EUnavailableException]::new($msg) } $line
+    }
+}
+# Another run switching one of its own projects between processes in the same org leaves the org's process metadata
+# inconsistent for a moment, and a migration reading it then fails a work item with VS402805 naming that other run's
+# process (#3362; pair 16: 'amte2e-agile.Bug' in another proof's sharedsteps-3256 process). Returns the processes named
+# when every failed work item failed only that way, so the proof migrates once more; otherwise nothing, and the failure
+# stands. $Own holds this scenario's process ids, from its "(<id>) ready" lines: VS402805 on its own process is a real failure.
+$otherRunsProcess = { param([string]$ScenarioLog)
+    if (-not (Test-Path $ScenarioLog)) { return }
+    $text = Get-Content $ScenarioLog -Raw
+    $own = @([regex]::Matches($text, '\(([0-9a-f-]{36})\) ready') | ForEach-Object { $_.Groups[1].Value })
+    $dir = [regex]::Matches($text, '(?m)^LOGS: (.+?)\s*$') | Select-Object -Last 1
+    if (-not $dir -or -not (Test-Path $dir.Groups[1].Value)) { return }
+    $err = @(Get-ChildItem $dir.Groups[1].Value -Filter 'migration*.log' -Recurse | Where-Object Name -notlike 'migration-errors*' | Get-Content | Where-Object { $_ -match '^\[[\d:]+ ERR\]' })
+    $failedIds = @($err | ForEach-Object { if ($_ -match 'work item\(s\) could not be migrated: ([\d, ]+)') { $Matches[1] -split '[, ]+' | Where-Object { $_ } } })
+    if (-not $failedIds) { return }
+    $named = @{}
+    foreach ($id in $failedIds) {
+        $why = @($err | Where-Object { $_ -match "work item $id\b" -and $_ -match 'could not be (saved|read)' -and $_ -notmatch 'TF237121' })
+        $vs = @($why | ForEach-Object { if ($_ -match "VS402805:.*?in process named (?:&apos;|')([0-9a-f-]{36})") { $Matches[1] } })
+        if (-not $why -or $vs.Count -ne $why.Count -or @($vs | Where-Object { $_ -in $own }).Count) { return }
+        $vs | ForEach-Object { $named[$_] = $true }
+    }
+    @($named.Keys)
 }
 $unavailable = $false
 $failed = @(); $notCovered = @(); $scratch = @(); $processes = @(); $used = @(); $released = @(); $notReleased = [ordered]@{}
@@ -95,12 +123,12 @@ $env:AMTE2E_POOL_ITEM = $Item
 Import-Module (Join-Path $PWD 'tools/e2e/E2EAzDo.psm1') -Force -WarningAction SilentlyContinue
 $poolOrgs = @('nkdagility-adomt-source', 'nkdagility-adomt-target')
 # Azure DevOps stayed unavailable (#3351): the pool's one line is the whole report, after the finally below has run.
-trap { if ($_.Exception.GetType().Name -eq 'E2EUnavailableException') { "STOPPED: $($_.Exception.Message)"; exit 1 }; break }
+trap { if ($running) { $running.Dispose() }; if ($_.Exception.GetType().Name -eq 'E2EUnavailableException') { "STOPPED: $($_.Exception.Message)"; exit 1 }; break }
 # What this invocation creates outside the pool is recorded here (by pid as well as run id), so it deletes only that.
 $env:AMTE2E_CREATED_LOG = Join-Path ([IO.Path]::GetTempPath()) "amte2e-created-$Item-$RunId-$PID.log"
 # A run id already in use (passed again with -RunId, or drawn twice) is refused, so no two runs share a name.
 $inUse = @($(foreach ($org in $poolOrgs) { @(Get-E2EProjects -Org $org -Prefix "amte2e-$Item-p$RunId-").name; @(Get-E2EProcesses -Org $org -Prefix "amte2e-$Item-p$RunId-").name }) | Where-Object { $_ })
-if ($inUse) { Write-Error "run id $RunId is already in use (found: $($inUse -join ', ')); give another -RunId"; exit 1 }
+if ($inUse) { $running.Dispose(); Write-Error "run id $RunId is already in use (found: $($inUse -join ', ')); give another -RunId"; exit 1 }
 # Renews this run's leases before each long step (migration, assertions), so they do not expire mid-scenario.
 $renewPool = { foreach ($org in $poolOrgs) { foreach ($h in @(Get-E2EPoolProject -Org $org -Owner $poolRun)) { Set-E2EPoolLease $h.Id $org -Renew } } }
 $releasePool = {
@@ -142,6 +170,8 @@ foreach ($d in Get-ChildItem tools/e2e/scenarios -Directory) {
     # The previous scenario's projects go back to the pool before the next one takes any.
     & $releasePool
     if (-not ((Test-Path $seed) -and (Test-Path $assert) -and (Test-Path $config))) { $notCovered += $d.Name; continue }
+    # This scenario's run gets its own token, fetched now, not one left from an earlier scenario (#3362).
+    $tok = Reset-E2EToken; if ($tok.Expires) { "token for $($d.Name): fetched $(Get-Date -Format HH:mm:ss), expires $($tok.Expires.ToString('HH:mm:ss')) UTC" }
     # Every named resource the seed takes (projects, and processes such as Process or NoBugProcess) gets a scratch
     # name of this run, so nothing shared is seeded or migrated into. The config is re-pointed at the same names,
     # longest value first so that "x" is not replaced inside "x-src". Each script gets only the parameters it declares.
@@ -171,7 +201,7 @@ foreach ($d in Get-ChildItem tools/e2e/scenarios -Directory) {
         pwsh -NoProfile -File tools/e2e/Initialize-E2EEnvironment.ps1 -Process $p *>&1 | Tee-Object -FilePath (Join-Path $work "$($d.Name).log") -Append
         if ($LASTEXITCODE -ne 0) { $initFailed = $true }
     }
-    if ($initFailed) { $failed += "$($d.Name) (creating its scratch process)"; continue }
+    if ($initFailed) { & $stopIfUnavailable (Join-Path $work "$($d.Name).log"); $failed += "$($d.Name) (creating its scratch process)"; continue }
     $argsFor = { param($script, $map, [hashtable]$extra = @{})
         $declared = @([regex]::Matches((Get-Content $script -Raw), '(?m)\[\w+\]\$(\w+)') | ForEach-Object { $_.Groups[1].Value })
         $a = @(); foreach ($k in $map.Keys) { if ($declared -contains $k) { $a += "-$k", $map[$k] } }
@@ -195,7 +225,13 @@ foreach ($d in Get-ChildItem tools/e2e/scenarios -Directory) {
     & $renewPool
     & $progress "$($d.Name): migration"
     pwsh -NoProfile -File tools/e2e/Invoke-MigrationE2E.ps1 -Config $cfgFile *>&1 | Tee-Object -FilePath (Join-Path $work "$($d.Name).log") -Append
-    if ($LASTEXITCODE -ne 0) { $failed += "$($d.Name) (migration)"; & $progress "$($d.Name): migration FAILED"; continue }
+    if ($LASTEXITCODE -ne 0 -and ($others = & $otherRunsProcess (Join-Path $work "$($d.Name).log"))) {
+        & $progress "$($d.Name): migration hit another run's process change (VS402805 on $($others -join ', ')); migrating once more"
+        Start-Sleep -Seconds 60
+        & $renewPool
+        pwsh -NoProfile -File tools/e2e/Invoke-MigrationE2E.ps1 -Config $cfgFile *>&1 | Tee-Object -FilePath (Join-Path $work "$($d.Name).log") -Append
+    }
+    if ($LASTEXITCODE -ne 0) { $failed +="$($d.Name) (migration)"; & $progress "$($d.Name): migration FAILED"; continue }
     & $renewPool
     & $progress "$($d.Name): assertions"
     $assertArgs = & $argsFor $assert $final @{ OutFile = (Join-Path $work "$($d.Name).assert.md") }
@@ -209,6 +245,9 @@ foreach ($d in Get-ChildItem tools/e2e/scenarios -Directory) {
     if ($_.Exception.GetType().Name -eq 'E2EUnavailableException') { $unavailable = $true }
     throw
 } finally {
+    # The guard is let go of here, not only when the process ends, so a proof run inside an existing PowerShell
+    # session does not hold the worktree after it has finished (#3362).
+    $running.Dispose()
     if ($unavailable) { & $progress "Azure DevOps unavailable: pool projects kept leased; give them back later with tools/e2e/Remove-E2EObjects.ps1 -Prefix amte2e-$Item-" }
     else {
         # Give back every pool project this run holds, whatever else happened above. Each is cleared and renamed back.

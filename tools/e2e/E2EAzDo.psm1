@@ -18,14 +18,41 @@ function Initialize-E2E {
         $script:Headers = @{ Authorization = "Basic $b64" }
         return
     }
-    # 499b84ac-... is the Azure DevOps resource id.
-    $tok = az account get-access-token --resource 499b84ac-1321-427f-aa17-267ca6975798 --query accessToken -o tsv 2>$null
+    # 499b84ac-... is the Azure DevOps resource id. az hands back its cached token, which may have only minutes left, so
+    # its expiry is kept and Assert-E2EToken fetches a new one before it runs out. An expired token gets Azure DevOps's
+    # sign-in page (HTML), which would otherwise read as an outage and stop a long proof (#3362: pairs 16 and 17).
+    $raw = az account get-access-token --resource 499b84ac-1321-427f-aa17-267ca6975798 --query "{t:accessToken,e:expires_on}" -o json 2>$null
+    $tok = $null; $exp = $null
+    try { $j = ($raw -join "`n") | ConvertFrom-Json; $tok = $j.t; if ($j.e) { $exp = [DateTimeOffset]::FromUnixTimeSeconds([long]$j.e).UtcDateTime } } catch {}
     if (-not $tok) { throw "No Entra token. Run 'az login' as an identity with access to the test organisations, or set AMT_TEST_PAT." }
     $script:Headers = @{ Authorization = "Bearer $tok" }
+    # No expiry read: refresh every 30 minutes, well inside any token's life.
+    $script:TokenExpires = if ($exp) { $exp } else { [datetime]::UtcNow.AddMinutes(35) }
 }
 
-function Set-E2EOrg([string]$Org) {
-    if ($script:AllowedOrgs -notcontains $Org) { throw "Organisation '$Org' is not a test organisation." }
+# Signs in if needed, and fetches a new Entra token when the one held has less than 5 minutes left. A PAT never expires
+# here, and headers set without an expiry (the tests) are kept as they are.
+$script:TokenExpires = $null
+function Assert-E2EToken {
+    if (-not $script:Headers) { Initialize-E2E; return }
+    if ($script:TokenExpires -and [datetime]::UtcNow -gt $script:TokenExpires.AddMinutes(-5)) { Initialize-E2E }
+}
+
+# Each scenario's run gets its own token (#3362): proof.ps1 calls this at the start of every scenario, so nothing in a
+# scenario uses a token fetched for an earlier one. az gives no way to force a new token: `--resource` and every
+# `--scope` spelling return its cached one until about 5 minutes before it expires, and then a new one. So the token is
+# fetched again here, and Assert-E2EToken renews it inside those last 5 minutes, before every request; no run outlives
+# its token, however long it takes. The seed, the migration and the assert are separate processes and fetch their own.
+function Reset-E2EToken {
+    $script:Headers = $null; $script:TokenExpires = $null
+    Initialize-E2E
+    [pscustomobject]@{ Expires = $script:TokenExpires }
+}
+
+# The Authorization header value for a request a script sends itself (git, a web page), from this process's own token.
+function Get-E2EAuthHeader { Assert-E2EToken; $script:Headers.Authorization }
+
+function Set-E2EOrg([string]$Org) {    if ($script:AllowedOrgs -notcontains $Org) { throw "Organisation '$Org' is not a test organisation." }
     $script:DefaultOrg = $Org
 }
 
@@ -46,7 +73,7 @@ function Invoke-E2ERest {
         [string]$ApiVersion = "7.1"
     )
     if ($script:AllowedOrgs -notcontains $Org) { throw "Organisation '$Org' is not a test organisation." }
-    if (-not $script:Headers) { Initialize-E2E }
+    Assert-E2EToken
     $sep = if ($Path.Contains("?")) { "&" } else { "?" }
     $uri = "https://$Host_/$Org/$($Path.TrimStart('/'))$sep" + "api-version=$ApiVersion"
     $params = @{ Uri = $uri; Method = $Method; Headers = $script:Headers; ContentType = $ContentType }
@@ -64,10 +91,15 @@ function Invoke-E2ERest {
     $dropped = 0; $busy = 0
     while ($true) {
         $why = $null
+        # A retry can wait minutes, so the token is checked again before each try.
+        Assert-E2EToken; $params.Headers = $script:Headers
         try { $r = Invoke-RestMethod @params }
         catch {
             $noResponse = -not $_.Exception.Response -and $_.Exception -is [System.Net.Http.HttpRequestException]
             if ($noResponse -and $reads -and $dropped -lt 2) { $dropped++; Start-Sleep -Seconds (2 * $dropped); continue }
+            # A dropped connection is Azure DevOps being unavailable, not a refusal: the run stops, keeping its leases.
+            if ($noResponse -and -not $reads) { throw [E2EUnavailableException]::new("$call returned no response (the connection was dropped); it is not sent again, as it may have been applied. Every lease is kept.") }
+            if ($noResponse) { throw [E2EUnavailableException]::new("$call returned no response (the connection was dropped) after $($dropped + 1) tries; Azure DevOps is unavailable. Every lease is kept.") }
             $status = if ($_.Exception.Response) { [int]$_.Exception.Response.StatusCode } else { 0 }
             if ($status -notin $script:BusyStatuses) { throw }
             # A busy write is not sent again either, but it is still Azure DevOps being unavailable, not a refusal.
@@ -90,8 +122,9 @@ function Invoke-E2ERest {
     }
 }
 
-# Azure DevOps is busy or showing a page instead of an answer: wait and read again (4 tries in all).
-$script:BusyWaits = @(5, 15, 30)
+# Azure DevOps is busy or showing a page instead of an answer: wait and read again (6 tries, about 3¾ minutes in
+# all), so a proof rides out a short outage (#3362). After that the run stops with the one line, keeping every lease.
+$script:BusyWaits = @(15, 30, 60, 60, 60)
 $script:BusyStatuses = @(429, 503)
 
 # Thrown when Azure DevOps keeps answering with HTML or busy statuses. Its message is the one line a proof shows.
@@ -142,6 +175,7 @@ function Wait-E2EOperation($op, [int]$TimeoutSeconds = 600) {
 function Invoke-E2EOperationPoll([string]$Url) {
     for ($try = 1; ; $try++) {
         $why = $null
+        Assert-E2EToken
         try { $r = Invoke-RestMethod -Uri $Url -Headers $script:Headers; if (Test-E2EReadableReply $r -Read) { return $r }; $why = "HTML instead of JSON" }
         catch {
             $status = if ($_.Exception.Response) { [int]$_.Exception.Response.StatusCode } else { 0 }
@@ -330,7 +364,7 @@ function Get-E2EAttachmentBytes([string]$Url) {
     $u = [Uri]$Url
     $org = $u.AbsolutePath.Trim('/').Split('/')[0]
     if ($u.Scheme -ne "https" -or $u.Host -ne "dev.azure.com" -or $script:AllowedOrgs -notcontains $org -or $u.AbsolutePath -notmatch '/_apis/wit/attachments/[0-9a-fA-F-]{36}$') { throw "Not an attachment url in a test organisation: $Url" }
-    if (-not $script:Headers) { Initialize-E2E }
+    Assert-E2EToken
     $sep = if ($u.Query) { "&" } else { "?" }
     $response = Invoke-WebRequest -Uri "$($u.GetLeftPart([UriPartial]::Query))$sep`api-version=7.1" -Headers $script:Headers
     [byte[]]$response.RawContentStream.ToArray()

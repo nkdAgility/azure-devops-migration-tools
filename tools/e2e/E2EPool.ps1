@@ -411,6 +411,41 @@ function Switch-E2EPoolProcess([string]$ProjectId, [string]$Process, [string]$Or
     }
 }
 
+# The project reports its new process, and offers its types, before Azure DevOps has moved every work item off the old
+# process's type references. Until it has, deleting the old process breaks those items (VS402805) for whoever has the
+# project next. So a project is given back or handed out only when every work item in it, leftovers included, reads
+# with a type the target process defines; a read that answers VS402805 counts as not yet moved.
+function Assert-E2EPoolOffProcess([string]$ProjectId, [string]$Process, [string]$Org, [int]$Tries = 20, [int]$WaitSeconds = 3) {
+    $typeId = Get-E2EProcessId $Process $Org
+    if (-not $typeId) { throw "Process '$Process' not found in $Org." }
+    $want = @((Invoke-E2ERest "_apis/work/processes/$typeId/workitemtypes" -Org $Org).value | ForEach-Object name)
+    # The process lists only the types it can customise. The system types every process shares (Shared Steps, Shared
+    # Parameter, Code Review, Feedback) are in the project's hidden category, so they count as on the process too.
+    $hidden = (Invoke-E2ERest "$ProjectId/_apis/wit/workitemtypecategories" -Org $Org).value |
+        Where-Object referenceName -eq 'Microsoft.HiddenCategory'
+    $want += @($hidden.workItemTypes | ForEach-Object name)
+    $left = @()
+    for ($i = 0; ; $i++) {
+        try {
+            # By project id (Get-E2EWiql takes only harness names), and with no leftover filter: leftovers count too.
+            $ids = @((Invoke-E2ERest "$ProjectId/_apis/wit/wiql?`$top=20000" -Org $Org -Method POST -Body @{ query = "SELECT [System.Id] FROM WorkItems WHERE [System.TeamProject] = @project" }).workItems | ForEach-Object id)
+            $types = @(for ($b = 0; $b -lt $ids.Count; $b += 200) {
+                $chunk = $ids[$b..([Math]::Min($b + 199, $ids.Count - 1))] -join ","
+                (Invoke-E2ERest "_apis/wit/workitems?ids=$chunk&fields=System.WorkItemType" -Org $Org).value | ForEach-Object { $_.fields.'System.WorkItemType' }
+            })
+            $left = @($types | Where-Object { $_ -notin $want } | Sort-Object -Unique)
+        }
+        catch {
+            Assert-E2EAvailable $_
+            if ("$($_.Exception.Message) $($_.ErrorDetails.Message)" -notmatch "VS402805") { throw }
+            $left = @("a type Azure DevOps cannot find (VS402805)")
+        }
+        if (-not $left.Count) { return }
+        if ($i -ge $Tries - 1) { throw "Project $ProjectId in $Org is on '$Process' but work items in it still have types from another process: $($left -join ', '). Its lease is kept." }
+        Start-Sleep -Seconds $WaitSeconds
+    }
+}
+
 function Rename-E2EPoolProject([string]$ProjectId, [string]$Name, [string]$Org) {
     Assert-E2EName $Name
     $p = Invoke-E2ERest "_apis/projects/$ProjectId" -Org $Org
@@ -480,6 +515,7 @@ function Request-E2EPoolProject {
         try {
             Clear-E2EPoolProject $c.Id $Org
             Switch-E2EPoolProcess $c.Id $Process $Org
+            Assert-E2EPoolOffProcess $c.Id $Process $Org
             Set-E2EPoolLease $c.Id $Org -Renew
             return (Invoke-E2ERest "_apis/projects/$($c.Id)" -Org $Org) | Add-Member -NotePropertyName PoolSlot -NotePropertyValue $c.Slot -PassThru -Force
         }
@@ -545,6 +581,7 @@ function Reset-E2EPoolProject {
     }
     Clear-E2EPoolProject $p.id $Org
     Switch-E2EPoolProcess $p.id $script:BaseProcess $Org
+    Assert-E2EPoolOffProcess $p.id $script:BaseProcess $Org
     if ($p.name -ne (Format-E2EPoolName $l.Slot)) { Rename-E2EPoolProject $p.id (Format-E2EPoolName $l.Slot) $Org }
     Remove-E2EPoolLease $p.id $Org
     Format-E2EPoolName $l.Slot
