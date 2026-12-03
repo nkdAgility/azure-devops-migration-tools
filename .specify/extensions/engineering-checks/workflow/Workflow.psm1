@@ -194,7 +194,19 @@ function New-GitHubBoardAdapter {
         ToStatus   = $toStatus
         AddComment = { param($item, $text) gh issue comment $item.id @r --body $text | Out-Null; if ($LASTEXITCODE -ne 0) { throw "commenting on #$($item.id) failed" } }.GetNewClosure()
         SetTag     = { param($item, $tag, [bool]$on) gh label create $tag @r --force | Out-Null; if ($on) { gh issue edit $item.id @r --add-label $tag | Out-Null } else { gh issue edit $item.id @r --remove-label $tag | Out-Null } }.GetNewClosure()
-        GetPrState = { param($item) $pr = gh pr list @r --state all --search "$($item.id) in:body" --json number,state --limit 1 | ConvertFrom-Json; if ($pr) { $pr[0].state } else { $null } }.GetNewClosure()
+        GetPrState = {
+            # The item's own pull requests: those whose description links it (Closes/Fixes/Resolves/Refs #id), never one
+            # that only mentions it. An open one on the item's own branch (topic/<id>-...) means its work is not merged
+            # yet; otherwise one merged is enough.
+            param($item)
+            $prs = @(gh pr list @r --state all --search "$($item.id) in:body" --json number,state,body,headRefName --limit 50 | ConvertFrom-Json |
+                Where-Object { "$($_.body)" -match "(?i)\b(close[sd]?|fix(e[sd])?|resolve[sd]?|refs?)\s+#$($item.id)\b" })
+            if (-not $prs) { return $null }
+            if ($prs | Where-Object { $_.state -eq 'OPEN' -and $_.headRefName -like "topic/$($item.id)-*" }) { return 'OPEN' }
+            if ($prs | Where-Object { $_.state -eq 'MERGED' }) { return 'MERGED' }
+            if ($prs | Where-Object { $_.state -eq 'OPEN' }) { return 'OPEN' }
+            'CLOSED'
+        }.GetNewClosure()
     }
 }
 function Get-BoardAdapter {
@@ -816,7 +828,15 @@ function Test-Move {
 
     # Legal route: the next state in the order, a declared back move, or Removed from any unfinished state.
     $order = Get-ItemOrder $Config $Item
-    $fi = Get-StateIndex $order $from; $next = if ($fi -ge 0 -and $fi -lt $order.Count - 1) { $order[$fi + 1] } else { $null }
+    $fi = Get-StateIndex $order $from; $routeFrom = $from
+    if ($fi -lt 0) {
+        # A state the item's route skips (a Bug left in Validating) stands where the last state on its route before it
+        # stands: it moves on, and is checked, as from that state.
+        $full = @($Config.order); $pi = Get-StateIndex $full $from
+        $anchor = @($order | Where-Object { $k = Get-StateIndex $full $_; $k -ge 0 -and $k -lt $pi }) | Select-Object -Last 1
+        if ($pi -ge 0 -and $anchor) { $fi = Get-StateIndex $order $anchor; $routeFrom = $anchor }
+    }
+    $next = if ($fi -ge 0 -and $fi -lt $order.Count - 1) { $order[$fi + 1] } else { $null }
     $isBack = [bool]($Config.backMoves | Where-Object { $_.from -eq $from -and $_.to -eq $To })
     # A declared extra move (Proposed to Closed for an item already done) has its own policy.
     $isExtra = $Config.ContainsKey('extraMoves') -and [bool]($Config.extraMoves | Where-Object { $_.from -eq $from -and $_.to -eq $To })
@@ -831,7 +851,7 @@ function Test-Move {
         if ($inTarget -ge $toDef.wipLimit) { $failures.Add("$To is full ($inTarget of $($toDef.wipLimit))") }
     }
 
-    $key = Get-ShiftKey $Config $from $To
+    $key = Get-ShiftKey $Config $routeFrom $To
     $shift = if ($isBack) { @{ name = 'Back'; checks = @() } } elseif ($Config.shifts.ContainsKey($key)) { $Config.shifts[$key] } else { $null }
     if (-not $shift -and $failures.Count -eq 0) { $failures.Add("no policy is defined for $key") }
     if ($shift) {
