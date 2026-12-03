@@ -14,7 +14,14 @@ if (Test-Path $cur) {
     if ($mine) {
         $item = try { & (Get-BoardAdapter $cfg $Root).GetItem $target } catch { $null }
         $ofMine = $item -is [System.Collections.IDictionary] -and $item.Contains('parent') -and "$($item['parent'])" -eq $mine
-        if ($target -ne $mine -and -not $ofMine) { "refused: #$target is not your item; only the manager moves it"; exit 1 }
+        # A worker given several items holds them all: any item the board state assigns to the same worker, or to this
+        # worktree, is its own, as much as the one current.json names.
+        $held = & (Get-Module Workflow) {
+            param($a, $b, $wt) $script:StoreRoot = $wt
+            $wa = Get-StoredWkr $a; $wb = Get-StoredWkr $b; $ta = Get-StoredWorktree $a
+            ($wa -and $wa -eq $wb) -or ($ta -and ([IO.Path]::GetFullPath($ta).TrimEnd('\', '/') -eq [IO.Path]::GetFullPath($wt).TrimEnd('\', '/')))
+        } $target $mine (Resolve-Path $Root).Path
+        if ($target -ne $mine -and -not $ofMine -and -not $held) { "refused: #$target is not assigned to this worker (this worktree's current item is #$mine, and the board state gives #$target to another worker or to none). The worker #$target is assigned to moves it"; exit 1 }
         if ($item -and $item.state -eq (Get-CategoryState $cfg 'Proposed')) { "refused: #$target is in $($item.state); only the manager moves an item out of it, on Martin's word"; exit 1 }
     }
 }
