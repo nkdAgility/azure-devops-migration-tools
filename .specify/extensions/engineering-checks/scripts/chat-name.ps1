@@ -1,4 +1,4 @@
-# Stop hook: a worker's chat is named [WKR#<id>][<state>] - <system> - <topic>, with the item's current state.
+# Stop hook: a worker's chat is named [WKR#<id>][<state>] - <system> - <topic>: <id> is fixed for the worker's life.
 # Reads the hook payload on stdin. Only a worker's checkout (.specify/items/current.json) is checked; the manager's is not.
 # Asks the worker to rename (exit 2, the reason on stderr) when the title is missing or does not match; otherwise exits 0.
 $ErrorActionPreference = 'Stop'
@@ -17,14 +17,27 @@ try {
         $line = Select-String -Path $call.transcript_path -Pattern '"type":"custom-title"' | Select-Object -Last 1
         if ($line) { $title = ($line.Line | ConvertFrom-Json).customTitle }
     }
+    # The worker's number is the item it was created for (its parent, when it holds several items), fixed for its life
+    # (Martin, 2026-12-02). It is kept in .specify/items/worker.json; a worker that has none yet keeps the number its
+    # chat already carries, else takes its current item's.
+    $wf = Join-Path $root '.specify/items/worker.json'
+    $wid = if (Test-Path $wf) { "$((Get-Content $wf -Raw | ConvertFrom-Json).number)" } else { $null }
+    if (-not $wid) {
+        $m = if ($title) { [regex]::Match($title, '^\[WKR#(\d+)\]') } else { $null }
+        $wid = if ($m -and $m.Success) { $m.Groups[1].Value } else { $id }
+        @{ number = $wid } | ConvertTo-Json | Set-Content $wf -Encoding utf8
+    }
     Import-Module (Join-Path $PSScriptRoot '..\workflow\Workflow.psm1') -Force
     $cfg = Get-WorkflowConfig -Root $root
     $ad = Get-BoardAdapter $cfg $root
-    $state = (& $ad.GetItem $id).state
+    # The state shown is the worker's own item's; where its number is not an item (an older worker number), the current item's.
+    $own = try { & $ad.GetItem $wid } catch { $null }
+    $state = if ($own -and $own.state) { $own.state } else { (& $ad.GetItem $id).state }
+    $id = $wid
     $want = "[WKR#$id][$state] - "
     if ($title -and $title.StartsWith($want) -and $title -match '^\[WKR#\d+\]\[[^\]]+\] - \S.* - \S') { exit 0 }
     $now = if ($title) { '`' + $title + '`' } else { 'unnamed' }
-    [Console]::Error.WriteLine('Rename this chat to `' + $want + '<system> - <topic>`: the item''s issue number, its current state (' + $state + '), the system it touches and a few words on what it is for. It is now: ' + $now + '.')
+    [Console]::Error.WriteLine('Rename this chat to `' + $want + '<system> - <topic>`: your permanent worker number, its item''s current state (' + $state + '), the system it touches and a few words on what it is for. It is now: ' + $now + '.')
     exit 2
 }
 catch { exit 0 }  # The name check never stops work on its own error.

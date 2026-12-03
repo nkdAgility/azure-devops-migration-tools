@@ -1,7 +1,7 @@
 # Opens a PR naming the item and attaches the completion report. Idempotent. State is moved by the policy, not here.
 # A parent's work package: -Wp <n> opens that WP's own PR from its own branch (topic/<id>-wp<n>-<short name>). The
 # parent's spec lists the WP's items under "### WP<n>" (in its "Work packages" section) as #<issue> references; the PR
-# names the parent and closes those items, never the parent itself.
+# names the parent and refers to those items (closing only Bugs), never the parent itself.
 param([int]$Wp)
 $ErrorActionPreference = 'Stop'
 # gh never asks: every value it needs is passed, and a missing one fails instead of waiting for an answer.
@@ -10,6 +10,10 @@ $id = (Get-Content .specify/items/current.json -Raw | ConvertFrom-Json).number
 Import-Module (Join-Path $PSScriptRoot '..\workflow\Workflow.psm1') -Force
 $title = (gh issue view $id --json title | ConvertFrom-Json).title
 $topic = Get-TopicBranch '.' $id
+# Only a Bug is finished when its pull request merges. Any other item still has Validating and its Outcome Done ahead,
+# so the PR refers to it without a closing keyword: GitHub must not close its issue at merge.
+$cfg = Get-WorkflowConfig -Root '.'; $ad = Get-BoardAdapter $cfg '.'
+function Get-ItemLink($n) { $it = try { & $ad.GetItem "$n" } catch { $null }; if ($it -and "$($it['type'])" -eq 'Bug') { "Closes #$n" } else { "Refs #$n" } }
 if ($Wp) {
     $record = Get-Content (Get-ItemRecordPath '.' $id) -Raw -ErrorAction SilentlyContinue
     $section = [regex]::Match("$record" -replace "`r`n", "`n", "(?ms)^###\s*WP$Wp\b[^\n]*\n(.*?)(?=^#{2,3}\s|\z)")
@@ -18,13 +22,13 @@ if ($Wp) {
     if (-not $items) { Write-Error "WP$Wp in #$id's spec lists no items (#<issue>)."; exit 1 }
     $head = $topic -replace "^topic/$id-", "topic/$id-wp$Wp-"
     $title = "$($title): WP$Wp"
-    $closes = @($items | ForEach-Object { "Closes #$_" })
+    $closes = @($items | ForEach-Object { Get-ItemLink $_ })
     $body = "Part of #$id, WP$Wp.`n`n$($closes -join "`n")`n`n"
     $mustClose = $items
 }
 else {
     $head = $topic
-    $body = "Closes #$id`n`n"
+    $body = "$(Get-ItemLink $id)`n`n"
     $mustClose = @("$id")
 }
 if (Test-Path .specify/reviews/completion-report.md) { $body += Get-Content .specify/reviews/completion-report.md -Raw }
@@ -37,8 +41,8 @@ $existing = gh pr view $head --json number,body,isDraft 2>$null | ConvertFrom-Js
 if (-not $existing -and -not $Wp) { $existing = gh pr view --json number,body,isDraft 2>$null | ConvertFrom-Json }
 if (-not $existing) { "open-pr: creating the draft PR"; $base = (gh repo view --json defaultBranchRef --jq .defaultBranchRef.name); gh pr create --draft --base $base --head $head --title $title --body $body; if ($LASTEXITCODE -ne 0) { exit 1 } }
 else {
-    $missing = @($mustClose | Where-Object { "$($existing.body)" -notmatch "(?i)\b(close[sd]?|fix(e[sd])?|resolve[sd]?)\s*:?\s+#$_\b" })
-    if ($missing -and -not $Wp) { Write-Error "PR #$($existing.number) on this branch does not close #$id; it was left unchanged."; exit 1 }
+    $missing = @($mustClose | Where-Object { "$($existing.body)" -notmatch "(?i)\b(close[sd]?|fix(e[sd])?|resolve[sd]?|refs?)\s*:?\s+#$_\b" })
+    if ($missing -and -not $Wp) { Write-Error "PR #$($existing.number) on this branch does not refer to #$id; it was left unchanged."; exit 1 }
     # A ready PR is made a draft before it changes; if that fails, it is left unchanged.
     if (-not $existing.isDraft) { gh pr ready $existing.number --undo | Out-Null; if ($LASTEXITCODE -ne 0) { Write-Error "PR #$($existing.number) could not be marked draft; it was left unchanged."; exit 1 } }
     "open-pr: updating PR #$($existing.number)"

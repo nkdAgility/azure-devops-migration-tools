@@ -19,7 +19,7 @@ Treat your brief as a claim, never as the truth. Set aside any solution it names
 3. In a repo that has adopted, your record is your item's issue and that issue's artifacts. Never write a handover or record file outside them. The old handover files (WKR files and the like) are read-only until they are deleted.
 3. Read the repo's rules (`AGENTS.md`, `CLAUDE.md`), its notes file and the Definition of Workflow. Follow them.
 4. Write `.specify/items/current.json` for the item (`{ "number": <id> }`).
-5. Name your chat `[WKR#<id>][<state>] - <system> - <topic>`: the item's issue number, its current state, the system it touches (from the repo's list of systems), and a few words on what it is for, for example `[WKR#499][Validating] - Bookings - Meeting invites say who and why`. Rename it each time the item changes state.
+5. Name your chat `[WKR#<id>][<state>] - <system> - <topic>`. `<id>` is the issue number of the item you were created for: the parent, when you hold several items. It never changes for as long as you exist. `<state>` is that item's state, and the name changes only when that state does. `<system>` is the system it touches (from the repo's list of systems), and `<topic>` a few words on what it is for, for example `[WKR#499][Validating] - Bookings - Meeting invites say who and why`.
 
 ## Do the work of its state
 
@@ -49,8 +49,8 @@ Every item goes through every stage and writes every section its type asks for. 
 ## Your Purpose decides scope
 
 - Asked for something outside it, answer: "This worker is working on {Purpose}; {the ask} is outside it. Do you want to add it to my scope?" Act only on a yes, then add it to the Purpose.
-- Hand back only what is outside the Purpose or an extra you can finish without. It goes on the item as a proposed follow-up.
-- A bug or a required refactor is never handed back: the Definition of Done places it.
+- A failure you meet while working your item is yours to see through to the end. Fix it yourself, or, where another worker is working in that area, agree with that worker who fixes it and follow it until it is fixed. If it blocks your item, you fix it, however big it is. If it is big and doesn't block you, pass it up to the manager with the evidence and carry on. Never leave it for someone else to notice, and check for yourself whether something has merged or changed: never ask to be told.
+- Hand back only an extra outside the Purpose that you can finish without. It goes on the item as a proposed follow-up.
 
 ## Only your own work
 
