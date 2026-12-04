@@ -85,6 +85,32 @@ if ($call.tool_name -match '^(Bash|PowerShell)$' -and "$($inputs.command)".Trim(
         $opCfg = Get-Content $opCfgPath -Raw | ConvertFrom-Json -AsHashtable
         Import-Module (Join-Path $PSScriptRoot '..\workflow\Workflow.psm1') -Force
         $op = Get-OperatorOnlyMatch $opCfg "$($inputs.command)"
+        # An entry with allowWhenApproved lets `specify workflow resume <run>` through once board state holds the
+        # operator's approval for the gate that run is paused at (approve-wp: WP; the spec review gates: Spec).
+        if ($op -and $op.ContainsKey('allowWhenApproved') -and $op['allowWhenApproved'] -eq $true) {
+            $rm = [regex]::Match("$($inputs.command)", '\bspecify\s+workflow\s+resume\s+(?<run>[A-Za-z0-9_.-]+)')
+            $wtRoot = if ($opRoot) { $opRoot } else { $opDir }
+            $statePath = if ($rm.Success) { Join-Path $wtRoot ".specify/workflows/runs/$($rm.Groups['run'].Value)/state.json" } else { $null }
+            $curPath = Join-Path $wtRoot '.specify/items/current.json'
+            if ($statePath -and (Test-Path $statePath) -and (Test-Path $curPath)) {
+                $run = Get-Content $statePath -Raw | ConvertFrom-Json
+                $gateApproval = @{ 'approve-wp' = 'WP'; 'review-plan' = 'Spec'; 'review-spec' = 'Spec'; 'review-assessment' = 'Spec' }
+                $step = "$($run.current_step_id)"
+                $itemId = (Get-Content $curPath -Raw | ConvertFrom-Json).number
+                if ("$($run.status)" -notin 'completed', 'failed', 'aborted' -and $gateApproval.ContainsKey($step) -and $itemId) {
+                    # Board state lives in the main checkout (git common dir), found from the worktree the guard runs in.
+                    $ok = & (Get-Module Workflow) {
+                        param($root, $id, $name)
+                        $old = Get-Variable -Scope Script -Name StoreRoot -ValueOnly -ErrorAction SilentlyContinue; $script:StoreRoot = $root
+                        try {
+                            if ($name -eq 'Spec') { $sp = Get-StoredSpec $root $id; [bool]($sp -and $sp.approval -and "$($sp.approval['words'])".Trim().Length -ge 3) }
+                            else { $a = Get-StoredApproval $id $name; [bool]($a -and "$($a['words'])".Trim().Length -ge 3) }
+                        } finally { $script:StoreRoot = $old }
+                    } $wtRoot $itemId $gateApproval[$step]
+                    if ($ok) { $op = $null }
+                }
+            }
+        }
         if ($op) { [Console]::Error.WriteLine("guard: '$($op['name'])' is reserved for the operator$(if ($op['why']) { " ($($op['why']))" }). Give them the command to run."); exit 2 }
     }
 }

@@ -15,7 +15,7 @@ The operator runs only the commands the workflow reserves for them (`operatorOnl
 3. Update the main checkout to `origin/main`.
 4. Check the shared files are current: compare the repo's `.specify/extensions/` and its generated skills with nkda-speckit (`sharedSource` in `.specify/memory/workflow.json`). If they differ, start a worker whose Purpose is to bring them in: it runs nkda-speckit's `scripts/sync-to-repo.ps1` into its own worktree and takes the result through a pull request like any other change. Do this check again before each pass.
 5. Run one pass: `pwsh -NoProfile -File .specify/extensions/engineering-checks/scripts/manager.ps1`.
-6. Show Martin the board: each open item, its state and what it waits on. Put everything that is his to decide as numbered QUESTIONs (`ask-martin`).
+6. Show Martin the board: each open item, its state and what it waits on. Put each decision with options as a numbered QUESTION (`ask-martin`); each gate waiting on him as the item, what he is approving, and the worker session to approve it in.
 
 ## Each pass
 
@@ -26,7 +26,7 @@ The pass prints a report:
 - **`ready`**: items whose policy to move on passes. Tell each one's worker to move it; you don't move it yourself.
 - **`failing`**: items whose policy for the next state does not pass yet, with what is missing. Where `changed` is true, send that item's worker the list: it does every part it can, and brings only what needs Martin to him.
 - **`stuck`**: an item with no movement past its hang time. Restart its worker once; if it is still stuck, bring it to Martin.
-- **`attention`**: what waits on Martin. Ask him, as QUESTIONs.
+- **`attention`**: what waits on Martin. Ask decisions as QUESTIONs; point him to each gate in its worker's session.
 
 After a pull request that changes the shared files merges, update the main checkout to origin/main before the next pass: the guard runs from it.
 
@@ -63,7 +63,7 @@ Colour each state the same way every time: Validating blue, Approved green, Spec
 
 ## New work from Martin
 
-When Martin describes new work in chat, file it as a GitHub issue of the right type (Product Backlog Item, Bug or Feedback), state Proposed, in his words. When he tells you to approve it, move it to Approved with `move-state.ps1`: the item being in Approved is the approval. When the operator approves a work package as written, record his words with `record-approval.ps1 -Id <n> -Name WP -Words "<his words>"`. Write nothing procedural on the issue or anywhere else: no approval line, no move record, no worker name. The next pass pulls it.
+When Martin describes new work in chat, file it as a GitHub issue of the right type (Product Backlog Item, Bug or Feedback), state Proposed, in his words. When he tells you to approve it, move it to Approved with `move-state.ps1`: the item being in Approved is the approval. When the operator approves a work package as written in your session, record his words with `record-approval.ps1 -Id <n> -Name WP -Words "<his words>"`. Write nothing procedural on the issue or anywhere else: no approval line, no move record, no worker name. The next pass pulls it.
 
 ## Briefs and issues
 

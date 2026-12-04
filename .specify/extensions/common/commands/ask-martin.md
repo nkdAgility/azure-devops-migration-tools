@@ -10,13 +10,17 @@ Martin decides; agents advise and deliver. Ask only what is his to decide, and m
 
 Ask only when one of these is true:
 
-- the step is a hard limit: it spends money, creates a permanent name, touches someone else's work, pushes outside an approved pull request, writes to a live (production) system, or merges;
+- the step is a hard limit: it spends money, creates a permanent name, touches someone else's work, pushes outside an approved pull request, or writes to a live (production) system;
 - the work is outside what he approved for this item;
 - two sound options remain and no rule, note or recorded decision settles it.
 
 First check the repo's rules, its notes file and the item. If one settles it, apply it and don't ask. A question of fact (where a file is, what a run did) is never put to him: find it out.
 
 If only one option survives the check below, there is no question: take it, record it on the item with the options dropped and why, and say so in your report.
+
+## A gate is not a QUESTION
+
+Approving a gate (a WP, a spec, a plan, an assessment) is shown in full and asked in one line: "Approve this <thing> as written?" No options, no template, no Fable. This command is for decisions with options. Every QUESTION carries a `Fable:` line with Fable's assessment of the options.
 
 ## Show it
 
@@ -41,7 +45,7 @@ Number QUESTIONs upwards across the conversation and never reuse a number. One d
 
 ## His instruction is his approval
 
-When Martin tells you to do something, that is his approval. Quote his words once where they apply (the item's `Approved:` or `Spec agreed:` line), act on them, and ask nothing more.
+When Martin tells you to do something, that is his approval. Quote his words once where they apply, act on them, and ask nothing more.
 
 ## After he answers
 

@@ -11,9 +11,10 @@ $wkrText = if (Test-Path $wkr) { Get-Content $wkr -Raw } else { '' }
 # The spec Martin approved (a feature spec or a bug assessment), when his approval still stands for it.
 $approvedSpec = ''
 $normRecord = $wkrText -replace "`r`n", "`n"
-if (-not (Get-SpecApprovalProblem $normRecord '.')) {
-    $ver = [regex]::Matches($normRecord, '(?m)^Spec version:[ \t]*(?<p>\S+)[ \t]+sha256') | Select-Object -Last 1
-    $specFile = if ($ver) { Resolve-SpecPath '.' $ver.Groups['p'].Value } else { $null }
+# His approval is read from board state (or, for an item in flight with no spec record there, the legacy lines).
+$approval = Get-SpecApproval $normRecord '.' $id
+if (-not (Get-SpecApprovalProblem $normRecord '.' $id)) {
+    $specFile = if ($approval -and $approval.path) { Resolve-SpecPath '.' $approval.path } else { $null }
     if ($specFile) { $approvedSpec = (Get-Content $specFile -Raw) -replace "`r`n", "`n" }
 }
 $failures = [Collections.Generic.List[string]]::new()
@@ -36,11 +37,13 @@ else {
         $touched = $changed | Where-Object { $f = $_; ($s.paths | Where-Object { $p = $_; if ($p.EndsWith('/')) { $f -like "$p*" } else { $f -eq $p -or $f -like "$p/*" } }) -and $f -notlike "$root/*" }
         if (-not $touched) { continue }
         # A waiver counts only if it was in the spec Martin approved: either in the approved spec itself (the file his
-        # approval is bound to, while that approval stands), or on the record before his last "Spec agreed:".
+        # approval is bound to, while that approval stands), or on the record when he approved it.
         $waiverPattern = "(?m)^\s*(?:-\s*)?Docs unchanged:\s*$([regex]::Escape($s.name))\s*:\s*\S"
         if ($approvedSpec -and [regex]::IsMatch($approvedSpec, $waiverPattern)) { continue }
         $waiver = [regex]::Matches($wkrText, $waiverPattern) | Select-Object -Last 1
-        $agreed = [regex]::Matches($wkrText, '(?m)^Spec agreed:') | Select-Object -Last 1
+        # On the record when he approved: board state keeps the systems waived then; the legacy record, its position.
+        if ($waiver -and $approval -and $approval.source -eq 'board' -and @($approval.recordWaivers) -contains $s.name) { continue }
+        $agreed = if (-not $approval -or $approval.source -eq 'legacy') { [regex]::Matches($wkrText, '(?m)^Spec agreed:') | Select-Object -Last 1 } else { $null }
         if ($waiver -and $agreed -and $waiver.Index -lt $agreed.Index) { continue }
         if ($waiver) { $failures.Add("the 'Docs unchanged: $($s.name)' reason was added after Martin agreed the spec; it must be in the spec he approves"); continue }
         # The docs must say what this item added: a line under "## Docs updated" names the doc and a phrase from it,
