@@ -39,7 +39,22 @@ namespace MigrationTools.Tests
         public static void CleanUp()
         {
             if (_folder == null) { return; }
-            try { Directory.Delete(_folder, true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+            // The owner record goes last, so a folder that cannot be removed now is still swept by a later run.
+            if (TryDelete(Path.Combine(_folder, "cache")) && TryDelete(_folder)) { return; }
+            // The work item store keeps its cache files open until this process exits: remove the folder once it has.
+            try
+            {
+                var script = $"Wait-Process -Id {Process.GetCurrentProcess().Id} -ErrorAction SilentlyContinue; Remove-Item -LiteralPath '{_folder.Replace("'", "''")}' -Recurse -Force -ErrorAction SilentlyContinue";
+                Process.Start(new ProcessStartInfo("powershell.exe", $"-NoProfile -NonInteractive -Command \"{script}\"") { UseShellExecute = false, CreateNoWindow = true });
+            }
+            catch (Exception ex) when (ex is InvalidOperationException || ex is System.ComponentModel.Win32Exception) { }
+        }
+
+        private static bool TryDelete(string folder)
+        {
+            try { if (Directory.Exists(folder)) { Directory.Delete(folder, true); } return true; }
+            catch (IOException) { return false; }
+            catch (UnauthorizedAccessException) { return false; }
         }
 
         private static string Root()
