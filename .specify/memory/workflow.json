@@ -1,6 +1,6 @@
 {
   "autoApprove": { "Bug": { "minConfidence": 90 } },
-  "sharedCommit": "ecd681154089e1311f3ea10d87e545181bcd3bdf",
+  "sharedCommit": "baa6902e65b463754160ed4c4394368796cfa605",
   "itemDocs": "artifacts",
   "mergeMinConfidence": 90,
   "specRoot": "platform/specs",

@@ -15,4 +15,4 @@ Write `## Assessment` to the item's record (`specs/<number>-<name>/item.md`) wit
 - **a Bug** or **a Product Backlog Item**: say why it is bigger than Feedback;
 - **nothing**: say why.
 
-Martin decides. Write his decision when he gives it as `Decided: <his words>`. For "nothing", also write `Removed because: <reason>`.
+Martin decides. Record his decision when he gives it with `record-approval.ps1 -Id <n> -Name Decision -Words "<his words>"`. For "nothing", also write `Removed because: <reason>`.

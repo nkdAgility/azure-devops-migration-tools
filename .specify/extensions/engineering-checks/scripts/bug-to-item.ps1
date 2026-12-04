@@ -28,9 +28,11 @@ $rel = [IO.Path]::GetRelativePath((Get-Location), $a.FullName).Replace('\', '/')
 # already presented and unchanged (for example only moved into the item's folder) is not presented again, so an
 # approval Martin has already given still stands.
 $recText = Get-Content (Get-ItemRecordPath '.' $id) -Raw
-$lastShown = [regex]::Matches("$recText", '(?m)^Spec presented:[ \t]*\S+[ \t]+sha256[ \t]+(?<h>[0-9a-f]{64})') | Select-Object -Last 1
-$stands = -not (Get-SpecApprovalProblem ("$recText" -replace "`r`n", "`n") '.')
-if (-not $stands -and -not ($lastShown -and (Test-TextHash $a.FullName $lastShown.Groups['h'].Value))) { & $rec -Line "Spec presented: $rel sha256 $(Get-TextHash $a.FullName)" }
+# The presented version is kept in board state, never as a line on the record (read here only for an item in flight).
+$st = Get-StoredSpec '.' $id
+$lastHash = if ($st -and $st.presented) { "$($st.presented['sha256'])" } elseif (-not $st) { $m = [regex]::Matches("$recText", '(?m)^Spec presented:[ \t]*\S+[ \t]+sha256[ \t]+(?<h>[0-9a-f]{64})') | Select-Object -Last 1; if ($m) { $m.Groups['h'].Value } }
+$stands = -not (Get-SpecApprovalProblem ("$recText" -replace "`r`n", "`n") '.' $id)
+if (-not $stands -and -not ($lastHash -and (Test-TextHash $a.FullName $lastHash))) { Set-StoredSpecPresented '.' $id $rel (Get-TextHash $a.FullName) }
 & $rec -Section 'Reproduction' -Body (Sec 'Reproduction')
 & $rec -Section 'Cause' -Body (Sec 'Root Cause Hypothesis')
 & $rec -Section 'Proposed fix' -Body (Sec 'Proposed Remediation')

@@ -39,6 +39,18 @@ paths:
 ## Rubber duck
 <the item explained plainly, and the gaps it showed>
 
+## Intent and outcome   (Product Backlog Items)
+What a customer can do afterwards that they cannot today, the hypothesis, and the signal that would show it.
+
+## Feature changed      (Feedback)
+The existing feature it changes, and what changes.
+
+## Vertical slice
+### Step 1: <what a customer can do once it is done>
+- Shows: <where a user sees or uses it>
+- <each of the repo's layers>: <what>, or not needed: <reason>
+One step unless one part must be done before another.
+
 ## Permanent names
 Every name this item creates that cannot easily be changed later without a lot of work: Azure resource names, database tables and columns, API routes, MCP tool names, package IDs, configuration keys, public URLs, issue types and fields. One line each: the name, what it names, and why it is right. Write "None" if there are none. Martin approves them with the spec.
 
@@ -47,4 +59,4 @@ Every name this item creates that cannot easily be changed later without a lot o
 Open findings: N
 ```
 
-Anything you cannot settle goes under `## Questions` as `- Q-n <question> (for <who>) open`. Do not write a spec or change any code.
+Anything you cannot settle goes under `## Questions` as `- Q-n <question> (for <who>) open`. Do not write the spec (spec.md, plan.md) or change any code.
