@@ -20,6 +20,8 @@ projects it used and that each was released. `-Only <scenario>` runs just that s
 ends in six random hex digits and a run id already in use is refused; a run deletes only the `-fresh` target it
 recorded making (`AMTE2E_CREATED_LOG`), checked by id.
 
+Before its closing lines the proof prints how long the run and each scenario took, by phase and with its waiting shown apart, and writes the same as `proof-timings.json`: see [timings.md](timings.md).
+
 ### rerun-3326
 
 Re-run repairs on already migrated items (#3326). See `platform/specs/tfs-object-model/rerun.md`.
