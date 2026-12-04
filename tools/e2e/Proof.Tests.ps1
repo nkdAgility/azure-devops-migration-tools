@@ -371,8 +371,27 @@ Describe "every harness wait goes through Wait-E2E (#3391, C2.1)" {
 Describe "proof.ps1 starts each run with an empty waits file (#3391 review)" {
     It "empties waits.jsonl after the run-id check, so a reused run id does not count an earlier run's waits" {
         $check = $script:Text.IndexOf('is already in use (found:')
-        $reset = $script:Text.IndexOf('Set-Content -Path $env:AMTE2E_WAITS_LOG -Value $null')
+        $reset = $script:Text.IndexOf('try { Set-Content -Path $env:AMTE2E_WAITS_LOG -Value $null -ErrorAction Stop } catch { $env:AMTE2E_WAITS_LOG = $null }')
         $reset | Should -BeGreaterThan $check
         $reset | Should -BeLessThan $script:Text.LastIndexOf('foreach ($d in Get-ChildItem tools/e2e/scenarios -Directory) {')
+    }
+}
+
+Describe "proof timings: waits between phases (#3391 review)" {
+    BeforeAll { . (Join-Path $PSScriptRoot "ProofTimings.ps1") }
+    AfterAll { $env:AMTE2E_TIMING_SCENARIO = $null; $env:AMTE2E_TIMING_PHASE = $null }
+
+    It "keeps waits after a phase closes attributed to that scenario, as other" {
+        $run = New-ProofTimingRun -Item 1 -RunId r -Head h -Work $TestDrive
+        Set-ProofPhase -Run $run -Name wicore -Phase seed
+        Set-ProofPhase -Run $run
+        $env:AMTE2E_TIMING_SCENARIO | Should -Be 'wicore'
+        $env:AMTE2E_TIMING_PHASE | Should -Be 'other'
+    }
+}
+
+Describe "outage timing on older runtimes (#3391 review)" {
+    It "does not use Stopwatch.GetElapsedTime, which needs .NET 7" {
+        Get-Content (Join-Path $PSScriptRoot 'E2EAzDo.psm1') -Raw | Should -Not -Match '::GetElapsedTime\('
     }
 }

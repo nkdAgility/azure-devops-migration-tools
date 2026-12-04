@@ -146,7 +146,8 @@ $env:AMTE2E_CREATED_LOG = Join-Path ([IO.Path]::GetTempPath()) "amte2e-created-$
 $inUse = @($(foreach ($org in $poolOrgs) { @(Get-E2EProjects -Org $org -Prefix "amte2e-$Item-p$RunId-").name; @(Get-E2EProcesses -Org $org -Prefix "amte2e-$Item-p$RunId-").name }) | Where-Object { $_ })
 if ($inUse) { $running.Dispose(); Write-Error "run id $RunId is already in use (found: $($inUse -join ', ')); give another -RunId"; exit 1 }
 # A run id used before (its scratch objects since removed) keeps its work folder: its waits are not this run's.
-Set-Content -Path $env:AMTE2E_WAITS_LOG -Value $null
+# A waits file that cannot be emptied is not used, so an earlier run's waits are never read as this run's.
+try { Set-Content -Path $env:AMTE2E_WAITS_LOG -Value $null -ErrorAction Stop } catch { $env:AMTE2E_WAITS_LOG = $null }
 # Renews this run's leases before each long step (migration, assertions), so they do not expire mid-scenario.
 $renewPool = { foreach ($org in $poolOrgs) { foreach ($h in @(Get-E2EPoolProject -Org $org -Owner $poolRun)) { Set-E2EPoolLease $h.Id $org -Renew } } }
 $releasePool = {

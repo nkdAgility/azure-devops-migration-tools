@@ -185,7 +185,8 @@ function Measure-E2EWait {
 
 # An outage retry is one wait, from the start of its first failed request to the answer or the stop.
 function Complete-E2EOutage([long]$Since) {
-    if ($Since) { Add-E2EWaitRecord "Outage" ([Diagnostics.Stopwatch]::GetElapsedTime($Since).TotalSeconds) }
+    # GetTimestamp/Frequency rather than GetElapsedTime, which needs .NET 7 (the module also loads in Windows PowerShell).
+    if ($Since) { Add-E2EWaitRecord "Outage" (([Diagnostics.Stopwatch]::GetTimestamp() - $Since) / [double][Diagnostics.Stopwatch]::Frequency) }
 }
 
 # Invoke-RestMethod returns parsed JSON as objects, and returns text when it cannot parse the body. Text that is

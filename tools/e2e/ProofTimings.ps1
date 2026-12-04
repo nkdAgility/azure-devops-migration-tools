@@ -38,7 +38,9 @@ function Add-ProofScenarioTiming {
 function Set-ProofPhase {
     param([Parameter(Mandatory)]$Run, [string]$Name, [string]$Phase)
     $now = [datetime]::Now
+    $closed = $null
     if ($Run.Open) {
+        $closed = $Run.Open.Name
         $o = $Run.Open; $s = $Run.Scenarios[$o.Name]
         $s.Phases[$o.Phase] += ($now - $o.Since).TotalSeconds
         $s.EndedAt = $now
@@ -50,6 +52,8 @@ function Set-ProofPhase {
         $Run.Open = [pscustomobject]@{ Name = $Name; Phase = $Phase; Since = $now }
         $env:AMTE2E_TIMING_SCENARIO = $Name; $env:AMTE2E_TIMING_PHASE = $Phase
     }
+    # Between phases, waits still belong to the scenario just worked on (its "other" time), not to no one.
+    elseif ($closed -and -not $Run.Completed) { $env:AMTE2E_TIMING_SCENARIO = $closed; $env:AMTE2E_TIMING_PHASE = 'other' }
     else { $env:AMTE2E_TIMING_SCENARIO = $null; $env:AMTE2E_TIMING_PHASE = $null }
 }
 
