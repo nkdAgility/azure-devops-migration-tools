@@ -1,12 +1,11 @@
 # Items never move back. A stuck item keeps its state and is tagged `blocked` plus one tag saying why, so the
 # manager and the worker know what needs doing:
 #   spec-reconcile-required  the agreed spec cannot be met as written; the worker revises it for Martin's approval
-#   outcome-check-failed     an outcome check failed in Validating; the worker fixes the code there
 #   more-information-needed  waiting for an answer the worker cannot find itself
 # -Clear removes `blocked` and the reason tag once the cause is settled.
 #   set-blocked.ps1 -Why spec-reconcile-required [-Id 123]
 #   set-blocked.ps1 -Why spec-reconcile-required -Clear [-Id 123]
-param([Parameter(Mandatory)][ValidateSet('spec-reconcile-required', 'outcome-check-failed', 'more-information-needed')][string]$Why, [switch]$Clear, [int]$Id)
+param([Parameter(Mandatory)][ValidateSet('spec-reconcile-required', 'more-information-needed')][string]$Why, [switch]$Clear, [int]$Id)
 $ErrorActionPreference = 'Stop'
 Import-Module (Join-Path $PSScriptRoot '..\workflow\Workflow.psm1') -Force
 $cfg = Get-WorkflowConfig
