@@ -158,15 +158,34 @@ $poolRun = "proof-$Item-$RunId"
 $env:AMTE2E_POOL_OWNER = "${PID}:$poolRun"
 $env:AMTE2E_POOL_ITEM = $Item
 Import-Module (Join-Path $PWD 'tools/e2e/E2EAzDo.psm1') -Force -WarningAction SilentlyContinue
+# How long the run and each scenario took, and how much of it was waiting (#3391): printed before the closing lines.
+. (Join-Path $PWD 'tools/e2e/ProofTimings.ps1')
+$work = Join-Path ([IO.Path]::GetTempPath()) "amtproof-$Item-$RunId"
+New-Item -ItemType Directory -Force $work | Out-Null
+# Every wait a process of this run makes is appended here (Wait-E2E), with the scenario and phase it belongs to.
+$env:AMTE2E_WAITS_LOG = Join-Path $work 'waits.jsonl'
+$planned = @(Get-ChildItem tools/e2e/scenarios -Directory | Where-Object { $runAll -or $why.ContainsKey($_.Name) } | ForEach-Object Name)
+$timing = New-ProofTimingRun -Item $Item -RunId $RunId -Head "$(git rev-parse HEAD 2>$null)" -Work $work -Planned $planned
+$lastRun = $null
 $poolOrgs = @('nkdagility-adomt-source', 'nkdagility-adomt-target')
 # Azure DevOps stayed unavailable (#3351): the pool's one line is the whole report, after the finally below has run.
-trap { if ($running) { $running.Dispose() }; if ($_.Exception.GetType().Name -eq 'E2EUnavailableException') { "STOPPED: $($_.Exception.Message)"; exit 1 }; break }
+# The timing table comes first, once a scenario was reached (an outage before then prints STOPPED: alone).
+trap {
+    if ($running) { $running.Dispose() }
+    $stopped = $_.Exception.GetType().Name -eq 'E2EUnavailableException'
+    if ($timing) { try { Complete-ProofTimings -Run $timing -Result $(if ($stopped) { 'stopped' } else { 'error' }) -WaitsPath $env:AMTE2E_WAITS_LOG } catch { } }
+    if ($stopped) { "STOPPED: $($_.Exception.Message)"; exit 1 }
+    break
+}
 # What this invocation creates outside the pool is recorded here (by pid as well as run id), so it deletes only that.
 $env:AMTE2E_CREATED_LOG = Join-Path ([IO.Path]::GetTempPath()) "amte2e-created-$Item-$RunId-$PID.log"
 if ($runIdProblem = & $datedRunIdProblem $RunId) { $running.Dispose(); Write-Error $runIdProblem; exit 1 }
 # A run id already in use (passed again with -RunId, or drawn twice) is refused, so no two runs share a name.
 $inUse = @($(foreach ($org in $poolOrgs) { @(Get-E2EProjects -Org $org -Prefix "amte2e-$Item-p$RunId-").name; @(Get-E2EProcesses -Org $org -Prefix "amte2e-$Item-p$RunId-").name }) | Where-Object { $_ })
 if ($inUse) { $running.Dispose(); Write-Error "run id $RunId is already in use (found: $($inUse -join ', ')); give another -RunId"; exit 1 }
+# A run id used before (its scratch objects since removed) keeps its work folder: its waits are not this run's.
+# A waits file that cannot be emptied is not used, so an earlier run's waits are never read as this run's.
+try { Set-Content -Path $env:AMTE2E_WAITS_LOG -Value $null -ErrorAction Stop } catch { $env:AMTE2E_WAITS_LOG = $null }
 & $progress "removing what runs at least 36 hours old left"
 & $sweepOld
 # Renews this run's leases before each long step (migration, assertions), so they do not expire mid-scenario.
@@ -200,18 +219,20 @@ $releasePool = {
     }
 }
 try {
-$work = Join-Path ([IO.Path]::GetTempPath()) "amtproof-$Item-$RunId"
-New-Item -ItemType Directory -Force $work | Out-Null
 foreach ($d in Get-ChildItem tools/e2e/scenarios -Directory) {
     $seed = Join-Path $d.FullName 'seed.ps1'; $assert = Join-Path $d.FullName 'assert.ps1'; $config = Join-Path $d.FullName 'config.json'
     if (-not $runAll -and -not $why.ContainsKey($d.Name)) { continue }
     # wicore-fresh makes a new target project, which the target org may have no room for: it runs only behind the flag.
-    if ($d.Name -eq 'wicore-fresh' -and $env:AMTE2E_FRESH_PROJECTS -ne '1') { "wicore-fresh skipped: AMTE2E_FRESH_PROJECTS is not set"; continue }
+    if ($d.Name -eq 'wicore-fresh' -and $env:AMTE2E_FRESH_PROJECTS -ne '1') { "wicore-fresh skipped: AMTE2E_FRESH_PROJECTS is not set"; Add-ProofScenarioTiming -Run $timing -Name $d.Name -Result 'skipped' | Out-Null; continue }
     # The previous scenario's projects go back to the pool before the next one takes any, and then its scratch
     # processes are deleted, so a hard kill leaves at most one scenario's objects (#3389).
+    # Both are timed as the previous scenario's give-back.
+    if ($lastRun) { Set-ProofPhase -Run $timing -Name $lastRun -Phase 'giveBack' }
     & $releasePool
     & $removeOwn
-    if (-not ((Test-Path $seed) -and (Test-Path $assert) -and (Test-Path $config))) { $notCovered += $d.Name; continue }
+    Set-ProofPhase -Run $timing
+    if (-not ((Test-Path $seed) -and (Test-Path $assert) -and (Test-Path $config))) { $notCovered += $d.Name; Add-ProofScenarioTiming -Run $timing -Name $d.Name -Result 'not covered' | Out-Null; continue }
+    Add-ProofScenarioTiming -Run $timing -Name $d.Name -Start | Out-Null; $lastRun = $d.Name
     # This scenario's run gets its own token, fetched now, not one left from an earlier scenario (#3362).
     $tok = Reset-E2EToken; if ($tok.Expires) { "token for $($d.Name): fetched $(Get-Date -Format HH:mm:ss), expires $($tok.Expires.ToString('HH:mm:ss')) UTC" }
     # Every named resource the seed takes (projects, and processes such as Process or NoBugProcess) gets a scratch
@@ -223,7 +244,7 @@ foreach ($d in Get-ChildItem tools/e2e/scenarios -Directory) {
     $seedText = Get-Content $seed -Raw
     $defaults = [ordered]@{}
     foreach ($m in [regex]::Matches($seedText, '\[string\]\$(\w+)\s*=\s*"([^"]+)"')) { $defaults[$m.Groups[1].Value] = $m.Groups[2].Value }
-    if (-not ($defaults.Contains('Src') -and $defaults.Contains('Tgt'))) { $notCovered += $d.Name; continue }
+    if (-not ($defaults.Contains('Src') -and $defaults.Contains('Tgt'))) { $notCovered += $d.Name; Add-ProofScenarioTiming -Run $timing -Name $d.Name -Result 'not covered' | Out-Null; continue }
     $baseline = 'amte2e-agile'
     $names = [ordered]@{}; $initialise = @()
     foreach ($k in @($defaults.Keys)) {
@@ -239,11 +260,13 @@ foreach ($d in Get-ChildItem tools/e2e/scenarios -Directory) {
     $procKeys = @($names.Keys | Where-Object { $_ -match 'Process$' })
     "== $($d.Name): $(@($names.Keys | Where-Object { $_ -notmatch 'Process$' }) -join ', ') from the pool$(if ($procKeys) { "; processes $(($procKeys | ForEach-Object { "$_=$($names[$_])" }) -join ', ')" })"
     $initFailed = $false
+    if ($initialise) { Set-ProofPhase -Run $timing -Name $d.Name -Phase 'setup' }
     foreach ($p in $initialise) {
         pwsh -NoProfile -File tools/e2e/Initialize-E2EEnvironment.ps1 -Process $p *>&1 | Tee-Object -FilePath (Join-Path $work "$($d.Name).log") -Append
         if ($LASTEXITCODE -ne 0) { $initFailed = $true }
     }
-    if ($initFailed) { & $stopIfUnavailable (Join-Path $work "$($d.Name).log"); $failed += "$($d.Name) (creating its scratch process)"; continue }
+    Set-ProofPhase -Run $timing
+    if ($initFailed) { & $stopIfUnavailable (Join-Path $work "$($d.Name).log"); Add-ProofScenarioTiming -Run $timing -Name $d.Name -Result 'failed' | Out-Null; $failed += "$($d.Name) (creating its scratch process)"; continue }
     $argsFor = { param($script, $map, [hashtable]$extra = @{})
         $declared = @([regex]::Matches((Get-Content $script -Raw), '(?m)\[\w+\]\$(\w+)') | ForEach-Object { $_.Groups[1].Value })
         $a = @(); foreach ($k in $map.Keys) { if ($declared -contains $k) { $a += "-$k", $map[$k] } }
@@ -251,8 +274,11 @@ foreach ($d in Get-ChildItem tools/e2e/scenarios -Directory) {
         , $a }
     $seedArgs = & $argsFor $seed $names
     & $progress "$($d.Name): seed"
+    Set-ProofPhase -Run $timing -Name $d.Name -Phase 'seed'
     pwsh -NoProfile -File $seed @seedArgs *>&1 | Tee-Object -FilePath (Join-Path $work "$($d.Name).log") -Append
-    if ($LASTEXITCODE -ne 0) { & $stopIfUnavailable (Join-Path $work "$($d.Name).log"); $failed += "$($d.Name) (seed)"; & $progress "$($d.Name): seed FAILED"; continue }
+    $seeded = $LASTEXITCODE
+    Set-ProofPhase -Run $timing
+    if ($seeded -ne 0) { & $stopIfUnavailable (Join-Path $work "$($d.Name).log"); Add-ProofScenarioTiming -Run $timing -Name $d.Name -Result 'failed' | Out-Null; $failed += "$($d.Name) (seed)"; & $progress "$($d.Name): seed FAILED"; continue }
     # Pool projects keep their own names (#3366): the seed took each project role under its scratch name as a label,
     # so the label is looked up in this run's leases and the config and assertions get the pool name. A label not in any
     # lease (wicore-fresh's brand-new project) keeps its name.
@@ -264,21 +290,28 @@ foreach ($d in Get-ChildItem tools/e2e/scenarios -Directory) {
     foreach ($k in ($defaults.Keys | Sort-Object { $defaults[$_].Length } -Descending)) { $cfgText = $cfgText.Replace($defaults[$k], $final[$k]) }
     $cfgFile = Join-Path $work "$($d.Name).json"
     $cfgText | Set-Content $cfgFile -Encoding utf8
+    # A lease renewal is timed in the phase it comes before.
+    Set-ProofPhase -Run $timing -Name $d.Name -Phase 'migration'
     & $renewPool
     & $progress "$($d.Name): migration"
     pwsh -NoProfile -File tools/e2e/Invoke-MigrationE2E.ps1 -Config $cfgFile *>&1 | Tee-Object -FilePath (Join-Path $work "$($d.Name).log") -Append
     if ($LASTEXITCODE -ne 0 -and ($others = & $otherRunsProcess (Join-Path $work "$($d.Name).log"))) {
         & $progress "$($d.Name): migration hit another run's process change (VS402805 on $($others -join ', ')); migrating once more"
-        Start-Sleep -Seconds 60
+        Wait-E2E -Seconds 60 -Kind Process
         & $renewPool
         pwsh -NoProfile -File tools/e2e/Invoke-MigrationE2E.ps1 -Config $cfgFile *>&1 | Tee-Object -FilePath (Join-Path $work "$($d.Name).log") -Append
     }
-    if ($LASTEXITCODE -ne 0) { $failed +="$($d.Name) (migration)"; & $progress "$($d.Name): migration FAILED"; continue }
+    $migrated = $LASTEXITCODE
+    Set-ProofPhase -Run $timing
+    if ($migrated -ne 0) { Add-ProofScenarioTiming -Run $timing -Name $d.Name -Result 'failed' | Out-Null; $failed +="$($d.Name) (migration)"; & $progress "$($d.Name): migration FAILED"; continue }
+    Set-ProofPhase -Run $timing -Name $d.Name -Phase 'assertions'
     & $renewPool
     & $progress "$($d.Name): assertions"
     $assertArgs = & $argsFor $assert $final @{ OutFile = (Join-Path $work "$($d.Name).assert.md") }
     pwsh -NoProfile -File $assert @assertArgs *>&1 | Tee-Object -FilePath (Join-Path $work "$($d.Name).log") -Append
-    if ($LASTEXITCODE -ne 0) { & $stopIfUnavailable (Join-Path $work "$($d.Name).log"); $failed += "$($d.Name) (assertions)"; & $progress "$($d.Name): assertions FAILED" } else { & $progress "$($d.Name): passed" }
+    $asserted = $LASTEXITCODE
+    Set-ProofPhase -Run $timing
+    if ($asserted -ne 0) { & $stopIfUnavailable (Join-Path $work "$($d.Name).log"); Add-ProofScenarioTiming -Run $timing -Name $d.Name -Result 'failed' | Out-Null; $failed += "$($d.Name) (assertions)"; & $progress "$($d.Name): assertions FAILED" } else { Add-ProofScenarioTiming -Run $timing -Name $d.Name -Result 'passed' | Out-Null; & $progress "$($d.Name): passed" }
 }
 } catch {
     # Azure DevOps stayed unavailable: nothing is given back, so every lease this run holds is kept (#3351). Giving
@@ -296,6 +329,7 @@ foreach ($d in Get-ChildItem tools/e2e/scenarios -Directory) {
         # Give back every pool project this run holds, whatever else happened above. Each is cleared and renamed back.
         & $progress "giving pool projects back"
         # An outage during this last give-back keeps the leases too: name them, then let the trap print STOPPED last.
+        if ($lastRun) { Set-ProofPhase -Run $timing -Name $lastRun -Phase 'giveBack' }
         try { & $releasePool }
         catch {
             if ($_.Exception.GetType().Name -eq 'E2EUnavailableException') { Get-E2EPoolKeptReport -Orgs $poolOrgs -Owner $poolRun -Item $Item | ForEach-Object { & $progress $_ } }
@@ -309,9 +343,12 @@ foreach ($d in Get-ChildItem tools/e2e/scenarios -Directory) {
             if ($_.Exception.GetType().Name -eq 'E2EUnavailableException') { & $progress "scratch processes not deleted (Azure DevOps unavailable): $($processes -join ', ')" }
             throw
         }
+        Set-ProofPhase -Run $timing
         & $progress "done"
     }
 }
+# The timing table and summary line: after the last give-back, before the closing lines (#3391).
+try { Complete-ProofTimings -Run $timing -Result (Get-ProofResult -NotReleased:([bool]$notReleased.Count) -NothingRun:(-not $scratch) -Failed:([bool]$failed)) -WaitsPath $env:AMTE2E_WAITS_LOG } catch { "proof timings could not be written: $($_.Exception.Message)" }
 "not covered (no seed, config and assert with scratch-project parameters): $($notCovered -join ', ')"
 "pool projects used: $((@($used | Sort-Object -Unique)) -join ', ')"
 "released: $((@($released | Sort-Object -Unique) | ForEach-Object { "$_ (cleared)" }) -join ', ')"

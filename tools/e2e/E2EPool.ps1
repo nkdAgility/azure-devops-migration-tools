@@ -297,7 +297,7 @@ function Wait-E2EPoolRepoSettled([string]$ProjectId, [string]$NewId, [string]$Or
         $listed = @(Get-E2EList "$ProjectId/_apis/git/repositories" $Org)
         if ($listed.Count -eq 1 -and $listed[0].id -eq $NewId) { $good++; if ($good -ge $script:RepoSettleReads) { return } } else { $good = 0 }
         if ($i -ge $tries) { break }
-        Start-Sleep -Seconds $script:RepoSettlePollSeconds
+        Wait-E2E -Seconds $script:RepoSettlePollSeconds -Kind Other
     }
     $waited = $tries * $script:RepoSettlePollSeconds
     $stale = @($listed | Where-Object { $_.id -ne $NewId } | ForEach-Object { "$($_.name) ($($_.id))" })
@@ -457,7 +457,7 @@ function Switch-E2EPoolProcess([string]$ProjectId, [string]$Process, [string]$Or
         }
         for ($i = 0; $i -le $script:ProcessSwitchPolls; $i++) {
             if ((Get-E2EProjectProcessId $ProjectId $Org) -eq $typeId) { $switched = $true; break }
-            if ($i -lt $script:ProcessSwitchPolls) { Start-Sleep -Seconds 3 }
+            if ($i -lt $script:ProcessSwitchPolls) { Wait-E2E -Seconds 3 -Kind Process }
         }
     }
     if (-not $switched) {
@@ -474,7 +474,7 @@ function Switch-E2EPoolProcess([string]$ProjectId, [string]$Process, [string]$Or
         $missing = @($want | Where-Object { $_ -notin $have })
         if (-not $missing) { break }
         if ($i -ge 20) { throw "Project $ProjectId in $Org is on '$Process' but lacks its work item types: $($missing -join ', ')." }
-        Start-Sleep -Seconds 3
+        Wait-E2E -Seconds 3 -Kind Process
     }
 }
 
@@ -509,7 +509,7 @@ function Assert-E2EPoolOffProcess([string]$ProjectId, [string]$Process, [string]
         }
         if (-not $left.Count) { return }
         if ($i -ge $Tries - 1) { throw "Project $ProjectId in $Org is on '$Process' but work items in it still have types from another process: $($left -join ', '). Its lease is kept." }
-        Start-Sleep -Seconds $WaitSeconds
+        Wait-E2E -Seconds $WaitSeconds -Kind Process
     }
 }
 
@@ -525,7 +525,7 @@ function Rename-E2EPoolProject([string]$ProjectId, [string]$Name, [string]$Org) 
             $q = try { Invoke-E2ERest "_apis/projects/$([Uri]::EscapeDataString($Name))" -Org $Org } catch { Assert-E2EAvailable $_; $null }
             if ($q -and $q.id -eq $ProjectId) { break }
             if ($i -ge 19) { throw "Project $ProjectId in $Org is not readable as '$Name' after the rename." }
-            Start-Sleep -Seconds 3
+            Wait-E2E -Seconds 3 -Kind Other
         }
     }
     # The single repo is named after the project, as in a fresh project.
@@ -551,6 +551,12 @@ function Get-E2EPoolHeld([string]$Label, [string]$Org) {
 # it holds, the run gets the same project, switched to $Process. Creates no project.
 function Request-E2EPoolProject {
     param([Parameter(Mandatory)][string]$Name, [string]$Process = $script:BaseProcess, [Parameter(Mandatory)][string]$Org)
+    # The whole take (clearing and labelling included) is one pool-take wait, less any process switch or outage inside
+    # it, which are recorded as those (#3391).
+    Measure-E2EWait -Kind Pool -ScriptBlock { Request-E2EPoolProjectTimed $Name $Process $Org }
+}
+
+function Request-E2EPoolProjectTimed([string]$Name, [string]$Process, [string]$Org) {
     Assert-E2EName $Name
     $me = (Get-E2EPoolOwner).Token
     $mine = Get-E2EPoolHeld $Name $Org

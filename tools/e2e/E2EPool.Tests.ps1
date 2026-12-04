@@ -1490,3 +1490,89 @@ Describe "Each scenario's run gets its own token (#3362)" {
         $reset | Should -BeLessThan $seed
     }
 }
+
+# Every harness wait is timed where it happens (#3391). Waits are appended to AMTE2E_WAITS_LOG as JSON lines.
+Describe "waits are recorded (#3391)" {
+    BeforeEach {
+        $script:Log = Join-Path $TestDrive "waits-$([Guid]::NewGuid().ToString('N')).jsonl"
+        $env:AMTE2E_WAITS_LOG = $script:Log; $env:AMTE2E_TIMING_SCENARIO = 'wicore'; $env:AMTE2E_TIMING_PHASE = 'seed'
+        $env:AMTE2E_POOL_OWNER = "4242:runA"
+    }
+    AfterEach { $env:AMTE2E_WAITS_LOG = $null; $env:AMTE2E_TIMING_SCENARIO = $null; $env:AMTE2E_TIMING_PHASE = $null }
+
+    It "Wait-E2E -Kind <Kind> appends one line naming the scenario, phase and kind" -ForEach @(@{ Kind = 'Process' }, @{ Kind = 'Other' }, @{ Kind = 'Outage' }) {
+        InModuleScope E2EAzDo -Parameters @{ Kind = $Kind } {
+            param($Kind)
+            Mock Start-Sleep {}
+            Wait-E2E -Seconds 3 -Kind $Kind
+            Should -Invoke Start-Sleep -Times 1 -Exactly -ParameterFilter { $Seconds -eq 3 }
+        }
+        $lines = @(Get-Content $script:Log)
+        $lines.Count | Should -Be 1
+        $w = $lines[0] | ConvertFrom-Json
+        $w.scenario | Should -Be 'wicore'; $w.phase | Should -Be 'seed'; $w.kind | Should -Be $Kind.ToLower()
+        $w.seconds | Should -BeGreaterOrEqual 0
+    }
+
+    It "records nothing for -Kind None, nor when no waits file is named" {
+        InModuleScope E2EAzDo { Mock Start-Sleep {}; Wait-E2E -Seconds 3 -Kind None }
+        Test-Path $script:Log | Should -BeFalse
+        $env:AMTE2E_WAITS_LOG = $null
+        InModuleScope E2EAzDo { Mock Start-Sleep {}; Wait-E2E -Seconds 3 -Kind Other }
+        Test-Path $script:Log | Should -BeFalse
+    }
+
+    It "ignores a waits file it cannot write, and still waits" {
+        $env:AMTE2E_WAITS_LOG = Join-Path $TestDrive 'no\such\folder\waits.jsonl'
+        InModuleScope E2EAzDo { Mock Start-Sleep {}; { Wait-E2E -Seconds 3 -Kind Other } | Should -Not -Throw; Should -Invoke Start-Sleep -Times 1 -Exactly }
+    }
+
+    It "a pool take records one pool wait, less the process switch inside it (FR-007)" {
+        InModuleScope E2EAzDo {
+            Mock Request-E2EPoolProjectTimed { Wait-E2E -Seconds 0.3 -Kind Process; Start-Sleep -Milliseconds 200; [pscustomobject]@{ name = 'amte2e-pool-01' } }
+            (Request-E2EPoolProject -Name 'amte2e-3391-x-src' -Org 'nkdagility-adomt-source').name | Should -Be 'amte2e-pool-01'
+        }
+        $w = @(Get-Content $script:Log | ConvertFrom-Json)
+        @($w.kind) | Should -Be @('process', 'pool')
+        $w[0].seconds | Should -BeGreaterOrEqual 0.25
+        $w[1].seconds | Should -BeGreaterOrEqual 0.15
+        $w[1].seconds | Should -BeLessThan 0.45
+    }
+
+    It "an outage inside a pool take is counted once, as outage" {
+        InModuleScope E2EAzDo {
+            Mock Start-Sleep {}
+            $script:Headers = @{ Authorization = "x" }; $script:n = 0
+            Mock Invoke-RestMethod { $script:n++; if ($script:n -lt 3) { [Threading.Thread]::Sleep(150); $r = [Net.Http.HttpResponseMessage]::new([Net.HttpStatusCode]::ServiceUnavailable); throw [Microsoft.PowerShell.Commands.HttpResponseException]::new("busy", $r) }; [pscustomobject]@{ id = 'p1' } }
+            Mock Request-E2EPoolProjectTimed { Invoke-E2ERest "_apis/projects/p1" -Org 'nkdagility-adomt-source' }
+            Request-E2EPoolProject -Name 'amte2e-3391-x-src' -Org 'nkdagility-adomt-source' | Out-Null
+        }
+        $w = @(Get-Content $script:Log | ConvertFrom-Json)
+        @($w.kind) | Should -Be @('outage', 'pool')
+        $w[0].seconds | Should -BeGreaterOrEqual 0.25
+        $w[1].seconds | Should -BeLessThan 0.25
+    }
+
+    It "an outage retry in Invoke-E2ERest is one outage wait, from the first failed request to the answer" {
+        InModuleScope E2EAzDo {
+            Mock Start-Sleep {}
+            $script:Headers = @{ Authorization = "x" }; $script:n = 0
+            Mock Invoke-RestMethod { $script:n++; if ($script:n -lt 4) { $r = [Net.Http.HttpResponseMessage]::new([Net.HttpStatusCode]::ServiceUnavailable); throw [Microsoft.PowerShell.Commands.HttpResponseException]::new("busy", $r) }; [pscustomobject]@{ value = @() } }
+            Invoke-E2ERest "_apis/projects" -Org 'nkdagility-adomt-source' | Out-Null
+            Should -Invoke Start-Sleep -Times 3 -Exactly
+        }
+        @(Get-Content $script:Log | ConvertFrom-Json).kind | Should -Be @('outage')
+    }
+
+    It "an outage that stops the run is recorded too, and a request that succeeds records nothing" {
+        InModuleScope E2EAzDo {
+            Mock Start-Sleep {}
+            $script:Headers = @{ Authorization = "x" }
+            Mock Invoke-RestMethod { [pscustomobject]@{ value = @() } }
+            Invoke-E2ERest "_apis/projects" -Org 'nkdagility-adomt-source' | Out-Null
+            Mock Invoke-RestMethod { $r = [Net.Http.HttpResponseMessage]::new([Net.HttpStatusCode]::ServiceUnavailable); throw [Microsoft.PowerShell.Commands.HttpResponseException]::new("busy", $r) }
+            { Invoke-E2ERest "_apis/projects" -Org 'nkdagility-adomt-source' } | Should -Throw "*Azure DevOps is unavailable*"
+        }
+        @(Get-Content $script:Log | ConvertFrom-Json).kind | Should -Be @('outage')
+    }
+}
