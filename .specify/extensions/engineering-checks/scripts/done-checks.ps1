@@ -2,13 +2,13 @@
 # The repository names its commands in .specify/memory/done-checks.json:
 #   { "build": "dotnet build", "test": "dotnet test --filter <fast tests>" }
 # Product code is `productPaths` in .specify/memory/workflow.json (default src/). A change that touches none of it
-# (process or docs files only) has no product to build, test or prove: those steps are skipped, and the change's
+# (process or docs files only) has no product to build or test: those steps are skipped, and the change's
 # own scripts are checked instead (every .ps1 and .psm1 it changes must parse).
 param([string]$Base = 'origin/main')
 $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = [Text.Encoding]::UTF8  # git's -z paths are UTF-8
 $cfgPath = '.specify/memory/done-checks.json'
-if (-not (Test-Path $cfgPath)) { Write-Error "Missing ${cfgPath}: the repository must name its build, test and proof commands."; exit 1 }
+if (-not (Test-Path $cfgPath)) { Write-Error "Missing ${cfgPath}: the repository must name its build and test commands."; exit 1 }
 $cfg = Get-Content $cfgPath -Raw | ConvertFrom-Json
 
 $product = @('src/')
@@ -37,8 +37,8 @@ if (-not $touchesProduct) {
     exit 0
 }
 
-# A plain local build and fast test: no record, no gate. The live end-to-end proof is the merge queue's required
-# check on the combined result (the operator, 2026-12-03); a worker may still run one scenario by hand while developing.
+# A plain local build and fast test: no record, no gate. The end-to-end scenarios the spec names run in
+# the merge queue, on the combined result (the operator, 2026-12-03); a worker may still run one by hand while developing.
 foreach ($k in 'build','test') {
     if (-not $cfg.$k) { Write-Error "done-checks.json has no '$k' command."; exit 1 }
     "== ${k}: $($cfg.$k)"

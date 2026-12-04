@@ -1,6 +1,7 @@
 {
+  "buildCommands": ["\\bInvoke-MigrationE2E\\.ps1\\b", "\\bproof\\.ps1\\b"],
   "autoApprove": { "Bug": { "minConfidence": 90 } },
-  "sharedCommit": "9d46b97952668fede6e0c84a4f8c7f2bfef6e2d5",
+  "sharedCommit": "481996cf7f5e2a2b7b2aa524a0ad3c0f20aef895",
   "itemDocs": "artifacts",
   "mergeMinConfidence": 90,
   "specRoot": "platform/specs",
@@ -147,7 +148,6 @@
   ],
   "blockedReasons": [
     "spec-reconcile-required",
-    "outcome-check-failed",
     "more-information-needed"
   ],
   "shifts": {
@@ -248,8 +248,8 @@
         },
         {
           "type": "section",
-          "name": "Outcome checks",
-          "message": "no 'Outcome checks' section (system, command and pass for each)"
+          "name": "End-to-end scenarios",
+          "message": "no 'End-to-end scenarios' section (the repo's scenarios that apply, or 'None: <reason>')"
         },
         {
           "type": "section",
@@ -337,13 +337,13 @@
           "type": "frontMatter",
           "source": "wkr",
           "field": "purpose",
-          "message": "no worker outcome: the WKR file's front matter needs 'purpose:' (the one outcome this worker delivers)"
+          "message": "no worker outcome: the item record's front matter needs 'purpose:' (the one outcome this worker delivers)"
         },
         {
           "type": "frontMatter",
           "source": "wkr",
           "field": "paths",
-          "message": "no paths: the WKR file's front matter needs 'paths:' (what this item may edit)"
+          "message": "no paths: the item record's front matter needs 'paths:' (what this item may edit)"
         },
         {
           "type": "noOpen",
@@ -378,6 +378,11 @@
           "type": "script",
           "run": "pwsh -NoProfile -File .specify/extensions/engineering-checks/scripts/docs-check.ps1",
           "message": "the docs are not reconciled into the spec root"
+        },
+        {
+          "type": "script",
+          "run": "pwsh -NoProfile -File .specify/extensions/engineering-checks/scripts/done-checks.ps1",
+          "message": "the build or the tests do not pass"
         }
       ]
     },

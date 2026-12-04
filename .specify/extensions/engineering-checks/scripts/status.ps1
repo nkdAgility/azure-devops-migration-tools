@@ -2,7 +2,8 @@
 # manager's board state, each item's record and GitHub. It cannot see the WKR sessions: the manager adds each WKR's
 # state (working, waiting on Martin, waiting on CI, stuck) from its session tools, and says where a WKR's own account
 # disagrees with these facts.
-#   pwsh .specify/extensions/engineering-checks/scripts/status.ps1 [-Root <repo>] [-Json]
+#   pwsh .specify/extensions/engineering-checks/scripts/status.ps1 [-Root <repo>]
+# It prints JSON only (-Json is still accepted and changes nothing).
 param([string]$Root = '.', [switch]$Json)
 $ErrorActionPreference = 'Stop'
 Import-Module (Join-Path $PSScriptRoot '..\workflow\Workflow.psm1') -Force
@@ -36,11 +37,12 @@ foreach ($i in $all) {
         if ($v | Where-Object { $_ -in 'FAILURE', 'CANCELLED', 'TIMED_OUT', 'ERROR', 'ACTION_REQUIRED' }) { 'failing' }
         elseif ($v | Where-Object { $_ -in 'RUNNING', 'PENDING', 'EXPECTED', 'QUEUED' }) { 'running' } else { 'passing' }
     } else { '' }
-    $blocked = @($i.tags | Where-Object { $_ -match '^(blocked|outcome-check-failed|spec-reconcile-required|more-information-needed)' })
+    $blocked = @($i.tags | Where-Object { $_ -match '^(blocked|spec-reconcile-required|more-information-needed)' })
     [ordered]@{
         wkr       = if ($wkr) { "$wkr" } else { '(none)' }
         item      = $i.id
         title     = $i.title
+        type      = $i.type
         state     = $i.state
         inState   = Format-Age (Get-StateSince $i)
         lastSeen  = Format-Age (Get-LastActivity $i $Root)
@@ -66,18 +68,6 @@ $runs = @()
 Push-Location $Root; try { $out = gh run list --limit 50 --json status,name,headBranch 2>$null } finally { Pop-Location }
 if ($LASTEXITCODE -eq 0 -and $out) { $runs = @(("$out" | ConvertFrom-Json) | Where-Object { $_.status -ne 'completed' }) }
 
-if ($Json) { [ordered]@{ rows = $rows; wip = @($wip); queued = $queued; runs = $runs } | ConvertTo-Json -Depth 6; exit 0 }
-
-$ask = @($rows | Where-Object { $_.questions.Count -or $_.blocked.Count })
-"## Waiting on Martin"
-if ($ask) { $ask | ForEach-Object { "- $($_.wkr) #$($_.item): $((@($_.questions) + @($_.blocked)) -join ', ')" } } else { '- nothing recorded on the items (the manager adds QUESTIONs asked in chat)' }
-''
-"## WIP: $(@($wip) -join ' · ') · waiting in $($entry -join ', '): $queued"
-"## Paid runs going: $($runs.Count)$(if ($runs) { ' (' + (($runs | ForEach-Object { "$($_.name) on $($_.headBranch)" }) -join '; ') + ')' })"
-''
-'| WKR | WP | Item | State (for) | Worker state | Last activity | PR | CI | Worker''s next step |'
-'|---|---|---|---|---|---|---|---|---|'
-foreach ($r in ($rows | Sort-Object { $_.wkr }, { [int]$_.item })) {
-    "| $($r.wkr) | $($r.wp) | #$($r.item) $($r.title) | $($r.state) ($($r.inState)) | (not checked) | $($r.lastSeen) | $($r.pr) | $($r.ci) | (not checked) |"
-}
+# Facts only, as data: the manager draws the cards from them.
+[ordered]@{ rows = $rows; wip = @($wip); queued = $queued; runs = $runs } | ConvertTo-Json -Depth 6
 exit 0

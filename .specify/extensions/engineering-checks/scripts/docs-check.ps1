@@ -64,7 +64,7 @@ foreach ($d in @(Get-ChildItem specs -Recurse -Filter discrepancies.md -ErrorAct
     $open = Select-String $d.FullName -Pattern '(?i)\b(open|unresolved)\b' -SimpleMatch:$false
     if ($open) { $failures.Add("$($d.FullName): discrepancies are still open") }
 }
-# The item's folder (specs/<issue>-<name>/) is kept until the outcome checks have passed; pr-ready.ps1 requires it
+# The item's folder (specs/<issue>-<name>/) is kept until the item is built; pr-ready.ps1 requires it
 # deleted, once reconciled into $root/, before the pull request is marked ready.
 
 if ($failures.Count) { $failures | ForEach-Object { Write-Error $_ -ErrorAction Continue }; exit 1 }

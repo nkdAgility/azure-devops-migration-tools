@@ -3,6 +3,7 @@
 Set-StrictMode -Version Latest
 
 $script:MoveMarker = 'nkda-move'
+$script:StoreRoot = $null  # set by Get-WorkflowConfig; unset, board state is read from the current folder's checkout
 
 # ---------------------------------------------------------------- configuration
 
@@ -41,7 +42,16 @@ function Get-WorkflowConfigProblem($Config) {
             elseif ($e.ContainsKey('allowWhenApproved') -and $e['allowWhenApproved'] -isnot [bool]) { "the operatorOnly entry '$($e['name'])' has an allowWhenApproved that is not true or false" }
         }
     }
+    # buildCommands (optional): the repo's own build, test and end-to-end commands the guard treats as a build run,
+    # each a regular expression, as a list of strings. Default: none.
+    if ($Config -is [hashtable] -and $Config.ContainsKey('buildCommands')) {
+        $bc = $Config['buildCommands']
+        if ($null -eq $bc -or $bc -is [string] -or -not ($bc -is [System.Collections.IEnumerable])) { 'buildCommands is not a list of strings' }
+        else { foreach ($b in @($bc)) { if ($b -isnot [string] -or -not $b.Trim()) { 'buildCommands has an entry that is not a non-empty string' } } }
+    }
 }
+# The repo's own build-command patterns (buildCommands in its workflow.json); none by default.
+function Get-BuildCommands($Config) { if ($Config -is [hashtable] -and $Config.ContainsKey('buildCommands') -and $Config['buildCommands']) { @($Config['buildCommands'] | Where-Object { $_ -is [string] -and $_.Trim() }) } else { @() } }
 # The operatorOnly entry a command matches (case-insensitive wildcards, on the whole command or any part of a chain), or $null.
 function Get-OperatorOnlyMatch($Config, [string]$Command) {
     if (-not ($Config -is [hashtable]) -or -not $Config.ContainsKey('operatorOnly') -or -not "$Command".Trim()) { return $null }
@@ -59,12 +69,7 @@ function Test-IsFinished($Config, [string]$State) { $d = $Config.states | Where-
 # The position of a state in an order, whatever the case of its name (a board's "building" is the order's "Building"); -1 if absent.
 function Get-StateIndex($Order, [string]$State) { $o = @($Order); for ($k = 0; $k -lt $o.Count; $k++) { if ("$($o[$k])" -ieq $State) { return $k } }; -1 }
 
-function Test-IsParent($Item) { $Item.type -in 'Package', 'Work package' -or ($Item.ContainsKey('children') -and @($Item.children).Count -gt 0) }
-
-# A work package that groups several options: by default ("children") each option writes its own pre-build spec
-# while the parent waits for them. With "groupedWorkPackage": "one-spec" the parent carries one pre-build spec, a
-# section per option, and flows through the main order itself; its options do not move on their own, they follow it.
-function Test-OneSpec($Config) { $Config.ContainsKey('groupedWorkPackage') -and "$($Config.groupedWorkPackage)" -eq 'one-spec' }
+function Test-IsParent($Item) { $Item.ContainsKey('children') -and @($Item.children).Count -gt 0 }
 
 function Get-ItemOrder($Config, $Item) {
     # An item of a parent waits in Approved, then goes straight to Building with its WP (the parent's one spec covers it):
@@ -424,7 +429,7 @@ function Get-ItemEvidence {
 }
 
 function Get-FrontMatter([string]$Text) {
-    # The WKR file's front matter: the first block between a line "---" and the next line "---", as a map of
+    # The item record's front matter: the first block between a line "---" and the next line "---", as a map of
     # field -> value (scalars) or field -> list (a field followed by "- item" lines). $null when there is no closed block.
     $lines = $Text -replace "`r`n", "`n" -split "`n"
     $open = [array]::IndexOf(@($lines | ForEach-Object { $_.Trim() }), '---')
@@ -560,7 +565,8 @@ function Get-SpecApproval([string]$Text, [string]$Root = '.', $Id) {
         foreach ($fx in @($a['fixes'] | Where-Object { $_ })) { if ($acc.Contains("$($fx['from'])")) { $acc.Add("$($fx['to'])") } }
         # A presentation after the approval needs a new approval, unless it shows a version the approval covers.
         $pres = $st.presented
-        $later = $pres -and "$($pres['at'])" -gt "$($a['at'])"
+        # Compared as times: board state reads its timestamps back as dates, and as text they keep only whole seconds.
+        $later = $pres -and $pres['at'] -and (-not $a['at'] -or ([datetime]$pres['at']).ToUniversalTime() -gt ([datetime]$a['at']).ToUniversalTime())
         return @{ source = 'board'; words = "$($a['words'])"; path = "$($a['path'])"; sha256 = "$($a['sha256'])"; accepted = $acc
                   presented = $(if ($later) { "$($pres['sha256'])" } else { $null }); recordWaivers = @($a['recordWaivers'] | Where-Object { $_ }) }
     }
@@ -633,6 +639,13 @@ function Resolve-SkillsFolder([string]$Path) {
     # A skills folder may be a link (the Hub's .claude/skills points at platform/capabilities/skills). Its target is
     # resolved against the link's own folder, not the current directory, so files under it can be read.
     $i = Get-Item $Path -Force -ErrorAction SilentlyContinue
+    # A real link is followed first. Git on Windows can create a file-type link to a folder (in a worktree, say): it
+    # looks like an empty file and cannot be read, but its target is the folder.
+    if ($i -and $i.LinkType -and $i.Target) {
+        $t = "$(@($i.Target)[0])"
+        $abs = if ([IO.Path]::IsPathRooted($t)) { $t } else { [IO.Path]::GetFullPath((Join-Path (Split-Path $Path -Parent) $t)) }
+        if (Test-Path $abs -PathType Container) { return $abs }
+    }
     # Where git checks out symlinks as plain files (core.symlinks false), the link is a small file holding its target
     # path: that path is the folder (ADMP's .claude/skills holds "../.agents/skills").
     if ($i -is [IO.FileInfo] -and $i.Length -lt 512) {
@@ -739,6 +752,14 @@ function Set-StoredApproval($Id, [string]$Name, [string]$Words) {
     if (-not $r['approvals']) { $r['approvals'] = @{} }
     $r['approvals'][$Name] = @{ words = $Words; at = (Get-Date).ToUniversalTime().ToString('o') }; Write-BoardState $s
 }
+# The confidence a gate's evidence recorded (the Output Done figure merge.ps1 reads), kept in board state because the
+# reviews file it came from is removed before the pull request is marked ready.
+function Get-StoredConfidence($Id, [string]$Gate) { $s = Read-BoardState; $k = "$Id"; if ($s.ContainsKey($k) -and $s[$k]['confidence'] -and $s[$k]['confidence'].ContainsKey($Gate)) { $s[$k]['confidence'][$Gate] } else { $null } }
+function Set-StoredConfidence($Id, [string]$Gate, [int]$Value) {
+    $s = Read-BoardState; $r = Get-ItemRecord $s $Id
+    if (-not $r['confidence']) { $r['confidence'] = @{} }
+    $r['confidence'][$Gate] = @{ value = $Value; at = (Get-Date).ToUniversalTime().ToString('o') }; Write-BoardState $s
+}
 function Get-StoredWorktree($Id) { $s = Read-BoardState; $k = "$Id"; if ($s.ContainsKey($k)) { $s[$k]['worktree'] } else { $null } }
 function Set-StoredWorktree($Id, [string]$Path) { $s = Read-BoardState; $r = Get-ItemRecord $s $Id; if ($r['worktree'] -ne $Path) { $r['worktree'] = $Path; Write-BoardState $s } }
 
@@ -824,7 +845,8 @@ function Test-Check {
         'wkrAssigned'     { $script:StoreRoot = $Root; [bool](Get-StoredWkr $Item.id) }
         'approved'        { $script:StoreRoot = $Root; [bool](Get-StoredApproval $Item.id $Check.name) }
         'specAgreed'      { $null -eq (Get-SpecApprovalProblem $Evidence $Root $ev.id) }
-        'retroDone'       { [bool](Get-RetroNote $Config $ev $Root) }
+        # One retrospective per worker: an item of a parent closes without a note of its own (the parent carries it).
+        'retroDone'       { ($Item -is [System.Collections.IDictionary] -and $Item.Contains('parent') -and $Item['parent']) -or [bool](Get-RetroNote $Config $ev $Root) }
         'noOpen'          { $s = Get-Section $Evidence $Check.name; $null -eq $s -or -not [regex]::IsMatch($s, '(?i)\bopen\b') }
         'noOpenQuestions' { @(Get-OpenQuestions $Evidence).Count -eq 0 }
         'confidence'      {
@@ -887,7 +909,7 @@ function Get-ShiftKey($Config, [string]$From, [string]$To) {
 
 function Test-Move {
     # Returns @{ ok; shift; failures; skipped } without changing anything.
-    param($Config, $Item, [Parameter(Mandatory)][string]$To, $Adapter, [string]$Root = '.', [object[]]$AllItems, [switch]$SkipScripts)
+    param($Config, $Item, [Parameter(Mandatory)][string]$To, $Adapter, [string]$Root = '.', [object[]]$AllItems, [switch]$SkipScripts, [string]$Reason)
     $from = $Item.state
     $failures = [Collections.Generic.List[string]]::new()
     $skipped = [Collections.Generic.List[string]]::new()
@@ -925,6 +947,9 @@ function Test-Move {
     if ($shift) {
         $evItem = Get-EvidenceItem $Item $Adapter $Root
         $evidence = Get-ItemEvidence $evItem $Root
+        # Out of Proposed to Removed or Closed, the move's own reason ("Removed because: ...", "Done by: ...") is its
+        # evidence: nothing is written on the issue.
+        if ($Reason -and $from -eq (Get-EntryState $Config) -and ($key -eq '*>Removed' -or $isExtra)) { $evidence = "$evidence`n$Reason" }
         foreach ($c in $shift.checks) {
             $r = Test-Check -Check $c -Item $Item -EvidenceItem $evItem -Evidence $evidence -Adapter $Adapter -Root $Root -SkipScripts:$SkipScripts -Config $Config
             if ($r -and $r.ContainsKey('skipped')) { $skipped.Add($r.message) }
@@ -954,7 +979,7 @@ function Move-WorkItem {
         return @{ ok = $true; moved = $false; message = "state field was empty; set it to $To" }
     }
     $all = @(& $Adapter.GetItems)
-    $t = Test-Move -Config $Config -Item $item -To $To -Adapter $Adapter -Root $Root -AllItems $all
+    $t = Test-Move -Config $Config -Item $item -To $To -Adapter $Adapter -Root $Root -AllItems $all -Reason $Reason
     if (-not $t.ok) { return @{ ok = $false; moved = $false; from = $item.state; to = $To; failures = $t.failures } }
     if ($WhatIf) { return @{ ok = $true; moved = $false; from = $item.state; to = $To; shift = $t.shift.name } }
 
@@ -1013,7 +1038,7 @@ function Sync-ItemWatch {
     $open = @(Get-OpenQuestions (Get-ItemEvidence $item $Root))
     $tag = $Config.tags.blocked
     $isBlocked = $item.tags -contains $tag
-    # `blocked` also stays while a reason tag (spec-reconcile-required, outcome-check-failed, ...) is on the item.
+    # `blocked` also stays while a reason tag (spec-reconcile-required, more-information-needed) is on the item.
     $reasons = @($Config['blockedReasons'] | Where-Object { $_ -and $item.tags -contains $_ })
     $want = [bool]($open.Count -or $reasons.Count)
     if ($want -and -not $isBlocked) { & $Adapter.SetTag $item $tag $true }
@@ -1127,8 +1152,7 @@ function Invoke-WorkflowManager {
     foreach ($item in @(& $Adapter.GetItems)) {
         if ($grouped.ContainsKey("$($item.id)")) { continue }
         $def = Get-StateDef $Config $item.state
-        $parentReady = (Test-IsParent $item) -and (Test-StateFlag $Config $item.state 'parentsSplit') -and -not (Test-OneSpec $Config)
-        if (($def.kind -notin 'work', 'wait-children' -and -not $parentReady) -or $item.tags -contains $blocked) { continue }
+        if ($def.kind -notin 'work', 'wait-children' -or $item.tags -contains $blocked) { continue }
         $full = & $Adapter.GetItem $item.id
         $iorder = Get-ItemOrder $Config $full
         $i = Get-StateIndex $iorder $item.state; if ($i -lt 0 -or $i -ge $iorder.Count - 1) { continue }
@@ -1162,12 +1186,11 @@ function Invoke-WorkflowManager {
         $handed = @($all | Where-Object { $_.state -eq $w.name -and $bs.ContainsKey("$($_.id)") -and "$($bs["$($_.id)"]['pullTo'])" -eq $next.name })
         $handedIds = @($handed | ForEach-Object { "$($_.id)" })
         $free = if ($next.wipLimit) { $next.wipLimit - @($all | Where-Object { $_.state -eq $next.name }).Count - $handed.Count } else { [int]::MaxValue }
-        foreach ($cand in @(Get-PullOrder $Config @($all | Where-Object { $_.state -eq $w.name -and $_.tags -notcontains $blocked -and $handedIds -notcontains "$($_.id)" -and -not $grouped.ContainsKey("$($_.id)") -and -not ((Test-StateFlag $Config $w.name 'parentsSplit') -and (Test-IsParent $_) -and -not (Test-OneSpec $Config)) }))) {
+        foreach ($cand in @(Get-PullOrder $Config @($all | Where-Object { $_.state -eq $w.name -and $_.tags -notcontains $blocked -and $handedIds -notcontains "$($_.id)" -and -not $grouped.ContainsKey("$($_.id)") }))) {
             # An Expedite item is pulled even into a full state; the others wait for a free slot.
             if ($free -le 0 -and -not ($Config.tags.expedite -and @($cand.tags) -contains $Config.tags.expedite)) { break }
-            # Which worker owns an item is kept in the board state (an older "WKR:" line on the item still counts).
+            # Which worker owns an item is kept in the board state only.
             $owner = Get-StoredWkr $cand.id
-            if (-not $owner) { $legacy = [regex]::Match((Get-ItemEvidence $cand $Root), '(?m)^WKR:\s*(\S+)'); if ($legacy.Success) { $owner = $legacy.Groups[1].Value } }
             if (-not $owner -and $cand.ContainsKey('parent') -and $cand.parent) { $owner = Get-StoredWkr $cand.parent }
             # A worker is given out when an item is pulled into the first work state of the order.
             $firstWork = @($order | Where-Object { (Get-StateDef $Config $_).kind -eq 'work' })[0]
@@ -1189,7 +1212,7 @@ function Invoke-WorkflowManager {
         $since = Get-StateSince $item
         $waited = [math]::Round(($Now - $since.ToUniversalTime()).TotalHours, 1)
         if ($item.tags -contains $blocked) { $report.attention += @{ kind = 'blocked'; id = $item.id; state = $item.state; waitedHours = $waited } }
-        elseif ($def.kind -eq 'wait-martin' -or ((Test-IsParent $item) -and (Test-StateFlag $Config $item.state 'parentsSplit') -and -not (Test-OneSpec $Config))) { $report.attention += @{ kind = 'decision'; id = $item.id; state = $item.state; waitedHours = $waited } }
+        elseif ($def.kind -eq 'wait-martin') { $report.attention += @{ kind = 'decision'; id = $item.id; state = $item.state; waitedHours = $waited } }
         foreach ($oq in @(Get-OpenQuestions (Get-ItemEvidence $item $Root))) { $report.attention += @{ kind = 'question'; id = $item.id; question = $oq.id; state = $item.state } }
         # The options of a one-spec work package have no worker of their own: its worker is watched, not them.
         if ($def.kind -eq 'work' -and $def.stuckAfterMinutes -and $item.tags -notcontains $blocked -and -not $grouped.ContainsKey("$($item.id)")) {
@@ -1226,6 +1249,6 @@ function Format-AttentionList($Report) {
     $lines -join "`n"
 }
 
-Export-ModuleMember -Function New-ManagerDir, Set-StoredApproval, Get-EvidenceItem, Get-TopicBranch, Get-SupportedState, Get-AdoptionPlan, Format-AdoptionPlan, Invoke-AdoptionApply, Test-IsParent, Get-ItemOrder, Get-WorkflowConfig, Get-WorkflowConfigProblem, Get-OperatorOnlyMatch, Get-StateIndex, Get-PullOrder, Get-SharedDriftAt, Get-SliceLayers, Get-SliceProblem, Get-CategoryState, Get-EntryState, Test-StateFlag, Test-IsFinished, Get-StateDef, New-FileBoardAdapter, New-GitHubBoardAdapter, Get-BoardAdapter,
+Export-ModuleMember -Function New-ManagerDir, Set-StoredApproval, Get-StoredConfidence, Set-StoredConfidence, Get-BuildCommands, Get-EvidenceItem, Get-TopicBranch, Get-SupportedState, Get-AdoptionPlan, Format-AdoptionPlan, Invoke-AdoptionApply, Test-IsParent, Get-ItemOrder, Get-WorkflowConfig, Get-WorkflowConfigProblem, Get-OperatorOnlyMatch, Get-StateIndex, Get-PullOrder, Get-SharedDriftAt, Get-SliceLayers, Get-SliceProblem, Get-CategoryState, Get-EntryState, Test-StateFlag, Test-IsFinished, Get-StateDef, New-FileBoardAdapter, New-GitHubBoardAdapter, Get-BoardAdapter,
     Get-ItemEvidence, Get-Section, Get-ItemMoves, Get-StateSince, Test-Check, Test-Move, Move-WorkItem, Invoke-WorkflowManager, Format-AttentionList, Get-OpenQuestions, Sync-ItemWatch,
     Get-SpecAgreed, Get-SpecApprovalProblem, Get-SpecApproval, Get-StoredSpec, Set-StoredSpecPresented, Set-StoredSpecApproval, Add-StoredSpecFix, Get-CurrentItemId, Get-StoredApproval,Resolve-SpecPath, Get-SharedSource, Get-RetroNote, Get-TextHash, Test-TextHash, Get-ItemFolder, Get-ItemRecordPath, New-ItemFolder, Get-ItemDocsMode, Get-ArtifactName, Get-ItemArtifacts, Get-ItemArtifactText, Get-ItemArtifactVersions, Get-ItemDocFiles, Publish-ItemDocs, Get-ItemDocsDrift, Restore-ItemDocs, Get-ItemDocsRepoArgs, Get-LastActivity, Get-StoredWkr, Get-ItemRoot, Get-StoredWorktree, Set-StoredWorktree, Get-FrontMatter, Get-SkillText, Get-SkillCopies, Resolve-SkillsFolder, Get-SharedDrift
