@@ -86,6 +86,7 @@ When an item stops because it is blocked, tag it at once with `set-blocked.ps1 -
 - Before a worker's DECISION reaches the operator, check it against the worker rules. A question the rules already settle goes back to the worker, naming the rule. So does a work package split without an ordering reason.
 - Before you file an item a worker asks for, ask Fable whether it belongs in the worker's own item.
 - Before filing a Bug, Feedback item or Product Backlog Item, search the board for the same problem or request. If one is there, add to it instead. A duplicate is never filed.
+- Never add `Expedite`. When the operator asks for an item to be expedited, record his words with `record-approval.ps1 -Id <n> -Name Expedite -Words "<his words>"`, then add the tag.
 - Every DECISION you bring the operator carries a `Fable:` line with its assessment. With no `Fable:` line, don't ask it.
 - When a worker's item reaches Closed or Removed and the worker has no open pull request, archive its session.
 - You keep the main checkout clean and current with `origin/main`: after every merge, and before every pass. Anything uncommitted or unpushed you find there, you bring to the operator once, with what it is, and you never leave it to a worker.
