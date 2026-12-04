@@ -89,19 +89,25 @@ function Invoke-E2ERest {
     # A WIQL query is sent as a POST but only reads, so it is retried like a GET; every other POST is a write.
     $reads = $Method -eq "GET" -or ($Method -eq "POST" -and $Path -match "(^|/)_apis/wit/wiql(\?|$)")
     $dropped = 0; $busy = 0
+    # Set at the start of the first request that failed for an outage; the retry is recorded as one wait (#3391).
+    $outage = 0L
+    try {
     while ($true) {
         $why = $null
         # A retry can wait minutes, so the token is checked again before each try.
         Assert-E2EToken; $params.Headers = $script:Headers
+        $sent = [Diagnostics.Stopwatch]::GetTimestamp()
         try { $r = Invoke-RestMethod @params }
         catch {
             $noResponse = -not $_.Exception.Response -and $_.Exception -is [System.Net.Http.HttpRequestException]
-            if ($noResponse -and $reads -and $dropped -lt 2) { $dropped++; Start-Sleep -Seconds (2 * $dropped); continue }
+            if ($noResponse -and -not $outage) { $outage = $sent }
+            if ($noResponse -and $reads -and $dropped -lt 2) { $dropped++; Wait-E2E -Seconds (2 * $dropped) -Kind None; continue }
             # A dropped connection is Azure DevOps being unavailable, not a refusal: the run stops, keeping its leases.
             if ($noResponse -and -not $reads) { throw [E2EUnavailableException]::new("$call returned no response (the connection was dropped); it is not sent again, as it may have been applied. Every lease is kept.") }
             if ($noResponse) { throw [E2EUnavailableException]::new("$call returned no response (the connection was dropped) after $($dropped + 1) tries; Azure DevOps is unavailable. Every lease is kept.") }
             $status = if ($_.Exception.Response) { [int]$_.Exception.Response.StatusCode } else { 0 }
             if ($status -notin $script:BusyStatuses) { throw }
+            if (-not $outage) { $outage = $sent }
             # A busy write is not sent again either, but it is still Azure DevOps being unavailable, not a refusal.
             if (-not $reads) { throw [E2EUnavailableException]::new("$call returned HTTP $status; it is not sent again, as it may have been applied. Every lease is kept.") }
             $why = "HTTP $status"
@@ -113,13 +119,16 @@ function Invoke-E2ERest {
             # A throttle or sign-in page comes back as 200 with HTML. It is never read as an empty answer (an empty
             # teams list would read as "no lease"). A write is not sent again: it may already have been applied.
             $what = if ($null -eq $r -or ($r -is [string] -and -not $r.Trim())) { "an empty reply" } else { "HTML instead of JSON" }
+            if (-not $outage) { $outage = $sent }
             if (-not $reads) { throw [E2EUnavailableException]::new("$call returned $what; it is not sent again, as it may have been applied. Every lease is kept.") }
             $why = $what
         }
         $busy++
         if ($busy -gt $script:BusyWaits.Count) { throw [E2EUnavailableException]::new("$call returned $why after $busy tries; Azure DevOps is unavailable. Every lease is kept.") }
-        Start-Sleep -Seconds $script:BusyWaits[$busy - 1]
+        Wait-E2E -Seconds $script:BusyWaits[$busy - 1] -Kind None
     }
+    }
+    finally { Complete-E2EOutage $outage }
 }
 
 # Azure DevOps is busy or showing a page instead of an answer: wait and read again (6 tries, about 3¾ minutes in
@@ -133,6 +142,51 @@ class E2EUnavailableException : System.Exception { E2EUnavailableException([stri
 # Called first in a catch that turns a failure into an answer ($null, $false, "NOT RELEASED"): Azure DevOps being
 # unavailable is never such an answer, so it is passed on and the caller stops, keeping its leases.
 function Assert-E2EAvailable($ErrorRecord) { if ($ErrorRecord.Exception -is [E2EUnavailableException]) { throw $ErrorRecord.Exception } }
+
+# Every harness wait goes through Wait-E2E or Measure-E2EWait (#3391), so a proof can say how much of a scenario was
+# waiting. Each appends one JSON line {scenario, phase, kind, seconds} to AMTE2E_WAITS_LOG when proof.ps1 has set it;
+# AMTE2E_TIMING_SCENARIO and AMTE2E_TIMING_PHASE say whose wait it is. Nothing is printed, and a failed write is
+# ignored: timing never changes what a run does. A span (a pool take) counts only what is not already recorded inside
+# it, so an outage during a pool take is counted once, as outage. The stack holds, per open span, the seconds of the
+# waits recorded inside it.
+$script:WaitSpans = [System.Collections.Generic.List[double]]::new()
+function Add-E2EWaitRecord([string]$Kind, [double]$Seconds, [double]$Elapsed = $Seconds) {
+    if ($script:WaitSpans.Count) { $script:WaitSpans[$script:WaitSpans.Count - 1] += $Elapsed }
+    if (-not $env:AMTE2E_WAITS_LOG) { return }
+    try {
+        $line = [ordered]@{ scenario = "$env:AMTE2E_TIMING_SCENARIO"; phase = "$env:AMTE2E_TIMING_PHASE"; kind = $Kind.ToLowerInvariant(); seconds = [Math]::Round([Math]::Max(0.0, $Seconds), 3) } | ConvertTo-Json -Compress
+        [IO.File]::AppendAllText($env:AMTE2E_WAITS_LOG, "$line`n")
+    }
+    catch { }
+}
+
+# Sleeps and records the wait. -Kind None is for a sleep inside a span already recorded as one wait (an outage retry).
+function Wait-E2E {
+    param([Parameter(Mandatory)][double]$Seconds, [ValidateSet("Outage", "Process", "Other", "None")][string]$Kind = "Other")
+    $sw = [Diagnostics.Stopwatch]::StartNew()
+    Start-Sleep -Seconds $Seconds
+    $sw.Stop()
+    if ($Kind -ne "None") { Add-E2EWaitRecord $Kind $sw.Elapsed.TotalSeconds }
+}
+
+# Runs $ScriptBlock and records its time as one wait of $Kind, less the waits recorded inside it.
+function Measure-E2EWait {
+    param([Parameter(Mandatory)][ValidateSet("Pool", "Outage")][string]$Kind, [Parameter(Mandatory)][scriptblock]$ScriptBlock)
+    $script:WaitSpans.Add(0)
+    $sw = [Diagnostics.Stopwatch]::StartNew()
+    try { & $ScriptBlock }
+    finally {
+        $sw.Stop()
+        $inner = $script:WaitSpans[$script:WaitSpans.Count - 1]
+        $script:WaitSpans.RemoveAt($script:WaitSpans.Count - 1)
+        Add-E2EWaitRecord $Kind ($sw.Elapsed.TotalSeconds - $inner) $sw.Elapsed.TotalSeconds
+    }
+}
+
+# An outage retry is one wait, from the start of its first failed request to the answer or the stop.
+function Complete-E2EOutage([long]$Since) {
+    if ($Since) { Add-E2EWaitRecord "Outage" ([Diagnostics.Stopwatch]::GetElapsedTime($Since).TotalSeconds) }
+}
 
 # Invoke-RestMethod returns parsed JSON as objects, and returns text when it cannot parse the body. Text that is
 # JSON (an endpoint whose keys differ only in case) is readable; its callers parse it. Anything else is not.
@@ -163,7 +217,7 @@ function Wait-E2EOperation($op, [int]$TimeoutSeconds = 600) {
     $deadline = (Get-Date).AddSeconds($TimeoutSeconds)
     do {
         if ((Get-Date) -gt $deadline) { throw "Operation $($op.id) did not finish within $TimeoutSeconds seconds." }
-        Start-Sleep -Seconds 3
+        Wait-E2E -Seconds 3 -Kind Other
         $s = Invoke-E2EOperationPoll $op.url
     } while ($s.status -in "notSet", "queued", "inProgress")
     if ($s.status -ne "succeeded") { throw "Operation failed: $($s.status) $($s.resultMessage)" }
@@ -173,22 +227,28 @@ function Wait-E2EOperation($op, [int]$TimeoutSeconds = 600) {
 # One read of an operation's status, with the same waits as Invoke-E2ERest for an HTML page or a busy status.
 # Wait-E2EOperation has already checked that the url is in a test organisation.
 function Invoke-E2EOperationPoll([string]$Url) {
+    $outage = 0L
+    try {
     for ($try = 1; ; $try++) {
         $why = $null
         Assert-E2EToken
+        $sent = [Diagnostics.Stopwatch]::GetTimestamp()
         try { $r = Invoke-RestMethod -Uri $Url -Headers $script:Headers; if (Test-E2EReadableReply $r -Read) { return $r }; $why = "HTML instead of JSON" }
         catch {
             $status = if ($_.Exception.Response) { [int]$_.Exception.Response.StatusCode } else { 0 }
             if ($status -notin $script:BusyStatuses) { throw }
             $why = "HTTP $status"
         }
+        if (-not $outage) { $outage = $sent }
         # The same form as Invoke-E2ERest's line ("<method> <path> in <org> returned ..."), so a proof shows it alike.
         if ($try -ge $script:BusyWaits.Count + 1) {
             $u = [Uri]$Url
             throw [E2EUnavailableException]::new("GET $($u.AbsolutePath.TrimStart('/').Split('/', 2)[1]) in $($u.Segments[1].TrimEnd('/')) returned $why after $try tries; Azure DevOps is unavailable. Every lease is kept.")
         }
-        Start-Sleep -Seconds $script:BusyWaits[$try - 1]
+        Wait-E2E -Seconds $script:BusyWaits[$try - 1] -Kind None
     }
+    }
+    finally { Complete-E2EOutage $outage }
 }
 
 function Get-E2EProcessId([string]$Name, [string]$Org = $script:DefaultOrg) {
@@ -226,7 +286,7 @@ function New-E2EProject {
     # The same checks as before #3366, on the project's own name: it answers by name, and WIQL accepts it.
     for ($i = 0; ; $i++) {
         try { Invoke-E2ERest "$($p.name)/_apis/wit/classificationnodes" -Org $Org | Out-Null; break }
-        catch { Assert-E2EAvailable $_; if ($i -ge 19) { throw }; Start-Sleep -Seconds 3 }
+        catch { Assert-E2EAvailable $_; if ($i -ge 19) { throw }; Wait-E2E -Seconds 3 -Kind Other }
     }
     Wait-E2EProjectInHierarchy $p.name $Org
     $p
@@ -242,7 +302,7 @@ function Wait-E2EProjectInHierarchy([string]$Name, [string]$Org, [int]$Tries = 4
         catch {
             Assert-E2EAvailable $_
             if ($i -ge $Tries) { throw "Project $Org/$Name answers by its name, but the work item store still did not know it after $($Tries * $WaitSeconds) seconds, so a migration would not find it." }
-            Start-Sleep -Seconds $WaitSeconds
+            Wait-E2E -Seconds $WaitSeconds -Kind Other
         }
     }
 }
@@ -285,7 +345,7 @@ function New-E2EDisposableProject {
             if ($env:AMTE2E_CREATED_LOG) { "$Org|$($p.id)|$Name" | Add-Content -Path $env:AMTE2E_CREATED_LOG }
             return $p
         }
-        catch { if ($i -ge 19) { throw }; Start-Sleep -Seconds 3 }
+        catch { if ($i -ge 19) { throw }; Wait-E2E -Seconds 3 -Kind Other }
     }
 }
 
