@@ -38,7 +38,8 @@ namespace MigrationTools.Clients
 
         public static T Run<T>(string step, string organisation, Func<T> work, TimeSpan timeLimit, long cacheGrowthLimitBytes, TimeSpan checkInterval, Func<long> cacheSize)
         {
-            Log.Information("{Step} started for {Organisation}", step, organisation);
+            // Names the cache folder here, not only at start-up: the setting is applied before logging is configured (#3418).
+            Log.Information("{Step} started for {Organisation} (object model cache folder: {CacheFolder})", step, organisation, CacheFolder);
             var watch = Stopwatch.StartNew();
             long startSize = cacheSize();
             var running = Task.Run(work);
