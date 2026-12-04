@@ -367,3 +367,12 @@ Describe "every harness wait goes through Wait-E2E (#3391, C2.1)" {
         $bare | Should -BeNullOrEmpty
     }
 }
+
+Describe "proof.ps1 starts each run with an empty waits file (#3391 review)" {
+    It "empties waits.jsonl after the run-id check, so a reused run id does not count an earlier run's waits" {
+        $check = $script:Text.IndexOf('is already in use (found:')
+        $reset = $script:Text.IndexOf('Set-Content -Path $env:AMTE2E_WAITS_LOG -Value $null')
+        $reset | Should -BeGreaterThan $check
+        $reset | Should -BeLessThan $script:Text.LastIndexOf('foreach ($d in Get-ChildItem tools/e2e/scenarios -Directory) {')
+    }
+}
