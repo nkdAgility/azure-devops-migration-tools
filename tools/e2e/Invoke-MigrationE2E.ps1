@@ -20,6 +20,10 @@
     is copied to a short temp folder before running. The tool is run from -LogDirectory, so its logs are written
     there and kept after the copied build is removed; the path is printed as LOGS.
 
+    Each run has its own folder, <root>\<item>\<run> (see E2ERunFolder.psm1), holding the copied build and the run's
+    own object-model cache, set through MigrationTools__ObjectModelCacheDirectory and printed as CACHE. The folder is
+    removed when the run ends; a killed run's folder is removed by the next run under the same item (#3418).
+
 .EXAMPLE
     ./tools/e2e/Invoke-MigrationE2E.ps1 -Config ./my-scenario.json
 #>
@@ -29,6 +33,8 @@ param(
     [string]$BuildOutput,
     # Working directory for the run; the tool writes logs\<timestamp> here. Defaults to a new temp folder that is kept.
     [string]$LogDirectory,
+    # The item the run belongs to; names its folder <root>\<item>\<run>. Else AMTE2E_ITEM, else .specify/items/current.json.
+    [string]$Item,
     [string]$Filter ="Saved as|Could not save|could not be migrated|Continuing|Too many|stopped|failed|Exiting",
     [string[]]$AllowedOrganisation = @(
         "https://dev.azure.com/nkdagility-adomt-source",
@@ -45,6 +51,7 @@ $AllowedOrganisation = @($AllowedOrganisation | ForEach-Object { $_.TrimEnd('/')
 
 # Validate everything before touching the environment or the disk.
 $configPath = (Resolve-Path $Config).Path
+if ($configPath.Contains('"')) { throw "The config path cannot contain a double quote: $configPath" }
 if (-not (Test-Path (Join-Path $BuildOutput "devopsmigration.exe"))) { throw "Build MigrationTools.ConsoleFull first: $BuildOutput" }
 
 $endpoints = (Get-Content $configPath -Raw | ConvertFrom-Json).MigrationTools.Endpoints
@@ -100,32 +107,56 @@ $saved = @{}
 foreach ($v in $varNames) { $saved[$v] = [Environment]::GetEnvironmentVariable($v) }
 
 $runId = [Guid]::NewGuid().ToString("N").Substring(0, 8)
-$runDir = Join-Path ([IO.Path]::GetTempPath()) ("amt-e2e-" + $runId)
+# Each run gets <root>\<item>\<run>, holding its own object-model cache (#3418), so runs never share or grow the
+# user's %LOCALAPPDATA%\Microsoft\Azure DevOps\11.0. A build without the setting ignores it and uses the shared folder.
+Import-Module (Join-Path $PSScriptRoot "E2ERunFolder.psm1") -Force
+$run = New-E2ERunFolder -Item $Item -RepoRoot $RepoRoot -RunId $runId
+foreach ($s in $run.Swept) { Write-Host "Removed the folder of an earlier run whose processes have exited: $s" }
+$cacheVar = "MigrationTools__ObjectModelCacheDirectory"
+$overrides[$cacheVar] = $run.Cache
+$varNames = @($overrides.Keys)
+$saved[$cacheVar] = [Environment]::GetEnvironmentVariable($cacheVar)
+"CACHE: $($run.Cache)"
+$runDir = Join-Path $run.RunFolder "build"
 # The tool writes logs to the current working directory (#3216), so run it from a separate folder that is kept.
 if (-not $LogDirectory) { $LogDirectory = Join-Path ([IO.Path]::GetTempPath()) ("amt-e2e-logs-" + $runId) }
-$pushed = $false
 $exitCode = 1
 try {
     Copy-Item $BuildOutput $runDir -Recurse
     New-Item -ItemType Directory -Force $LogDirectory | Out-Null
     foreach ($v in $varNames) { [Environment]::SetEnvironmentVariable($v, $overrides[$v]) }
-    Push-Location $LogDirectory
-    $pushed = $true
     $logPath = $null
-    & (Join-Path $runDir "devopsmigration.exe") execute --config $configPath --skipVersionCheck --disableTelemetry 2>&1 |
-        ForEach-Object {
-            $line = "$_"
-            # Report the path the tool resolved, which may be the LocalAppData fallback.
-            if ($line -match 'Logpath: (.+?)\s*$') { $logPath = $Matches[1] }
-            if ($line -match $Filter) { if ($pat) { $line.Replace($pat, "***") } else { $line } }
-        }
-    $exitCode = $LASTEXITCODE
+    # Run through cmd so stdout and stderr stay one stream, and find the tool (cmd's child) to record it as an owner:
+    # a tool still running after this script is killed keeps its folder.
+    $psi = New-Object System.Diagnostics.ProcessStartInfo
+    $psi.FileName = $env:ComSpec
+    $psi.Arguments = "/d /s /c `"`"$(Join-Path $runDir 'devopsmigration.exe')`" execute --config `"$configPath`" --skipVersionCheck --disableTelemetry 2>&1`""
+    $psi.WorkingDirectory = $LogDirectory
+    $psi.UseShellExecute = $false
+    $psi.RedirectStandardOutput = $true
+    # Decode as before, when PowerShell read the tool's output with the console's encoding.
+    $psi.StandardOutputEncoding = [Console]::OutputEncoding
+    $shell = [Diagnostics.Process]::Start($psi)
+    # Record the tool before reading its output, so it owns the folder even if this script is killed before it prints.
+    $toolRecorded = $false
+    for ($i = 0; $i -lt 50 -and -not $toolRecorded -and -not $shell.HasExited; $i++) {
+        $tool = Get-CimInstance Win32_Process -Filter "ParentProcessId=$($shell.Id) AND Name='devopsmigration.exe'" -ErrorAction SilentlyContinue | Select-Object -First 1
+        if ($tool) { Add-E2ERunOwner -RunFolder $run.RunFolder -ProcessId $tool.ProcessId; $toolRecorded = $true } else { Start-Sleep -Milliseconds 200 }
+    }
+    if (-not $toolRecorded) { Write-Warning "The tool's process was not found; only this script is recorded as the run folder's owner." }
+    while ($null -ne ($line = $shell.StandardOutput.ReadLine())) {
+        # Report the path the tool resolved, which may be the LocalAppData fallback.
+        if ($line -match 'Logpath: (.+?)\s*$') { $logPath = $Matches[1] }
+        if ($line -match $Filter) { if ($pat) { $line.Replace($pat, "***") } else { $line } }
+    }
+    $shell.WaitForExit()
+    $exitCode = $shell.ExitCode
     if ($logPath) { "LOGS: $logPath" } else { Write-Warning "The tool did not report a Logpath line." }
     "EXIT CODE: $exitCode"
 }
 finally {
-    if ($pushed) { Pop-Location }
     foreach ($v in $varNames) { [Environment]::SetEnvironmentVariable($v, $saved[$v]) }
-    Remove-Item $runDir -Recurse -Force -ErrorAction SilentlyContinue
+    Remove-Item $run.RunFolder -Recurse -Force -ErrorAction SilentlyContinue
+    if (Test-Path $run.RunFolder) { Write-Warning "Could not remove $($run.RunFolder); the next run under this item removes it." }
 }
 exit $exitCode

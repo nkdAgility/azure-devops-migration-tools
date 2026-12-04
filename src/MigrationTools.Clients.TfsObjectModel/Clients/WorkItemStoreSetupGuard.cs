@@ -14,7 +14,7 @@ namespace MigrationTools.Clients
         public const long DefaultCacheGrowthLimitBytes = ObjectModelStepGuard.DefaultCacheGrowthLimitBytes;
         public static readonly TimeSpan DefaultCheckInterval = ObjectModelStepGuard.DefaultCheckInterval;
 
-        /// <summary>The object model's cache: %LOCALAPPDATA%\Microsoft\Azure DevOps (all versions).</summary>
+        /// <summary>The object model's cache as this process uses it (see <see cref="ObjectModelStepGuard.CacheFolder"/>).</summary>
         public static string CacheFolder => ObjectModelStepGuard.CacheFolder;
 
         public static T Run<T>(Func<T> createStore, string organisation)

@@ -143,9 +143,29 @@ field it would delete ("would delete …"), and changes nothing. Every run first
 Projects deleted before the pool existed stay in the recycle bin until the service purges them. They are reported as
 leftovers.
 
+## Local run folders and the object-model cache (#3418)
+
+Every run of `tools/e2e/Invoke-MigrationE2E.ps1` gets its own folder, `<root>\<item>\<run>`, holding the copied build
+and the run's own object-model cache (`cache`), passed to the tool as `MigrationTools__ObjectModelCacheDirectory` and
+printed as `CACHE: <folder>`. So no run writes to the shared `%LOCALAPPDATA%\Microsoft\Azure DevOps\11.0`, and no run's
+cache growth or cache wipe reaches another run or a migration on the same machine. A build without the setting ignores
+it and uses the shared folder as before.
+
+- `<root>` is `AMTE2E_TEMP_ROOT` when set, else `D:\temp` where a D: drive exists, else the system temp folder.
+- `<item>` is `-Item`, else `AMTE2E_ITEM`, else the number in `.specify/items/current.json`, else `no-item`.
+- The folder is removed when the run ends, on success and on failure. Its `owners.json` records the harness and the
+  tool as process id plus start time. Before each run, folders of the same item whose owners have all exited (a killed
+  run) are removed; a folder with a live owner, with no owner record, or of another item is never touched. A reused
+  process id never counts as a live owner, and a tool still running after its harness was killed keeps its folder.
+- `MigrationTools.Clients.TfsObjectModel.Tests` does the same in its assembly initialise (`TestRunCacheFolder`), with
+  `<root>\<item>\tests-<pid>`, removed in its assembly clean-up.
+
+Module: `tools/e2e/E2ERunFolder.psm1`.
+
 ## Tests
 
 `tools/e2e/Remove-E2EObjects.Tests.ps1` and `tools/e2e/E2EPool.Tests.ps1` (Pester 5+) cover the mapping, the refusals,
 `-WhatIf`, `-ClearPool`, leases, take and give-back, with every Azure DevOps call mocked.
+`tools/e2e/E2ERunFolder.Tests.ps1` covers the run folder's root, item, owners and the sweep of killed runs.
 `.github/workflows/e2e-harness-tests.yml` runs them on pull requests that change `tools/e2e/`.
 `tools/e2e/Test-E2EPool.ps1 -Case Cycle | Race | Lease | Scenario` checks the pool live on the test orgs.
