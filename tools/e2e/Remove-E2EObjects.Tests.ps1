@@ -436,6 +436,16 @@ Describe "Remove-E2EObjects.ps1 -OlderThanHours (#3389)" {
         @($out | Where-Object { $_ -like "left for the next run: process *" }).Count | Should -Be 5
     }
 
+    It "stops trying to destroy recycled projects once Azure DevOps refuses, and still reaches the processes" {
+        Mock Get-E2EProjectList { @() }
+        Mock Get-E2EProjectList { foreach ($i in 1..60) { [pscustomobject]@{ id = "r$i"; name = "amte2e-3389-p$($Old)r$i-wicore-src" } } } -ParameterFilter { $StateFilter -eq "deleted" }
+        Mock Invoke-E2ERest { $e = [Management.Automation.ErrorRecord]::new([Exception]::new("400"), "x", "InvalidOperation", $null); $e.ErrorDetails = [Management.Automation.ErrorDetails]::new('{"message":"VS800076: Hard deleting projects is not allowed on Azure DevOps Services."}'); throw $e } -ParameterFilter { $Method -eq "DELETE" }
+        $out = & $script:Sweep
+        Should -Invoke Invoke-E2ERest -Times 1 -Exactly -ParameterFilter { $Method -eq "DELETE" }
+        $out | Should -Contain "kept 59 more recycled project(s) in $($Tgt): Azure DevOps refuses to destroy them; it purges them itself"
+        Should -Invoke Remove-E2EProcess -Times 1 -Exactly -ParameterFilter { $Id -eq "t-old" }
+    }
+
     It "stops after 5 minutes and lists what it left" {
         $script:Clock = 0
         Mock Get-Date { $script:Clock++; if ($script:Clock -le 2) { [datetime]::Now } else { [datetime]::Now.AddMinutes(6) } }

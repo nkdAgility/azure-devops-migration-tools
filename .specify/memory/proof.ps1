@@ -163,7 +163,7 @@ $poolOrgs = @('nkdagility-adomt-source', 'nkdagility-adomt-target')
 trap { if ($running) { $running.Dispose() }; if ($_.Exception.GetType().Name -eq 'E2EUnavailableException') { "STOPPED: $($_.Exception.Message)"; exit 1 }; break }
 # What this invocation creates outside the pool is recorded here (by pid as well as run id), so it deletes only that.
 $env:AMTE2E_CREATED_LOG = Join-Path ([IO.Path]::GetTempPath()) "amte2e-created-$Item-$RunId-$PID.log"
-if ($why = & $datedRunIdProblem $RunId) { $running.Dispose(); Write-Error $why; exit 1 }
+if ($runIdProblem = & $datedRunIdProblem $RunId) { $running.Dispose(); Write-Error $runIdProblem; exit 1 }
 # A run id already in use (passed again with -RunId, or drawn twice) is refused, so no two runs share a name.
 $inUse = @($(foreach ($org in $poolOrgs) { @(Get-E2EProjects -Org $org -Prefix "amte2e-$Item-p$RunId-").name; @(Get-E2EProcesses -Org $org -Prefix "amte2e-$Item-p$RunId-").name }) | Where-Object { $_ })
 if ($inUse) { $running.Dispose(); Write-Error "run id $RunId is already in use (found: $($inUse -join ', ')); give another -RunId"; exit 1 }

@@ -99,16 +99,26 @@ if ($PSBoundParameters.ContainsKey('OlderThanHours')) {
             }
             catch { Assert-E2EAvailable $_; if (Test-E2ENotFound $_) { "removed fresh project $org/$($p.name) (already gone)" } else { $leftovers += "could not remove project $org/$($p.name): $($_.Exception.Message)" } }
         }
+        # Azure DevOps Services refuses every hard delete (VS800076), so after the first refusal the org's other recycled
+        # projects are not tried: a refusal deletes nothing, and counting each one would use up the 50 deletes before
+        # any process is reached (#3389).
+        $purgeRefused = $null
         foreach ($p in @(Get-E2EProjectList -Org $org -StateFilter deleted | Where-Object { $_.name })) {
             $age = & $ageOf $p.name
             if (-not $age) { continue }
             if ($age -ne "old") { "kept project $org/$($p.name): $age"; continue }
+            if ($purgeRefused) { $purgeSkipped++; continue }
             if (-not (& $budget)) { $left += "recycled project $org/$($p.name)"; continue }
             if (-not $PSCmdlet.ShouldProcess("$org/$($p.name)", "Destroy recycled project")) { "would destroy recycled project $org/$($p.name)"; continue }
             $script:deletes++
             try { Wait-E2EOperation (Invoke-E2ERest "_apis/projects/$($p.id)?hardDelete=true" -Org $org -Method DELETE -ApiVersion "7.1-preview.4") | Out-Null; "removed recycled project $org/$($p.name)" }
-            catch { Assert-E2EAvailable $_; if (Test-E2ENotFound $_) { "removed recycled project $org/$($p.name) (already gone)" } else { "kept recycled project $org/$($p.name): Azure DevOps refused to destroy it ($(($_.ErrorDetails.Message | ConvertFrom-Json -ErrorAction SilentlyContinue).message))" } }
+            catch {
+                Assert-E2EAvailable $_
+                if (Test-E2ENotFound $_) { "removed recycled project $org/$($p.name) (already gone)" }
+                else { $script:deletes--; $purgeRefused = "$(($_.ErrorDetails.Message | ConvertFrom-Json -ErrorAction SilentlyContinue).message)"; $purgeSkipped = 0; "kept recycled project $org/$($p.name): Azure DevOps refused to destroy it ($purgeRefused)" }
+            }
         }
+        if ($purgeRefused -and $purgeSkipped) { "kept $purgeSkipped more recycled project(s) in $($org): Azure DevOps refuses to destroy them; it purges them itself" }
         foreach ($pr in @(Get-E2EProcesses -Org $org)) {
             $age = & $ageOf $pr.name
             if (-not $age) { continue }
