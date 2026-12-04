@@ -6,5 +6,8 @@ $ErrorActionPreference = 'Stop'
 Import-Module (Join-Path $PSScriptRoot '..\workflow\Workflow.psm1') -Force
 if ($Words.Trim().Length -lt 3) { Write-Error "give the operator's own words approving #$Id; nothing was recorded."; exit 1 }
 Set-StoredApproval $Id $Name $Words.Trim()
+# Report success only when the approval reads back from board state (the main checkout's, from any worktree).
+$back = Get-StoredApproval $Id $Name
+if (-not $back -or "$($back.words)" -ne $Words.Trim()) { Write-Error "#$Id's $Name approval did not reach board state; nothing is recorded."; exit 1 }
 "#$Id ${Name} approval recorded"
 exit 0

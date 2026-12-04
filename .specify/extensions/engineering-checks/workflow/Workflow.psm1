@@ -714,7 +714,9 @@ function Get-Section([string]$Text, [string]$Name) {
 # The workflow's own records (each move, which worker owns an item, restarts) are kept in the main checkout's
 # .specify/manager/board-state.json, never on the issue: the item being in its state is the record Martin sees.
 function Get-BoardStatePath {
-    $root = if ($script:StoreRoot) { $script:StoreRoot } else { '.' }
+    # Read safely: a script that never set it (record-approval.ps1, say) gets the current folder.
+    $sr = Get-Variable -Scope Script -Name StoreRoot -ValueOnly -ErrorAction Ignore
+    $root = if ($sr) { $sr } else { '.' }
     $common = git -C $root rev-parse --git-common-dir 2>$null
     $main = $root
     if ($LASTEXITCODE -eq 0 -and $common) {
