@@ -1,5 +1,5 @@
 # One manager pass: pulls work into free slots, reports work whose policy passes (its worker moves it),
-# finds hung work, and writes what is waiting on Martin to .specify/manager/attention.md.
+# finds hung work, and writes what is waiting on the operator to .specify/manager/attention.md.
 # Prints the report as JSON. The harness starts or resumes the WKRs the report's actions name.
 param([string]$Root = '.', [switch]$WhatIf)
 $ErrorActionPreference = 'Stop'

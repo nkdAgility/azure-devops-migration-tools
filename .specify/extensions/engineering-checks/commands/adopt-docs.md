@@ -24,4 +24,4 @@ Write `.specify/adopt/docs-plan.md` with:
 3. `## After the moves`: files that must then be split, merged or edited, one line each, done in later commits so history follows the move.
 4. `## New`: files to create because nothing exists yet, with what is true today.
 
-Do not move or change anything. Martin approves this plan before it is applied.
+Do not move or change anything. The operator approves this plan before it is applied.

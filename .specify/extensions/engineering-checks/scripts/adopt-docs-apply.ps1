@@ -1,4 +1,4 @@
-# Adoption step 2, after Martin approves the plan: runs each 'git mv' line in .specify/adopt/docs-plan.md
+# Adoption step 2, after the operator approves the plan: runs each 'git mv' line in .specify/adopt/docs-plan.md
 # (so history is kept) and records the systems list. Commits nothing.
 $ErrorActionPreference = 'Stop'
 $plan = '.specify/adopt/docs-plan.md'

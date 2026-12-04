@@ -48,6 +48,11 @@ function Get-DirectToMainRefusal([string]$dir, [string[]]$pa) {
             $fromOrigin = @($parents | Select-Object -Skip 1 | Where-Object { git -C $dir merge-base --is-ancestor $_ "origin/$branch" 2>$null; $LASTEXITCODE -eq 0 })
             if ($fromOrigin.Count -eq $parents.Count - 1) { continue }
         }
+        # The files nkda-speckit syncs are control paths: a commit changing them goes to main only as the sync itself,
+        # whatever its kind (a worker once committed a one-line edit to them as 'chore' and nothing stopped it).
+        Import-Module (Join-Path $PSScriptRoot '..\workflow\Workflow.psm1') -Force
+        $syncWhy = Get-SyncedChangeRefusal $dir $c (Get-SharedSource (Get-Content $cfgPath -Raw | ConvertFrom-Json -AsHashtable) $dir)
+        if ($syncWhy) { return $syncWhy }
         $subject = git -C $dir log -1 --format=%s $c
         $k = $kinds | Where-Object { $p = if ($_.prefix) { [string]$_.prefix } else { [string]$_.name }; $subject -match "^$([regex]::Escape($p))(\([^)]*\))?!?:" } | Select-Object -First 1
         if (-not $k) { return "commit $($c.Substring(0,8)) is not of a kind that may go to main directly ($(@($kinds | ForEach-Object { if ($_.prefix) { $_.prefix } else { $_.name } }) -join ', ')): $subject" }
@@ -130,7 +135,7 @@ if ($call.tool_name -match 'Write|Edit' -and $text -match '\.specify[\\/]workflo
 #     - src/MigrationTools/**
 #   ---
 # An edit to a repo file that matches none of the paths, or a build, test or end-to-end command when the paths
-# include no product code (productPaths in .specify/memory/workflow.json), asks Martin. No current item, or a
+# include no product code (productPaths in .specify/memory/workflow.json), asks the operator. No current item, or a
 # record without paths, means no opinion. The workflow's own files (specs/, .specify/items, reviews, bugs) are allowed.
 function ConvertTo-GlobRegex([string]$Glob) {
     $g = $Glob.Trim().Replace('\', '/').TrimStart('/')
@@ -284,8 +289,10 @@ if ($isShell) {
         [Console]::Error.WriteLine('guard: a pull request is marked ready only through pr-ready.ps1, which checks it is complete first.')
         exit 2
     }
-    if ($segs | Where-Object { $_ -match '\bgh\s+pr\s+create\b' -and $_ -notmatch '(--draft|-d)\b' }) {
-        [Console]::Error.WriteLine('guard: a pull request is opened as a draft (gh pr create --draft) and marked ready through pr-ready.ps1.')
+    # One item, one pull request: it is opened only through open-pr.ps1, on the workflow's branch, as a draft, and
+    # only when the item has no open one elsewhere (a second PR was once opened by hand on a branch a brief named).
+    if (($segs | Where-Object { $_ -match '\bgh\s+pr\s+create\b' }) -or $cmd -match '\bcreatePullRequest\b' -or ($segs | Where-Object { $_ -match '\bgh\s+api\b' -and $_ -match '/pulls\s*(["'']|\s|$)' -and $_ -match '(-X\s*|--method[\s=]+)POST\b' })) {
+        [Console]::Error.WriteLine('guard: a pull request is opened only through open-pr.ps1, which opens it as a draft on the item''s own branch and refuses a second one for the item.')
         exit 2
     }
 }
@@ -344,7 +351,8 @@ $writes = ($call.tool_name -match '^(Write|Edit|MultiEdit|NotebookEdit)$') -or (
 if ($writes) {
     # The branch being edited is the one the write lands in. A shell command that only writes files elsewhere (temp
     # files, say) leaves this branch's pull request alone; git, dotnet and npm commands change the repo they run in.
-    $repoCmd = $isShell -and $cmd -match '(?i)\bgit\b|\bdotnet\s+(format|new|add)\b|\bnpm\s+(install|i|ci)\b|\bsed\s+-i'
+    # A git command that only reads (git status, git worktree list) does not make the command one that changes this repo (#145).
+    $repoCmd = $isShell -and $cmd -match '(?i)\bgit\s+(commit|push|merge|rebase|reset|cherry-pick|revert|am|apply|checkout|switch|restore|rm|mv|stash|pull|add|clean|worktree\s+(add|remove|move|prune))\b|\bdotnet\s+(format|new|add)\b|\bnpm\s+(install|i|ci)\b|\bsed\s+-i'
     $shellTargets = if ($isShell -and -not $repoCmd) { @(Get-ShellWriteTargets $cmd | Where-Object { $_ }) } else { @() }
     $dir = if ($inputs.file_path) { Split-Path ([string]$inputs.file_path) -Parent } elseif ($inputs.notebook_path) { Split-Path ([string]$inputs.notebook_path) -Parent } else { "$($call.cwd)" }
     if ($shellTargets.Count) {
@@ -474,20 +482,38 @@ if ($scopeRoot -and (Test-Path (Join-Path $scopeRoot '.specify/memory/workflow.j
             # The states that may change product code are the repo's own: each is flagged "editsCode" in its workflow.json.
             if (-not (Test-StateFlag $wcfg $state 'editsCode')) {
                 $codeStates = @($wcfg.states | Where-Object { $_.ContainsKey('editsCode') -and $_.editsCode } | ForEach-Object { $_.name }) -join ', '
-                [Console]::Error.WriteLine("guard: $($productTargets[0]) is product code, and #$itemId is in $state. Product code is changed only in $($codeStates): through Refining, Martin's approval of the spec, and the Ready gate.")
+                [Console]::Error.WriteLine("guard: $($productTargets[0]) is product code, and #$itemId is in $state. Product code is changed only in $($codeStates): through Refining, the operator's approval of the spec, and the Ready gate.")
                 exit 2
             }
             if (@($gItem.tags) -contains 'spec-reconcile-required') {
-                [Console]::Error.WriteLine("guard: $($productTargets[0]) is product code, and #$itemId is tagged spec-reconcile-required. Revise the spec and get Martin's approval of the new version first; then clear the tag with set-blocked.ps1 -Clear.")
+                [Console]::Error.WriteLine("guard: $($productTargets[0]) is product code, and #$itemId is tagged spec-reconcile-required. Revise the spec and get the operator's approval of the new version first; then clear the tag with set-blocked.ps1 -Clear.")
                 exit 2
             }
         }
     }
 }
 
+# The files nkda-speckit syncs into a repo (.specify/extensions/** and the skills generated from them) are control
+# paths: only the nkda-speckit sync (sync-to-repo.ps1) changes them. An edit here is lost at the next sync, or drifts.
+if ($scopeRoot -and (Test-Path (Join-Path $scopeRoot '.specify/memory/workflow.json'))) {
+    $syncTargets = if ($call.tool_name -match '^(Write|Edit|MultiEdit|NotebookEdit)$') { @(if ($inputs.file_path) { [string]$inputs.file_path } elseif ($inputs.notebook_path) { [string]$inputs.notebook_path }) } elseif ($isShell) { @(Get-ShellWriteTargets $cmd) } else { @() }
+    $syncRoot = [IO.Path]::GetFullPath($scopeRoot).TrimEnd('\', '/') + [IO.Path]::DirectorySeparatorChar
+    Import-Module (Join-Path $PSScriptRoot '..\workflow\Workflow.psm1') -Force
+    foreach ($t in $syncTargets) {
+        if (-not $t) { continue }
+        $full = [IO.Path]::GetFullPath($(if ([IO.Path]::IsPathRooted($t)) { $t } else { Join-Path "$($call.cwd)" $t }))
+        if (-not $full.StartsWith($syncRoot, [StringComparison]::OrdinalIgnoreCase)) { continue }
+        $rel = $full.Substring($syncRoot.Length).Replace('\', '/')
+        if (Test-IsSyncedPath $rel) {
+            [Console]::Error.WriteLine("guard: $rel is a file nkda-speckit syncs into this repo; only the nkda-speckit sync changes it. Raise the change with nkda-speckit instead.")
+            exit 2
+        }
+    }
+}
+
 if ($scope) {
-    $outside = "This is outside the Purpose of #$($scope.id): $($scope.purpose) (paths: $($scope.paths -join ', '))."
-    $how = " If the agreed spec needs it, add it to paths: in $($scope.wkr) and ask Martin to approve; otherwise record it on the item as a proposed follow-up."
+    $outside ="This is outside the Purpose of #$($scope.id): $($scope.purpose) (paths: $($scope.paths -join ', '))."
+    $how = " If the agreed spec needs it, add it to paths: in $($scope.wkr) and ask the operator to approve; otherwise record it on the item as a proposed follow-up."
     $targets = @()
     if ($call.tool_name -match '^(Write|Edit|MultiEdit|NotebookEdit)$') { $targets = @(if ($inputs.file_path) { [string]$inputs.file_path } elseif ($inputs.notebook_path) { [string]$inputs.notebook_path }) }
     elseif ($isShell) { $targets = @(Get-ShellWriteTargets $cmd) }

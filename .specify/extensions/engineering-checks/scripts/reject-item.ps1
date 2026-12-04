@@ -1,4 +1,4 @@
-# An item Martin rejects from the parent leaves it: it is removed as a sub-issue of the worker's parent and becomes an
+# An item the operator rejects from the parent leaves it: it is removed as a sub-issue of the worker's parent and becomes an
 # item of its own, specified on its own. Its state is not changed. Drop it from its WP in the parent's spec, and tell
 # the manager.
 #   pwsh .specify/extensions/engineering-checks/scripts/reject-item.ps1 -Id <item>

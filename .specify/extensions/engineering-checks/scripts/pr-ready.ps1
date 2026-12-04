@@ -79,7 +79,7 @@ if (-not $isSource) {
     }
 }
 
-# Specs are not kept (Martin): once the item is built, the item's folder, specs/<issue>-<name>/, is
+# Specs are not kept (the operator): once the item is built, the item's folder, specs/<issue>-<name>/, is
 # reconciled into the docs and deleted in this pull request, before it is marked ready.
 if (Test-Path .specify/items/current.json) {
     $curId = (Get-Content .specify/items/current.json -Raw | ConvertFrom-Json).number
@@ -110,7 +110,7 @@ if (-not $fail.Count -and (Test-Path .specify/items/current.json) -and -not (Tes
         if ((Get-StateIndex $rorder $ritem.state) -lt 0) { $rorder = @($rcfg.order) }
         $ri = Get-StateIndex $rorder 'In review'; $ri -ge 0 -and (Get-StateIndex $rorder $ritem.state) -ge $ri
     } catch { $false }
-    if (-not $past) { $chk = pwsh -NoProfile -File (Join-Path $PSScriptRoot 'move-state.ps1') -Id $rid -To 'In review' -Reason 'pr-ready check' -WhatIf
+    if (-not $past) { $chk = pwsh -NoProfile -File (Join-Path $PSScriptRoot 'move-state.ps1') -Id $rid -To 'In review' -Reason 'pr-ready check' -WhatIf -RunScripts
     if ($LASTEXITCODE -ne 0) { $fail.Add("#$rid does not meet the policies for In review yet: $(($chk | Select-Object -Skip 1) -join ' ')") } }
 }
 if (-not $fail.Count -and $pr) {

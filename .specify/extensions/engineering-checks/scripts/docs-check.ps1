@@ -1,6 +1,6 @@
 # Output Done, docs reconciled: every system the change touches has its {docsRoot}/{system}/ (default docs/specs/)
 # updated to describe what this item added (named on the item under "## Docs updated", with a phrase the doc must
-# contain), or is marked unchanged with a reason that was in the spec Martin approved ("Docs unchanged: <system>:
+# contain), or is marked unchanged with a reason that was in the spec the operator approved ("Docs unchanged: <system>:
 # <reason>"); and no discrepancy is left open. The item's folder is removed later, before the PR is marked ready.
 param([string]$Base = 'main')
 $ErrorActionPreference = 'Stop'
@@ -8,7 +8,7 @@ $id = (Get-Content .specify/items/current.json -Raw | ConvertFrom-Json).number
 Import-Module (Join-Path $PSScriptRoot '..\workflow\Workflow.psm1') -Force
 $wkr = Get-ItemRecordPath '.' $id
 $wkrText = if (Test-Path $wkr) { Get-Content $wkr -Raw } else { '' }
-# The spec Martin approved (a feature spec or a bug assessment), when his approval still stands for it.
+# The spec the operator approved (a feature spec or a bug assessment), when his approval still stands for it.
 $approvedSpec = ''
 $normRecord = $wkrText -replace "`r`n", "`n"
 # His approval is read from board state (or, for an item in flight with no spec record there, the legacy lines).
@@ -36,7 +36,7 @@ else {
     foreach ($s in $systems) {
         $touched = $changed | Where-Object { $f = $_; ($s.paths | Where-Object { $p = $_; if ($p.EndsWith('/')) { $f -like "$p*" } else { $f -eq $p -or $f -like "$p/*" } }) -and $f -notlike "$root/*" }
         if (-not $touched) { continue }
-        # A waiver counts only if it was in the spec Martin approved: either in the approved spec itself (the file his
+        # A waiver counts only if it was in the spec the operator approved: either in the approved spec itself (the file his
         # approval is bound to, while that approval stands), or on the record when he approved it.
         $waiverPattern = "(?m)^\s*(?:-\s*)?Docs unchanged:\s*$([regex]::Escape($s.name))\s*:\s*\S"
         if ($approvedSpec -and [regex]::IsMatch($approvedSpec, $waiverPattern)) { continue }
@@ -45,7 +45,7 @@ else {
         if ($waiver -and $approval -and $approval.source -eq 'board' -and @($approval.recordWaivers) -contains $s.name) { continue }
         $agreed = if (-not $approval -or $approval.source -eq 'legacy') { [regex]::Matches($wkrText, '(?m)^Spec agreed:') | Select-Object -Last 1 } else { $null }
         if ($waiver -and $agreed -and $waiver.Index -lt $agreed.Index) { continue }
-        if ($waiver) { $failures.Add("the 'Docs unchanged: $($s.name)' reason was added after Martin agreed the spec; it must be in the spec he approves"); continue }
+        if ($waiver) { $failures.Add("the 'Docs unchanged: $($s.name)' reason was added after the operator agreed the spec; it must be in the spec he approves"); continue }
         # The docs must say what this item added: a line under "## Docs updated" names the doc and a phrase from it,
         # "- <system>: ``<doc path>``: <phrase>"; the doc must be changed in this change and contain the phrase.
         $lines = [regex]::Matches("$(Get-Section ($wkrText -replace "`r`n", "`n") 'Docs updated')", "(?m)^\s*-\s*$([regex]::Escape($s.name))\s*:\s*``(?<p>[^``]+)``\s*:\s*(?<ph>\S.*?)\s*$")
@@ -57,7 +57,7 @@ else {
             if (-not (Test-Path $p) -or -not ((Get-Content $p -Raw) -match [regex]::Escape($l.Groups['ph'].Value))) { $failures.Add("$p does not contain ""$($l.Groups['ph'].Value)"", the phrase 'Docs updated' names for $($s.name)"); continue }
             $ok = $true
         }
-        if (-not $ok -and -not $lines.Count) { $failures.Add("system '$($s.name)' changed: update $root/$($s.name)/ to describe what this item added, and name it on the item under '## Docs updated' as '- $($s.name): ``<doc path>``: <phrase from the doc>' (or put 'Docs unchanged: $($s.name): <reason>' in the spec Martin approves)") }
+        if (-not $ok -and -not $lines.Count) { $failures.Add("system '$($s.name)' changed: update $root/$($s.name)/ to describe what this item added, and name it on the item under '## Docs updated' as '- $($s.name): ``<doc path>``: <phrase from the doc>' (or put 'Docs unchanged: $($s.name): <reason>' in the spec the operator approves)") }
     }
 }
 foreach ($d in @(Get-ChildItem specs -Recurse -Filter discrepancies.md -ErrorAction SilentlyContinue)) {
