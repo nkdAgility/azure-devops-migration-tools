@@ -36,7 +36,7 @@ $env:MigrationTools__ObjectModelCacheDirectory = "D:\migration-cache\customer-a"
 
 - The folder replaces `...\Azure DevOps\11.0` itself: the cache goes in its `Cache` subfolder. It is created if it does not exist.
 - It applies to the whole migration, and is read once, at start-up.
-- The log names the folder in use: `Object model cache folder: <folder> (from MigrationTools:ObjectModelCacheDirectory)`. When the setting is not set, the log names the shared folder.
+- The log names the folder in use on each step that reads project metadata, for example `Work item store setup started for <organisation> (object model cache folder: <folder>)`. When the setting is not set, it names the shared folder.
 - If the folder cannot be created, the migration stops at start-up with a message naming the setting and the folder.
 - The limit on cache growth while the work item store is set up (20 GB) then measures only this folder, so other migrations cannot stop this one.
 
