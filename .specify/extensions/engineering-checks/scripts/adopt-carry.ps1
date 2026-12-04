@@ -12,7 +12,9 @@ foreach ($item in @(& $ad.GetItems)) {
     if (-not (Test-Path $f)) {
         $tag = [regex]::Match("$($status.body)", '<!--\s*(?:worker|wkr)[:=\s]*([^\s>]+)').Groups[1].Value
         $wkr = if ($tag) { $tag } else { "WKR-$($item.id)" }
-        "# $wkr`n`nWKR: $wkr`n`n## Carried over`n`n$($status.body)`n" | Set-Content $f -Encoding utf8
+        # The worker is the workflow's own record (board state), never a line in the item's record.
+        & (Get-Module Workflow) { param($i, $w) Set-StoredWkr $i $w } $item.id $wkr
+        "# $wkr`n`n## Carried over`n`n$($status.body)`n" | Set-Content $f -Encoding utf8
         $n++
     }
 }
