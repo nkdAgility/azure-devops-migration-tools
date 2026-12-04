@@ -22,6 +22,8 @@ $stands = -not (Get-SpecApprovalProblem ("$recText" -replace "`r`n", "`n") '.' $
 if (-not $stands -and -not ($lastHash -and (Test-TextHash $spec.FullName $lastHash))) { Set-StoredSpecPresented '.' $id $rel (Get-TextHash $spec.FullName) }
 foreach ($p in @(, @('Red team', '.specify/reviews/challenge.md'))) {
     if (-not (Test-Path $p[1])) { Write-Error "$($p[1]) was not written."; exit 1 }
-    & $rec -Section $p[0] -Body (Get-Content $p[1] -Raw)
+    # The review's own level-1 and level-2 headings (its title, "## Left for the operator") become level 3, so they
+    # stay inside the section instead of ending it.
+    & $rec -Section $p[0] -Body ((Get-Content $p[1] -Raw) -replace '(?m)^#{1,2}(?=[ \t])', '###')
 }
 exit 0

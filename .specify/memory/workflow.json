@@ -1,7 +1,7 @@
 {
   "buildCommands": ["\\bInvoke-MigrationE2E\\.ps1\\b", "\\bproof\\.ps1\\b"],
   "autoApprove": { "Bug": { "minConfidence": 90 } },
-  "sharedCommit": "7504c81ba67af66ad1c1b9cfcf7e5b2be10bc5d5",
+  "sharedCommit": "481996cf7f5e2a2b7b2aa524a0ad3c0f20aef895",
   "itemDocs": "artifacts",
   "mergeMinConfidence": 90,
   "specRoot": "platform/specs",
