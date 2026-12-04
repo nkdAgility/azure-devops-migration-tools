@@ -19,9 +19,12 @@ namespace MigrationTools.Clients
         public const long DefaultCacheGrowthLimitBytes = 20L * 1024 * 1024 * 1024;
         public static readonly TimeSpan DefaultCheckInterval = TimeSpan.FromSeconds(15);
 
-        /// <summary>The object model's cache: %LOCALAPPDATA%\Microsoft\Azure DevOps (all versions).</summary>
-        public static string CacheFolder =>
-            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Microsoft", "Azure DevOps");
+        /// <summary>
+        /// The object model's cache as this process uses it: its own folder when <see cref="ObjectModelCacheLocation"/>
+        /// gave it one, so other processes' growth does not count against it; otherwise the shared
+        /// %LOCALAPPDATA%\Microsoft\Azure DevOps (all versions).
+        /// </summary>
+        public static string CacheFolder => ObjectModelCacheLocation.MeasuredFolder;
 
         public static T Run<T>(string step, string organisation, Func<T> work)
         {
@@ -35,7 +38,8 @@ namespace MigrationTools.Clients
 
         public static T Run<T>(string step, string organisation, Func<T> work, TimeSpan timeLimit, long cacheGrowthLimitBytes, TimeSpan checkInterval, Func<long> cacheSize)
         {
-            Log.Information("{Step} started for {Organisation}", step, organisation);
+            // Names the cache folder here, not only at start-up: the setting is applied before logging is configured (#3418).
+            Log.Information("{Step} started for {Organisation} (object model cache folder: {CacheFolder})", step, organisation, CacheFolder);
             var watch = Stopwatch.StartNew();
             long startSize = cacheSize();
             var running = Task.Run(work);
