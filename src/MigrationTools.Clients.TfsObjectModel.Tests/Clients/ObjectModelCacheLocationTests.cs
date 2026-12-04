@@ -80,15 +80,13 @@ namespace MigrationTools.Tests.Clients
         }
 
         [TestMethod, TestCategory("L0")]
-        public void Watchdog_OtherProcessGrowsSharedFolder_DoesNotCountWhenSet()
+        public void Watchdog_WhenSet_MeasuresOnlyTheRunsOwnFolder()
         {
             ObjectModelCacheLocation.Apply(_folder);
-            long ownSize = 0;
+            File.WriteAllBytes(Path.Combine(_folder, "cached.bin"), new byte[1234]);
 
-            var result = ObjectModelStepGuard.Run("step", "org", () => "done", TimeSpan.FromSeconds(5), 100, TimeSpan.FromMilliseconds(20),
-                () => ObjectModelStepGuard.CacheFolder == _folder ? ownSize : long.MaxValue);
-
-            Assert.AreEqual("done", result);
+            // The default Run measures FolderSize(CacheFolder): only this folder, however large the shared one is.
+            Assert.AreEqual(1234L, ObjectModelStepGuard.FolderSize(ObjectModelStepGuard.CacheFolder));
         }
     }
 }

@@ -51,6 +51,7 @@ $AllowedOrganisation = @($AllowedOrganisation | ForEach-Object { $_.TrimEnd('/')
 
 # Validate everything before touching the environment or the disk.
 $configPath = (Resolve-Path $Config).Path
+if ($configPath.Contains('"')) { throw "The config path cannot contain a double quote: $configPath" }
 if (-not (Test-Path (Join-Path $BuildOutput "devopsmigration.exe"))) { throw "Build MigrationTools.ConsoleFull first: $BuildOutput" }
 
 $endpoints = (Get-Content $configPath -Raw | ConvertFrom-Json).MigrationTools.Endpoints
@@ -133,13 +134,17 @@ try {
     $psi.WorkingDirectory = $LogDirectory
     $psi.UseShellExecute = $false
     $psi.RedirectStandardOutput = $true
+    # Decode as before, when PowerShell read the tool's output with the console's encoding.
+    $psi.StandardOutputEncoding = [Console]::OutputEncoding
     $shell = [Diagnostics.Process]::Start($psi)
+    # Record the tool before reading its output, so it owns the folder even if this script is killed before it prints.
     $toolRecorded = $false
+    for ($i = 0; $i -lt 50 -and -not $toolRecorded -and -not $shell.HasExited; $i++) {
+        $tool = Get-CimInstance Win32_Process -Filter "ParentProcessId=$($shell.Id) AND Name='devopsmigration.exe'" -ErrorAction SilentlyContinue | Select-Object -First 1
+        if ($tool) { Add-E2ERunOwner -RunFolder $run.RunFolder -ProcessId $tool.ProcessId; $toolRecorded = $true } else { Start-Sleep -Milliseconds 200 }
+    }
+    if (-not $toolRecorded) { Write-Warning "The tool's process was not found; only this script is recorded as the run folder's owner." }
     while ($null -ne ($line = $shell.StandardOutput.ReadLine())) {
-        if (-not $toolRecorded) {
-            $tool = Get-CimInstance Win32_Process -Filter "ParentProcessId=$($shell.Id) AND Name='devopsmigration.exe'" -ErrorAction SilentlyContinue | Select-Object -First 1
-            if ($tool) { Add-E2ERunOwner -RunFolder $run.RunFolder -ProcessId $tool.ProcessId; $toolRecorded = $true }
-        }
         # Report the path the tool resolved, which may be the LocalAppData fallback.
         if ($line -match 'Logpath: (.+?)\s*$') { $logPath = $Matches[1] }
         if ($line -match $Filter) { if ($pat) { $line.Replace($pat, "***") } else { $line } }

@@ -41,6 +41,13 @@ function Get-E2EProcessStart {
     catch { return $null }
 }
 
+function Read-E2ERunOwners {
+    <# The recorded owners, one object each. Windows PowerShell 5.1 passes a JSON array on as one object, so flatten it. #>
+    param([Parameter(Mandatory)][string]$Path)
+    $parsed = Get-Content $Path -Raw | ConvertFrom-Json
+    return @($parsed | ForEach-Object { $_ })
+}
+
 function Add-E2ERunOwner {
     <# Records a process as an owner of the run folder. #>
     param([Parameter(Mandatory)][string]$RunFolder, [Parameter(Mandatory)][int]$ProcessId)
@@ -48,7 +55,7 @@ function Add-E2ERunOwner {
     if (-not $start) { return }
     $path = Join-Path $RunFolder $script:OwnersFile
     $owners = @()
-    if (Test-Path $path) { $owners = @(Get-Content $path -Raw | ConvertFrom-Json) }
+    if (Test-Path $path) { $owners = @(Read-E2ERunOwners -Path $path) }
     $owners += [pscustomobject]@{ pid = $ProcessId; start = $start }
     ConvertTo-Json -InputObject @($owners) | Set-Content $path -Encoding utf8
 }
@@ -58,7 +65,7 @@ function Test-E2ERunOwnerAlive {
     param([Parameter(Mandatory)][string]$RunFolder)
     $path = Join-Path $RunFolder $script:OwnersFile
     if (-not (Test-Path $path)) { return $true }  # Still being created, or not ours: leave it.
-    try { $owners = @(Get-Content $path -Raw | ConvertFrom-Json) } catch { return $true }
+    try { $owners = @(Read-E2ERunOwners -Path $path) } catch { return $true }
     foreach ($o in $owners) {
         $start = Get-E2EProcessStart -ProcessId ([int]$o.pid)
         if (-not $start) { continue }
@@ -97,4 +104,4 @@ function New-E2ERunFolder {
     [pscustomobject]@{ RunFolder = $runFolder; Cache = $cache; Swept = @($swept) }
 }
 
-Export-ModuleMember -Function Get-E2ETempRoot, Get-E2EItemName, Get-E2EProcessStart, Add-E2ERunOwner, Test-E2ERunOwnerAlive, Remove-E2EStaleRunFolders, New-E2ERunFolder
+Export-ModuleMember -Function Read-E2ERunOwners, Get-E2ETempRoot, Get-E2EItemName, Get-E2EProcessStart, Add-E2ERunOwner, Test-E2ERunOwnerAlive, Remove-E2EStaleRunFolders, New-E2ERunFolder
