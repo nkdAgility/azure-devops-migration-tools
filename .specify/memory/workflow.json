@@ -1,7 +1,7 @@
 {
   "buildCommands": ["\\bInvoke-MigrationE2E\\.ps1\\b", "\\bproof\\.ps1\\b"],
   "autoApprove": { "Bug": { "minConfidence": 90 } },
-  "sharedCommit": "481996cf7f5e2a2b7b2aa524a0ad3c0f20aef895",
+  "sharedCommit": "8adc61039e7f41a359a38fbb4f463e8954314e10",
   "itemDocs": "artifacts",
   "mergeMinConfidence": 90,
   "specRoot": "platform/specs",
@@ -347,8 +347,8 @@
         },
         {
           "type": "noOpen",
-          "name": "Decisions for Martin",
-          "message": "'Decisions for Martin' still holds open questions"
+          "name": "Decisions for the operator",
+          "message": "'Decisions for the operator' still holds open questions"
         },
         {
           "type": "noOpenQuestions",

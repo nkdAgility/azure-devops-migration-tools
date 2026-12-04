@@ -7,7 +7,7 @@ edits:
     step:
       id: nkda-intake
       type: shell
-      run: "pwsh -NoProfile -File .specify/extensions/engineering-checks/scripts/intake.ps1 -Text \"{{ inputs.spec }}\""
+      run: "pwsh -NoProfile -File .specify/extensions/engineering-checks/scripts/intake.ps1 -Route speckit -Text \"{{ inputs.spec }}\""
   - insert_after: specify
     step:
       id: nkda-challenge
@@ -78,7 +78,7 @@ edits:
     step:
       id: nkda-ready
       type: shell
-      run: "pwsh -NoProfile -File .specify/extensions/engineering-checks/scripts/advance.ps1 -Reason \"Agreed: spec agreed by Martin\""
+      run: "pwsh -NoProfile -File .specify/extensions/engineering-checks/scripts/advance.ps1 -Reason \"Agreed: spec agreed by the operator\""
   - insert_after: implement
     step:
       id: nkda-docs-check

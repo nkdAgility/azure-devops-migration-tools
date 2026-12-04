@@ -1,5 +1,5 @@
 # Records a fingerprint (SHA-256) of exactly what was approved, next to the approval.
-param([Parameter(Mandatory)][string]$Path, [Parameter(Mandatory)][string]$Record, [string]$ApprovedBy = 'Martin')
+param([Parameter(Mandatory)][string]$Path, [Parameter(Mandatory)][string]$Record, [string]$ApprovedBy = 'the operator')
 $ErrorActionPreference = 'Stop'
 function Get-Fingerprint([string]$p) {
     $files = if (Test-Path $p -PathType Container) { Get-ChildItem $p -Recurse -File -Force | Where-Object FullName -ne ([IO.Path]::GetFullPath($Record)) | Sort-Object FullName } else { Get-Item $p }

@@ -6,7 +6,7 @@ edits:
     step:
       id: nkda-intake
       type: shell
-      run: "pwsh -NoProfile -File .specify/extensions/engineering-checks/scripts/intake.ps1 -Text \"{{ inputs.idea }}\""
+      run: "pwsh -NoProfile -File .specify/extensions/engineering-checks/scripts/intake.ps1 -Route assess -Text \"{{ inputs.idea }}\""
   - insert_after: shape
     step:
       id: nkda-challenge
