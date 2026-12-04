@@ -1,5 +1,5 @@
 # Records the operator's approval of an item at a gate (WP: the work package as written) in the workflow's own
-# records (.specify/manager/board-state.json), with his words. Nothing is written on the issue. The manager runs it.
+# records (.specify/manager/board-state.json), with his words. Nothing is written on the issue. Run by whoever's session the operator approved in.
 #   pwsh .specify/extensions/engineering-checks/scripts/record-approval.ps1 -Id <n> -Name WP -Words "<his words>"
 param([Parameter(Mandatory)][string]$Id, [Parameter(Mandatory)][string]$Name, [Parameter(Mandatory)][string]$Words)
 $ErrorActionPreference = 'Stop'

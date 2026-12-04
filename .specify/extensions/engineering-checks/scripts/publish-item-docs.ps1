@@ -4,6 +4,8 @@ $ErrorActionPreference = 'Stop'
 $id = (Get-Content .specify/items/current.json -Raw | ConvertFrom-Json).number
 Import-Module (Join-Path $PSScriptRoot '..\workflow\Workflow.psm1') -Force
 if ((Get-ItemDocsMode '.') -ne 'artifacts') { "publish-item-docs: itemDocs is 'files'; nothing to publish."; exit 0 }
+# No folder means nothing was compared: say so, never "already match".
+if (-not (Get-ItemFolder '.' $id)) { Write-Error "publish-item-docs: no item folder for #$id (looked for specs/$id-<name>/); nothing was published."; exit 1 }
 $pub = @(Publish-ItemDocs '.' $id)
 $drift = @(Get-ItemDocsDrift '.' $id)
 if ($drift.Count) { Write-Error "#$id's artifacts still differ from the local copy: $($drift -join ', ')"; exit 1 }

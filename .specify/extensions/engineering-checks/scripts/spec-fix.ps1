@@ -1,6 +1,6 @@
 # A small fix to the spec Martin approved keeps his approval: his own answers written in, or a typing mistake
-# corrected. Nothing that changes what will be built. Records "Spec fix: <path> sha256 <old> -> <new>: <reason>" on
-# the item, after checking that his approval stands for the version before the fix and that the fix is small: at most
+# corrected. Nothing that changes what will be built. Records the fix (path, old and new sha256, reason) with his
+# approval in board state (approvals.Spec.fixes), never as a line on the item's record, after checking that his approval stands for the version before the fix and that the fix is small: at most
 # 12 changed lines and 2000 changed characters, measured against that version as committed in git.
 # Usage: spec-fix.ps1 -Reason "wrote in Martin's answers to Q-5 and Q-7"
 param([Parameter(Mandatory)][string]$Reason, [int]$MaxLines = 12, [int]$MaxChars = 2000)
@@ -10,22 +10,36 @@ $id = (Get-Content .specify/items/current.json -Raw | ConvertFrom-Json).number
 $rec = Get-ItemRecordPath '.' $id
 $text = (Get-Content $rec -Raw) -replace "`r`n", "`n"
 if ($Reason.Trim().Length -lt 8) { Write-Error 'Say what was fixed.'; exit 1 }
-$agreed = [regex]::Matches($text, '(?m)^Spec agreed:') | Select-Object -Last 1
-if (-not $agreed) { Write-Error "#$id has no approval to keep: get Martin's approval of the spec."; exit 1 }
-$ver = [regex]::Matches($text, '(?m)^Spec version:[ \t]*(?<p>\S+)[ \t]+sha256[ \t]+(?<h>[0-9a-f]{64})[ \t]*$') | Where-Object { $_.Index -gt $agreed.Index } | Select-Object -First 1
-if (-not $ver) { Write-Error "#$id's approval is not bound to a version yet (spec-agreed.ps1)."; exit 1 }
-$file = Resolve-SpecPath '.' $ver.Groups['p'].Value
-if (-not $file) { Write-Error "The approved spec $($ver.Groups['p'].Value) is missing."; exit 1 }
+# Martin's approval and the fixes it already covers: from board state, or (an item in flight with no spec record
+# there) from the legacy record lines, which are then carried into board state with this fix.
+$stored = Get-StoredSpec '.' $id
+$legacyFixes = @()
+if ($stored) {
+    $ap = $stored.approval
+    if (-not $ap) { Write-Error "#$id has no approval to keep: get Martin's approval of the spec."; exit 1 }
+    $approvedPath = "$($ap['path'])"; $approvedHash = "$($ap['sha256'])"
+    $accepted = [Collections.Generic.List[string]]::new(); $accepted.Add($approvedHash)
+    foreach ($fx in @($ap['fixes'] | Where-Object { $_ })) { if ($accepted.Contains("$($fx['from'])")) { $accepted.Add("$($fx['to'])") } }
+} else {
+    $agreed = [regex]::Matches($text, '(?m)^Spec agreed:') | Select-Object -Last 1
+    if (-not $agreed) { Write-Error "#$id has no approval to keep: get Martin's approval of the spec."; exit 1 }
+    $ver = [regex]::Matches($text, '(?m)^Spec version:[ \t]*(?<p>\S+)[ \t]+sha256[ \t]+(?<h>[0-9a-f]{64})[ \t]*$') | Where-Object { $_.Index -gt $agreed.Index } | Select-Object -First 1
+    if (-not $ver) { Write-Error "#$id's approval is not bound to a version yet (spec-agreed.ps1)."; exit 1 }
+    $approvedPath = $ver.Groups['p'].Value; $approvedHash = $ver.Groups['h'].Value
+    $accepted = [Collections.Generic.List[string]]::new(); $accepted.Add($approvedHash)
+    foreach ($fx in [regex]::Matches($text, '(?m)^Spec fix:[ \t]*(?<p>\S+)[ \t]+sha256[ \t]+(?<o>[0-9a-f]{64})[ \t]*->[ \t]*(?<n>[0-9a-f]{64}):[ \t]*(?<r>.*)$') | Where-Object { $_.Index -gt $agreed.Index }) {
+        if ($accepted.Contains($fx.Groups['o'].Value)) { $accepted.Add($fx.Groups['n'].Value); $legacyFixes += @{ path = $fx.Groups['p'].Value; from = $fx.Groups['o'].Value; to = $fx.Groups['n'].Value; reason = $fx.Groups['r'].Value.Trim() } }
+    }
+}
+$file = Resolve-SpecPath '.' $approvedPath
+if (-not $file) { Write-Error "The approved spec $approvedPath is missing."; exit 1 }
 $rel = [IO.Path]::GetRelativePath((Get-Location), $file).Replace('\', '/')
 $new = Get-TextHash $file
-# The versions the approval already covers: the bound one and every fix recorded since.
-$accepted = [Collections.Generic.List[string]]::new(); $accepted.Add($ver.Groups['h'].Value)
-foreach ($fx in [regex]::Matches($text, '(?m)^Spec fix:[ \t]*\S+[ \t]+sha256[ \t]+(?<o>[0-9a-f]{64})[ \t]*->[ \t]*(?<n>[0-9a-f]{64}):') | Where-Object { $_.Index -gt $agreed.Index }) { if ($accepted.Contains($fx.Groups['o'].Value)) { $accepted.Add($fx.Groups['n'].Value) } }
 if ($accepted.Contains($new)) { "the spec is a version Martin's approval already covers; nothing to record"; exit 0 }
 $from = $accepted[-1]
 # The text of that version, from git: any commit of this file, or of the path it was approved at, with that fingerprint.
 $old = $null
-foreach ($p in @($rel, $ver.Groups['p'].Value) | Select-Object -Unique) {
+foreach ($p in @($rel, $approvedPath) | Select-Object -Unique) {
     foreach ($c in @(git rev-list --all -- $p 2>$null)) {
         $blob = git show "${c}:$p" 2>$null
         if ($LASTEXITCODE -ne 0) { continue }
@@ -56,6 +70,10 @@ $a = @($old -split "`n"); $b = @(((Get-Content $file -Raw) -replace "`r`n", "`n"
 $diff = @(Compare-Object $a $b)
 $chars = ($diff | ForEach-Object { "$($_.InputObject)".Length } | Measure-Object -Sum).Sum
 if ($diff.Count -gt $MaxLines -or $chars -gt $MaxChars) { Write-Error "This is not a small fix: $($diff.Count) changed lines, $chars characters (at most $MaxLines and $MaxChars). Present the spec to Martin again."; exit 1 }
-Add-Content $rec "Spec fix: $rel sha256 $from -> ${new}: $($Reason.Trim())"
+if (-not $stored) {
+    # Carry the in-flight approval from the legacy lines into board state, so it and this fix are kept together.
+    Set-StoredSpecApproval '.' $id (Get-SpecAgreed $text) $approvedPath $approvedHash $legacyFixes @()
+}
+Add-StoredSpecFix '.' $id $rel $from $new $Reason.Trim()
 "small fix recorded ($($diff.Count) lines, $chars characters); Martin's approval stands"
 exit 0

@@ -9,8 +9,8 @@
 #   5. Fable agrees: the assessment file (written by a Fable subagent from the spec, the reproduction and the rules,
 #      never the worker's reasoning) says "Verdict: approve" and "Confidence: N%" at or above the bar, and is newer
 #      than the item's record and the spec it judged.
-# On a pass: -Gate WP records the approval in board state; -Gate Spec writes "Spec agreed: auto: ..." to the item's
-# record, after which spec-agreed.ps1 binds it as usual.
+# On a pass: -Gate WP records the approval in board state; -Gate Spec records the Spec approval in board state,
+# bound to the -Spec file's path and hash (required for -Gate Spec). Nothing is written on the item's record.
 #   pwsh .specify/extensions/engineering-checks/scripts/auto-approve.ps1 -Id <n> -Gate WP|Spec -Assessment <file> [-Spec <file>]
 param([Parameter(Mandatory)][string]$Id, [Parameter(Mandatory)][ValidateSet('WP', 'Spec')][string]$Gate,
       [Parameter(Mandatory)][string]$Assessment, [string]$Spec, [string]$Root = '.')
@@ -47,7 +47,7 @@ $paths = if ($fm -and $fm.Contains('paths')) { @($fm['paths']) } else { @() }
 if (-not $paths) { $problems.Add('the record names no paths') }
 $guarded = @($paths | Where-Object { $_ -match '^\.[^/]+(/|$)|(^|/)[A-Z]+\.md$|(^|/)hooks(/|$)' -and $_ -notmatch '(^|/)README\.md$' })
 if ($guarded) { $problems.Add("touches workflow, rule or hook files: $($guarded -join ', ')") }
-$docsRoot = if ($cfg.ContainsKey('docsRoot') -and $cfg.docsRoot) { "$($cfg.docsRoot)".TrimEnd('/') } else { 'docs/specs' }
+$docsRoot = if ($cfg.ContainsKey('docsRoot') -and $cfg.docsRoot) { "$($cfg.docsRoot)".TrimEnd('/') } elseif ($cfg.ContainsKey('specRoot') -and $cfg.specRoot) { "$($cfg.specRoot)".TrimEnd('/') } else { 'docs/specs' }
 $sysFile = Join-Path $Root "$docsRoot/systems.md"
 if ($paths -and (Test-Path $sysFile)) {
     $systems = @([regex]::Matches((Get-Content $sysFile -Raw), '(?m)^\s*-\s*([^:]+):\s*(.+)$') | ForEach-Object { @{ name = $_.Groups[1].Value.Trim(); paths = @($_.Groups[2].Value -split '[,\s]+' | Where-Object { $_ } | ForEach-Object { $_.Trim('`').TrimEnd('/') }) } })
@@ -67,8 +67,16 @@ else {
     foreach ($f in @($record, $Spec) | Where-Object { $_ -and (Test-Path $_) }) { if ((Get-Item $f).LastWriteTimeUtc -gt $at) { $problems.Add("$(Split-Path $f -Leaf) changed after Fable assessed it") } }
 }
 
+if ($Gate -eq 'Spec' -and -not ($Spec -and (Test-Path $Spec))) { $problems.Add('no -Spec file to bind the approval to') }
 if ($problems.Count) { "#$Id needs the operator at the $Gate gate:"; $problems | ForEach-Object { "- $_" }; exit 1 }
 $words = "auto: Fable $conf% ($(Split-Path $Assessment -Leaf))"
 if ($Gate -eq 'WP') { Set-StoredApproval $Id 'WP' $words; "#$Id WP approved automatically: $words" }
-else { Add-Content $record "`nSpec agreed: $words" -Encoding utf8; "#$Id spec agreed automatically: $words. Run spec-agreed.ps1 to bind it." }
+else {
+    # Bound to the -Spec file Fable judged, by path (from the item's root) and hash, in board state; never a line on the record.
+    $specFull = (Resolve-Path $Spec).Path
+    $specRel = [IO.Path]::GetRelativePath((Resolve-Path $iroot).Path, $specFull).Replace('\', '/')
+    $hash = Get-TextHash $specFull
+    Set-StoredSpecApproval $iroot $Id $words $specRel $hash
+    "#$Id spec agreed automatically: $words (bound to $specRel at $hash)"
+}
 exit 0
