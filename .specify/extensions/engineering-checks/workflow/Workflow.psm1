@@ -1027,7 +1027,7 @@ function Test-Move {
     elseif (-not ($To -eq $next -or $isBack -or $isExtra -or $To -eq (Get-CategoryState $Config 'Removed'))) { $failures.Add("$from cannot move to $To; the next state is $next") }
 
     # WIP limit of the state being entered; an Expedite item is not held by it.
-    if ($toDef.wipLimit -and $AllItems -and -not ($Config.tags.expedite -and @($Item.tags) -contains $Config.tags.expedite)) {
+    if ($toDef.wipLimit -and $AllItems -and -not (Test-IsExpedited $Config $Item)) {
         # A parent and its items share one slot: the parent's items, and the parent itself, are not counted against an item of it.
         $family = if ($Item -is [System.Collections.IDictionary] -and $Item.Contains('parent') -and $Item['parent']) { "$($Item['parent'])" } else { $null }
         $inTarget = @($AllItems | Where-Object { $_.state -eq $To -and "$($_.id)" -ne "$($Item.id)" -and -not ($family -and ("$($_.id)" -eq $family -or ($_ -is [System.Collections.IDictionary] -and $_.Contains('parent') -and "$($_['parent'])" -eq $family))) -and -not ($_ -is [System.Collections.IDictionary] -and $_.Contains('parent') -and $_['parent']) }).Count
@@ -1216,11 +1216,31 @@ function Invoke-AdoptionApply {
 
 # ---------------------------------------------------------------- the manager
 
-function Get-PullOrder($Config, [object[]]$Items) {
-    # Expedite first, then the current focus (the repo's own "focus" tag, if it sets one), then the oldest.
+# The spec's "## Assumptions" section: each line ends "Validated: <how>" or "Not validated: <why>", or the section is "None".
+# Returns why it fails, or $null. -AllowNotValidated accepts a "Not validated:" line (the operator saw it and approved).
+function Get-AssumptionProblem([string]$Text, [switch]$AllowNotValidated) {
+    $s = Get-Section (("$Text") -replace "`r`n", "`n") 'Assumptions'
+    if ($null -eq $s) { return 'no Assumptions section' }
+    if (-not $s) { return "the Assumptions section is empty (list each assumption, or write None)" }
+    if ($s -match '(?i)^none\.?$') { return $null }
+    foreach ($line in @($s -split "`n" | ForEach-Object { $_.Trim() } | Where-Object { $_ })) {
+        if ($line -match '(?i)\bNot validated:') { if (-not $AllowNotValidated) { return "an assumption is not validated: $line" } }
+        elseif ($line -notmatch '(?i)\bValidated:') { return "an assumption says neither 'Validated:' nor 'Not validated:': $line" }
+    }
+    $null
+}
+
+# An item counts as expedited only when it has the Expedite tag and the operator's recorded Expedite approval
+# (record-approval.ps1 -Name Expedite); without the approval the tag is ignored.
+function Test-IsExpedited($Config, $Item) {
     $exp = $Config.tags.expedite
+    [bool]($exp -and @($Item.tags) -contains $exp -and (Get-StoredApproval $Item.id 'Expedite'))
+}
+
+function Get-PullOrder($Config, [object[]]$Items) {
+    # Expedite (with the operator's recorded approval) first, then the current focus (the repo's own "focus" tag, if it sets one), then the oldest.
     $focus = if ($Config.tags -is [System.Collections.IDictionary] -and $Config.tags.Contains('focus')) { $Config.tags.focus } else { $null }
-    $Items | Sort-Object @{ Expression = { if ($exp -and $_.tags -contains $exp) { 0 } elseif ($focus -and $_.tags -contains $focus) { 1 } else { 2 } } }, @{ Expression = { Get-StateSince $_ } }
+    $Items | Sort-Object @{ Expression = { if (Test-IsExpedited $Config $_) { 0 } elseif ($focus -and $_.tags -contains $focus) { 1 } else { 2 } } }, @{ Expression = { Get-StateSince $_ } }
 }
 
 function Invoke-WorkflowManager {
@@ -1304,7 +1324,7 @@ function Invoke-WorkflowManager {
         }
         foreach ($cand in @(Get-PullOrder $Config @($all | Where-Object { $_.state -eq $w.name -and $_.tags -notcontains $blocked -and $handedIds -notcontains "$($_.id)" -and -not $grouped.ContainsKey("$($_.id)") }))) {
             # An Expedite item is pulled even into a full state; the others wait for a free slot.
-            if ($free -le 0 -and -not ($Config.tags.expedite -and @($cand.tags) -contains $Config.tags.expedite)) { break }
+            if ($free -le 0 -and -not (Test-IsExpedited $Config $cand)) { break }
             # Which worker owns an item is kept in the board state only.
             $owner = Get-StoredWkr $cand.id
             if (-not $owner -and $cand.ContainsKey('parent') -and $cand.parent) { $owner = Get-StoredWkr $cand.parent }
@@ -1331,6 +1351,7 @@ function Invoke-WorkflowManager {
         $waited = [math]::Round(($Now - $since.ToUniversalTime()).TotalHours, 1)
         if ($item.tags -contains $blocked) { $report.attention += @{ kind = 'blocked'; id = $item.id; state = $item.state; waitedHours = $waited } }
         elseif ($def.kind -eq 'wait-martin') { $report.attention += @{ kind = 'decision'; id = $item.id; state = $item.state; waitedHours = $waited } }
+        if ($Config.tags.expedite -and @($item.tags) -contains $Config.tags.expedite -and -not (Test-IsFinished $Config $item.state) -and -not (Test-IsExpedited $Config $item)) { $report.attention += @{ kind = 'expedite-unapproved'; id = $item.id; state = $item.state } }
         foreach ($oq in @(Get-OpenQuestions (Get-ItemEvidence $item $Root))) { $report.attention += @{ kind = 'question'; id = $item.id; question = $oq.id; state = $item.state } }
         # The options of a one-spec work package have no worker of their own: its worker is watched, not them.
         if ($def.kind -eq 'work' -and $def.stuckAfterMinutes -and $item.tags -notcontains $blocked -and -not $grouped.ContainsKey("$($item.id)")) {
@@ -1360,6 +1381,7 @@ function Format-AttentionList($Report) {
             'blocked'      { "- #$($a.id) is **blocked** in $($a.state) ($($a.waitedHours) h)." }
             'question'     { "- #$($a.id) has open question **$($a.question)**." }
             'hung'         { "- #$($a.id) is hung in $($a.state): $($a.detail)." }
+            'expedite-unapproved' { "- #$($a.id) is tagged Expedite without the operator's recorded approval; it is pulled in the usual order." }
             'pull-refused' { "- #$($a.id) could not be pulled from $($a.state): $($a.detail)." }
             default        { "- #$($a.id): $($a.kind)" }
         }
@@ -1374,6 +1396,6 @@ function Test-IsFixedApprovalPhrase([string]$Words) {
     $w -match '^(?:(?:yes|ok|okay|sure)\s)?(?:yes|y|ok|okay|sure|lgtm|go|go ahead|proceed|continue|confirm(?:ed)?|approve[ds]?|accept(?:ed)?|agree[ds]?)(?:\s(?:it|this|that|all|now|the\s)?\s?(?:revised\s)?(?:spec|plan|package|work package|wp|changes?)?(?:\s?as written|\sas is|\sand build)?)?$'
 }
 
-Export-ModuleMember -Function Test-IsFixedApprovalPhrase, Get-WorkerPrefix, Get-RouteMismatch, Get-OtherItemPrs, Get-TitleWords, Get-DuplicateCandidates, Test-IsSyncedPath, Get-SyncedChangeRefusal, New-ManagerDir, Set-StoredApproval, Get-StoredConfidence, Set-StoredConfidence, Get-BuildCommands, Get-EvidenceItem, Get-TopicBranch, Get-SupportedState, Get-AdoptionPlan, Format-AdoptionPlan, Invoke-AdoptionApply, Test-IsParent, Get-ItemOrder, Get-WorkflowConfig, Get-WorkflowConfigProblem, Get-OperatorOnlyMatch, Get-StateIndex, Get-PullOrder, Get-SharedDriftAt, Get-SliceLayers, Get-SliceProblem, Get-CategoryState, Get-EntryState, Test-StateFlag, Test-IsFinished, Get-StateDef, New-FileBoardAdapter, New-GitHubBoardAdapter, Get-BoardAdapter,
+Export-ModuleMember -Function Test-IsFixedApprovalPhrase, Get-WorkerPrefix, Get-RouteMismatch, Get-OtherItemPrs, Get-TitleWords, Get-DuplicateCandidates, Test-IsSyncedPath, Get-SyncedChangeRefusal, New-ManagerDir, Set-StoredApproval, Get-StoredConfidence, Set-StoredConfidence, Get-BuildCommands, Get-EvidenceItem, Get-TopicBranch, Get-SupportedState, Get-AdoptionPlan, Format-AdoptionPlan, Invoke-AdoptionApply, Test-IsParent, Get-ItemOrder, Get-WorkflowConfig, Get-WorkflowConfigProblem, Get-OperatorOnlyMatch, Get-StateIndex, Get-PullOrder, Test-IsExpedited, Get-AssumptionProblem, Get-SharedDriftAt, Get-SliceLayers, Get-SliceProblem, Get-CategoryState, Get-EntryState, Test-StateFlag, Test-IsFinished, Get-StateDef, New-FileBoardAdapter, New-GitHubBoardAdapter, Get-BoardAdapter,
     Get-ItemEvidence, Get-Section, Get-ItemMoves, Get-StateSince, Test-Check, Test-Move, Move-WorkItem, Invoke-WorkflowManager, Format-AttentionList, Get-OpenQuestions, Sync-ItemWatch,
     Get-SpecAgreed, Get-SpecApprovalProblem, Get-SpecApproval, Get-StoredSpec, Set-StoredSpecPresented, Set-StoredSpecApproval, Add-StoredSpecFix, Get-CurrentItemId, Get-StoredApproval,Resolve-SpecPath, Get-SharedSource, Get-RetroNote, Get-TextHash, Test-TextHash, Get-ItemFolder, Get-ItemRecordPath, New-ItemFolder, Get-ItemDocsMode, Get-ArtifactName, Get-ItemArtifacts, Get-ItemArtifactText, Get-ItemArtifactVersions, Get-ItemDocFiles, Publish-ItemDocs, Get-ItemDocsDrift, Restore-ItemDocs, Get-ItemDocsRepoArgs, Get-LastActivity, Get-StoredWkr, Get-ItemRoot, Get-StoredWorktree, Set-StoredWorktree, Get-FrontMatter, Get-SkillText, Get-SkillCopies, Resolve-SkillsFolder, Get-SharedDrift

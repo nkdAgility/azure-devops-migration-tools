@@ -8,7 +8,9 @@
 #      file, a hooks folder), and (where <docsRoot>/systems.md lists the systems) all lie in one system;
 #   5. Fable agrees: the assessment file (written by a Fable subagent from the spec, the reproduction and the rules,
 #      never the worker's reasoning) says "Verdict: approve" and "Confidence: N%" at or above the bar, and is newer
-#      than the item's record and the spec it judged.
+#      than the item's record and the spec it judged;
+#   6. the -Spec file's '## Assumptions' section lists each assumption as 'Validated: <how>' (or 'None'); a missing
+#      section or any 'Not validated:' line goes to the operator.
 # On a pass: -Gate WP records the approval in board state; -Gate Spec records the Spec approval in board state,
 # bound to the -Spec file's path and hash (required for -Gate Spec). Nothing is written on the item's record.
 #   pwsh .specify/extensions/engineering-checks/scripts/auto-approve.ps1 -Id <n> -Gate WP|Spec -Assessment <file> [-Spec <file>]
@@ -68,6 +70,11 @@ else {
 }
 
 if ($Gate -eq 'Spec' -and -not ($Spec -and (Test-Path $Spec))) { $problems.Add('no -Spec file to bind the approval to') }
+# 6. Assumptions: the spec lists each assumption, every one validated (a "Not validated:" line goes to the operator).
+if ($Spec -and (Test-Path $Spec)) {
+    $assume = Get-AssumptionProblem (Get-Content $Spec -Raw)
+    if ($assume) { $problems.Add($(if ($assume -eq 'no Assumptions section') { 'the spec has no Assumptions section' } else { $assume })) }
+}
 if ($problems.Count) { "#$Id needs the operator at the $Gate gate:"; $problems | ForEach-Object { "- $_" }; exit 1 }
 $words = "auto: Fable $conf% ($(Split-Path $Assessment -Leaf))"
 if ($Gate -eq 'WP') { Set-StoredApproval $Id 'WP' $words; "#$Id WP approved automatically: $words" }
