@@ -36,6 +36,9 @@ function Get-WorkflowConfigProblem($Config) {
         foreach ($e in @($Config.operatorOnly)) {
             if (-not ($e -is [hashtable]) -or -not "$($e['name'])") { "an operatorOnly entry has no name" }
             elseif (-not @($e['match'] | Where-Object { "$_" }).Count) { "the operatorOnly entry '$($e['name'])' has no match" }
+            # allowWhenApproved (optional, true or false): a `specify workflow resume` it matches is allowed once board
+            # state holds the approval for the gate the run is paused at.
+            elseif ($e.ContainsKey('allowWhenApproved') -and $e['allowWhenApproved'] -isnot [bool]) { "the operatorOnly entry '$($e['name'])' has an allowWhenApproved that is not true or false" }
         }
     }
 }
@@ -500,10 +503,92 @@ function Resolve-SpecPath([string]$Root = '.', [string]$Path) {
     $null
 }
 
-function Get-SpecApprovalProblem([string]$Text, [string]$Root = '.') {
+function Get-CurrentItemId([string]$Root = '.') {
+    $cur = Join-Path $Root '.specify/items/current.json'
+    if (Test-Path $cur) { (Get-Content $cur -Raw | ConvertFrom-Json).number } else { $null }
+}
+
+# The item's spec record in board state (never on the item record, which in "artifacts" mode is published to the
+# issue): { approval = approvals.Spec { words, at, path, sha256, fixes, recordWaivers }; presented = { path, sha256, at } }.
+# $null when board state holds neither for the item; the legacy record lines are read only then.
+function Get-StoredSpec([string]$Root = '.', $Id) {
+    $old = Get-Variable -Scope Script -Name StoreRoot -ValueOnly -ErrorAction SilentlyContinue
+    if ($null -eq $Id -or "$Id" -eq '') { $Id = Get-CurrentItemId $Root }
+    if ($null -eq $Id -or "$Id" -eq '') { return $null }
+    $script:StoreRoot = $Root
+    try { $s = Read-BoardState } finally { $script:StoreRoot = $old }
+    $k = "$Id"
+    if (-not $s.ContainsKey($k)) { return $null }
+    $r = $s[$k]
+    $a = if ($r['approvals'] -and $r['approvals'].ContainsKey('Spec')) { $r['approvals']['Spec'] } else { $null }
+    $p = $r['specPresented']
+    if (-not $a -and -not $p) { return $null }
+    @{ approval = $a; presented = $p }
+}
+function Update-StoredSpec([string]$Root = '.', $Id, [scriptblock]$Change) {
+    $old = Get-Variable -Scope Script -Name StoreRoot -ValueOnly -ErrorAction SilentlyContinue; $script:StoreRoot = $Root
+    try { $s = Read-BoardState; $r = Get-ItemRecord $s $Id; & $Change $r; Write-BoardState $s } finally { $script:StoreRoot = $old }
+}
+function Set-StoredSpecPresented([string]$Root = '.', $Id, [string]$Path, [string]$Hash) {
+    Update-StoredSpec $Root $Id { param($r) $r['specPresented'] = @{ path = $Path; sha256 = $Hash; at = (Get-Date).ToUniversalTime().ToString('o') } }.GetNewClosure()
+}
+function Set-StoredSpecApproval([string]$Root = '.', $Id, [string]$Words, [string]$Path, [string]$Hash, [object[]]$Fixes = @(), [string[]]$RecordWaivers = @()) {
+    Update-StoredSpec $Root $Id {
+        param($r)
+        if (-not $r['approvals']) { $r['approvals'] = @{} }
+        $r['approvals']['Spec'] = @{ words = $Words; at = (Get-Date).ToUniversalTime().ToString('o'); path = $Path; sha256 = $Hash; fixes = @($Fixes); recordWaivers = @($RecordWaivers) }
+    }.GetNewClosure()
+}
+function Add-StoredSpecFix([string]$Root = '.', $Id, [string]$Path, [string]$From, [string]$To, [string]$Reason) {
+    Update-StoredSpec $Root $Id {
+        param($r)
+        $a = $r['approvals']['Spec']
+        $a['fixes'] = @(@($a['fixes'] | Where-Object { $_ }) + @(@{ path = $Path; from = $From; to = $To; reason = $Reason; at = (Get-Date).ToUniversalTime().ToString('o') }))
+    }.GetNewClosure()
+}
+
+# Martin's spec approval as it stands: from board state, or (only when board state holds no spec record for the item)
+# from the legacy record lines, so items already in flight are not stranded. $null when there is none.
+# @{ source = 'board'|'legacy'; words; path; sha256; accepted (the approved hash and each recorded small fix's);
+#    presented (the hash last presented, or $null); recordWaivers (board only) }
+function Get-SpecApproval([string]$Text, [string]$Root = '.', $Id) {
+    $st = Get-StoredSpec $Root $Id
+    if ($st) {
+        $a = $st.approval
+        if (-not $a) { return $null }
+        $acc = [Collections.Generic.List[string]]::new(); $acc.Add("$($a['sha256'])")
+        foreach ($fx in @($a['fixes'] | Where-Object { $_ })) { if ($acc.Contains("$($fx['from'])")) { $acc.Add("$($fx['to'])") } }
+        # A presentation after the approval needs a new approval, unless it shows a version the approval covers.
+        $pres = $st.presented
+        $later = $pres -and "$($pres['at'])" -gt "$($a['at'])"
+        return @{ source = 'board'; words = "$($a['words'])"; path = "$($a['path'])"; sha256 = "$($a['sha256'])"; accepted = $acc
+                  presented = $(if ($later) { "$($pres['sha256'])" } else { $null }); recordWaivers = @($a['recordWaivers'] | Where-Object { $_ }) }
+    }
+    $words = Get-SpecAgreed $Text
+    if (-not $words) { return $null }
+    $agreed = [regex]::Matches($Text, '(?m)^Spec agreed:') | Select-Object -Last 1
+    $ver = [regex]::Matches($Text, '(?m)^Spec version:[ \t]*(?<p>\S+)[ \t]+sha256[ \t]+(?<h>[0-9a-f]{64})[ \t]*$') | Where-Object { $_.Index -gt $agreed.Index } | Select-Object -First 1
+    @{ source = 'legacy'; words = $words; path = $(if ($ver) { $ver.Groups['p'].Value } else { $null }); sha256 = $(if ($ver) { $ver.Groups['h'].Value } else { $null }) }
+}
+
+function Get-SpecApprovalProblem([string]$Text, [string]$Root = '.', $Id) {
     # Why Martin's spec approval does not stand for the spec as it is now, or $null when it does. The approval is
-    # the last "Spec agreed:" line; spec-agreed.ps1 binds it with a "Spec version: <path> sha256 <hash>" line after it.
+    # kept in board state (approvals.Spec, recorded by spec-agreed.ps1 with his words and bound to the version he was
+    # shown). Only when board state holds no spec record for the item are the legacy record lines read ("Spec agreed:",
+    # "Spec version:", "Spec presented:", "Spec fix:"), so items already in flight are not stranded.
     # A spec changed since, or an approval never bound, needs Martin's approval again: he approves only what he saw.
+    $st = Get-StoredSpec $Root $Id
+    if ($st) {
+        $a = Get-SpecApproval $Text $Root $Id
+        if (-not $a -or "$($a.words)".Trim().Length -lt 3) { return "no Spec approval with Martin's own words in board state (spec-agreed.ps1 -Words records it)" }
+        if (-not $a.sha256 -or -not $a.path) { return "Martin's approval is not bound to a spec version (spec-agreed.ps1 records it)" }
+        if ($a.presented -and -not $a.accepted.Contains($a.presented)) { return "Martin has not approved the version last presented to him" }
+        $file = Resolve-SpecPath $Root $a.path
+        if (-not $file -and $st.presented) { $file = Resolve-SpecPath $Root "$($st.presented['path'])" }
+        if (-not $file) { return "the approved spec $($a.path) is missing" }
+        if (-not ($a.accepted | Where-Object { Test-TextHash $file $_ })) { return "the spec changed after Martin approved it; record a small fix with spec-fix.ps1, or get his approval again" }
+        return $null
+    }
     if (-not (Get-SpecAgreed $Text)) { return "no 'Spec agreed:' line with Martin's own words" }
     $agreed = [regex]::Matches($Text, '(?m)^Spec agreed:') | Select-Object -Last 1
     $ver = [regex]::Matches($Text, '(?m)^Spec version:[ \t]*(?<p>\S+)[ \t]+sha256[ \t]+(?<h>[0-9a-f]{64})[ \t]*$') | Select-Object -Last 1
@@ -646,6 +731,12 @@ function Get-ItemRecord($State, $Id) { $k = "$Id"; if (-not $State.ContainsKey($
 function Add-StoredMove($Id, $Record) { $s = Read-BoardState; $r = Get-ItemRecord $s $Id; $r.moves = @(@($r.moves) + @($Record)); Write-BoardState $s }
 function Get-StoredWkr($Id) { $s = Read-BoardState; $k = "$Id"; if ($s.ContainsKey($k)) { $s[$k].wkr } else { $null } }
 function Set-StoredWkr($Id, [string]$Wkr) { $s = Read-BoardState; (Get-ItemRecord $s $Id).wkr = $Wkr; Write-BoardState $s }
+function Get-StoredApproval($Id, [string]$Name) { $s = Read-BoardState; $k = "$Id"; if ($s.ContainsKey($k) -and $s[$k]['approvals'] -and $s[$k]['approvals'].ContainsKey($Name)) { $s[$k]['approvals'][$Name] } else { $null } }
+function Set-StoredApproval($Id, [string]$Name, [string]$Words) {
+    $s = Read-BoardState; $r = Get-ItemRecord $s $Id
+    if (-not $r['approvals']) { $r['approvals'] = @{} }
+    $r['approvals'][$Name] = @{ words = $Words; at = (Get-Date).ToUniversalTime().ToString('o') }; Write-BoardState $s
+}
 function Get-StoredWorktree($Id) { $s = Read-BoardState; $k = "$Id"; if ($s.ContainsKey($k)) { $s[$k]['worktree'] } else { $null } }
 function Set-StoredWorktree($Id, [string]$Path) { $s = Read-BoardState; $r = Get-ItemRecord $s $Id; if ($r['worktree'] -ne $Path) { $r['worktree'] = $Path; Write-BoardState $s } }
 
@@ -727,8 +818,10 @@ function Test-Check {
         'slice'           { $script:sliceProblem = Get-SliceProblem $Evidence (Get-SliceLayers $Config); $null -eq $script:sliceProblem }
         'section'         { $s = Get-Section $Evidence $Check.name; $null -ne $s -and $s -ne '' -and -not [regex]::IsMatch($s, '(?im)^\s*(status:\s*)?(open|tbd|todo)\b(?!\s+findings:\s*0\s*$)') }
         'frontMatter'     { $fm = Get-FrontMatter $Evidence; $null -ne $fm -and $fm.Contains($Check.field) -and @($fm[$Check.field] | Where-Object { "$_".Trim().Length -ge 3 }).Count -gt 0 }
-        'wkrAssigned'     { $script:StoreRoot = $Root; [bool](Get-StoredWkr $Item.id) -or [regex]::IsMatch($Evidence, '(?m)^WKR:\s*\S') }
-        'specAgreed'      { $null -eq (Get-SpecApprovalProblem $Evidence $Root) }
+        # Who manages the item and the operator's approvals are the workflow's own records (board state), never the issue.
+        'wkrAssigned'     { $script:StoreRoot = $Root; [bool](Get-StoredWkr $Item.id) }
+        'approved'        { $script:StoreRoot = $Root; [bool](Get-StoredApproval $Item.id $Check.name) }
+        'specAgreed'      { $null -eq (Get-SpecApprovalProblem $Evidence $Root $ev.id) }
         'retroDone'       { [bool](Get-RetroNote $Config $ev $Root) }
         'noOpen'          { $s = Get-Section $Evidence $Check.name; $null -eq $s -or -not [regex]::IsMatch($s, '(?i)\bopen\b') }
         'noOpenQuestions' { @(Get-OpenQuestions $Evidence).Count -eq 0 }
@@ -1131,6 +1224,6 @@ function Format-AttentionList($Report) {
     $lines -join "`n"
 }
 
-Export-ModuleMember -Function New-ManagerDir, Get-EvidenceItem, Get-TopicBranch, Get-SupportedState, Get-AdoptionPlan, Format-AdoptionPlan, Invoke-AdoptionApply, Test-IsParent, Get-ItemOrder, Get-WorkflowConfig, Get-WorkflowConfigProblem, Get-OperatorOnlyMatch, Get-StateIndex, Get-PullOrder, Get-SharedDriftAt, Get-SliceLayers, Get-SliceProblem, Get-CategoryState, Get-EntryState, Test-StateFlag, Test-IsFinished, Get-StateDef, New-FileBoardAdapter, New-GitHubBoardAdapter, Get-BoardAdapter,
+Export-ModuleMember -Function New-ManagerDir, Set-StoredApproval, Get-EvidenceItem, Get-TopicBranch, Get-SupportedState, Get-AdoptionPlan, Format-AdoptionPlan, Invoke-AdoptionApply, Test-IsParent, Get-ItemOrder, Get-WorkflowConfig, Get-WorkflowConfigProblem, Get-OperatorOnlyMatch, Get-StateIndex, Get-PullOrder, Get-SharedDriftAt, Get-SliceLayers, Get-SliceProblem, Get-CategoryState, Get-EntryState, Test-StateFlag, Test-IsFinished, Get-StateDef, New-FileBoardAdapter, New-GitHubBoardAdapter, Get-BoardAdapter,
     Get-ItemEvidence, Get-Section, Get-ItemMoves, Get-StateSince, Test-Check, Test-Move, Move-WorkItem, Invoke-WorkflowManager, Format-AttentionList, Get-OpenQuestions, Sync-ItemWatch,
-    Get-SpecAgreed, Get-SpecApprovalProblem, Resolve-SpecPath, Get-SharedSource, Get-RetroNote, Get-TextHash, Test-TextHash, Get-ItemFolder, Get-ItemRecordPath, New-ItemFolder, Get-ItemDocsMode, Get-ArtifactName, Get-ItemArtifacts, Get-ItemArtifactText, Get-ItemArtifactVersions, Get-ItemDocFiles, Publish-ItemDocs, Get-ItemDocsDrift, Restore-ItemDocs, Get-ItemDocsRepoArgs, Get-LastActivity, Get-StoredWkr, Get-ItemRoot, Get-StoredWorktree, Set-StoredWorktree, Get-FrontMatter, Get-SkillText, Get-SkillCopies, Resolve-SkillsFolder, Get-SharedDrift
+    Get-SpecAgreed, Get-SpecApprovalProblem, Get-SpecApproval, Get-StoredSpec, Set-StoredSpecPresented, Set-StoredSpecApproval, Add-StoredSpecFix, Get-CurrentItemId, Get-StoredApproval,Resolve-SpecPath, Get-SharedSource, Get-RetroNote, Get-TextHash, Test-TextHash, Get-ItemFolder, Get-ItemRecordPath, New-ItemFolder, Get-ItemDocsMode, Get-ArtifactName, Get-ItemArtifacts, Get-ItemArtifactText, Get-ItemArtifactVersions, Get-ItemDocFiles, Publish-ItemDocs, Get-ItemDocsDrift, Restore-ItemDocs, Get-ItemDocsRepoArgs, Get-LastActivity, Get-StoredWkr, Get-ItemRoot, Get-StoredWorktree, Set-StoredWorktree, Get-FrontMatter, Get-SkillText, Get-SkillCopies, Resolve-SkillsFolder, Get-SharedDrift
