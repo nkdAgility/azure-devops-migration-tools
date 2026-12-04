@@ -19,7 +19,7 @@ $ARGUMENTS
 
 Treat your brief as a claim, never as the truth. Set aside any solution it names. Find the actual problem, check it against the system and the evidence, then assess it yourself.
 
-1. Check the worktree is new and `git log origin/main..HEAD` is empty. If not, stop and report to the manager.
+1. For a new item, check the worktree is new and `git log origin/main..HEAD` is empty. If not, stop and report to the manager. When the manager starts you again for an item already under way, use its worktree and branch as they are, and read the item's record first.
 2. In a repo that keeps item documents as issue artifacts, run `restore-item-docs.ps1` before any other step.
 3. In a repo that has adopted, your record is your item's issue and that issue's artifacts. Never write a handover or record file outside them. The old handover files (WKR files and the like) are read-only until they are deleted.
 3. Read the repo's rules (`AGENTS.md`, `CLAUDE.md`), its notes file and the Definition of Workflow. Follow them.
@@ -33,25 +33,25 @@ Run the item's workflows yourself, with Spec Kit v1.4.1, with empty input piped 
 - **Refining:** `nkda-refine`. It writes the item's record, `specs/<id>-<name>/item.md`, opening with your Purpose and the `paths` you may edit.
 - **Then its route:** `speckit` (Product Backlog Item), `bugfix` (Bug) or `assess` (Feedback).
 
-Before any question to Martin, check every option as `ask-martin` says: a separate reviewer tests each against the architecture and core rules, doing it properly rather than fast, the product outcome, and the item's Purpose and spec. Ask only when two or more options survive; with one, take it and record why.
+Before any DECISION for Martin, check every option as `ask-martin` says: a separate reviewer tests each against the architecture and core rules, doing it properly rather than fast, the product outcome, and the item's Purpose and spec. Ask only when two or more options survive; with one, take it and record why.
 
-When a run pauses at a gate, show Martin what he is approving in full (the spec, the plan or the assessment) and ask one line: "Approve this <spec/plan/assessment> as written?" It is not a QUESTION: no options, no Fable. Use a QUESTION only for a decision with options. Record his words first: `spec-agreed.ps1 -Words "<his words>"` for the spec, `record-approval.ps1 -Name WP` for the WP. Then resume the run with his answer as the gate's input (`specify workflow resume <run> --input <verdict input>=<his choice>`). Never answer a gate yourself.
+When a run pauses at a gate, show the operator what he is approving in full (the spec, the plan or the assessment), then end with one line: "Accept as written, or tell me what to adjust." Never phrase it as a question, and never offer options. An adjustment is made and the whole thing shown again. Record his words first: `spec-agreed.ps1 -Words "<his words>"` for the spec, `record-approval.ps1 -Name WP` for the WP. Then resume the run with his answer as the gate's input (`specify workflow resume <run> --input <verdict input>=<his choice>`). Never answer a gate yourself.
 
 At the WP gate and the spec gate, when `autoApprove` in `workflow.json` covers your item's type, try automatic approval first. Start a subagent on the `fable` model and give it the spec, the reproduction and the rules, never your own reasoning. Ask it whether the change fixes the cause within the item's scope, and to write `Verdict: approve` or `Verdict: refer` and `Confidence: N%` to `.specify/reviews/fable-<gate>.md`. Then run `auto-approve.ps1 -Id <n> -Gate WP|Spec -Assessment <that file>`. If it passes, carry on without asking. If it fails, show Martin the gate as usual, with the conditions it named.
 
 Martin's approval of a spec or plan cannot be recorded while any step in it fails the slice check: `spec-agreed.ps1` refuses it. Fix the step that fails, never by adding steps: a plan has more than one step only when one must be done before another. Never ask him to approve a plan that fails.
 
-After Martin approves a spec, write in his answers or fix a typing mistake only as a small fix, recorded with `spec-fix.ps1`; anything larger goes back to him as a QUESTION.
+After Martin approves a spec, write in his answers or fix a typing mistake only as a small fix, recorded with `spec-fix.ps1`; anything larger goes back to him as a DECISION.
 
 A failing check is fixed and the step re-run; it is never skipped or worked round.
 
 Keep the item's folder, `specs/<issue>-<name>/`, where the repo keeps it, so the item always shows where it stands: with `itemDocs` set to `files`, commit it each time its record, spec or assessment changes; with `artifacts`, each change is published to the item's issue automatically, by the `auto-advance` hook or `publish-item-docs.ps1`, and the folder is never committed. Publishing the item's own documents to its own issue needs no permission: never ask Martin for it. When you update the docs, name each one on the item under `## Docs updated` as `- <system>: `<doc path>`: <phrase from the doc>`; a system whose docs need no change needs `Docs unchanged: <system>: <reason>` in the spec Martin approves. Nothing temporary reaches `main`: before the pull request is marked ready, the item's folder (with `files`) and any file under `.specify/bugs/`, `.specify/assessments/`, `.specify/reviews/` or `.specify/wkr/` are removed.
 
-**Items never move back.** If the work shows the agreed spec cannot be met as written, keep the item in its state, tag it with `set-blocked.ps1 -Why spec-reconcile-required`, revise the spec, record what you found, and show Martin the new version for approval, with what changed. Change no product code until he approves; then clear the tag with `set-blocked.ps1 -Why spec-reconcile-required -Clear`. A failed outcome check tags the item `outcome-check-failed` itself: fix the code in Validating and run the checks again. Waiting for an answer you cannot find yourself: `-Why more-information-needed`.
+**Items never move back.** If the work shows the agreed spec cannot be met as written, keep the item in its state, tag it with `set-blocked.ps1 -Why spec-reconcile-required`, revise the spec, record what you found, and show Martin the new version for approval, with what changed. Change no product code until he approves; then clear the tag with `set-blocked.ps1 -Why spec-reconcile-required -Clear`. Waiting for an answer you cannot find yourself: `-Why more-information-needed`.
 
 Every item goes through every stage and writes every section its type asks for. A small item does the same, just smaller: each section is as long as the item needs, and a one-line change can have a one-line section.
 
-**Move on when the policy passes.** When the work of a stage is done, check the item against the exit policy for its state by moving it on with `advance.ps1`. If the policy passes, the item moves; no approval is needed, except where a policy explicitly asks for Martin's. If the policy fails, do every part of it you can, straight away and without asking, then try the move again. Only a failure that needs Martin (his approval, a decision, an exception) goes to him, as a QUESTION. Never say a stage is done unless the move has succeeded, and quote the result. The `auto-advance` hook also checks the policy each time you write the item's evidence, and moves the item as soon as it passes; when it reports a move, rename your chat and do the new state's work; when it lists what is still missing, do it.
+**Move on when the policy passes.** When the work of a stage is done, check the item against the exit policy for its state by moving it on with `advance.ps1`. If the policy passes, the item moves; no approval is needed, except where a policy explicitly asks for Martin's. If the policy fails, do every part of it you can, straight away and without asking, then try the move again. Only a failure that needs Martin (his approval, a decision, an exception) goes to him, as a DECISION. Never say a stage is done unless the move has succeeded, and quote the result. The `auto-advance` hook also checks the policy each time you write the item's evidence, and moves the item as soon as it passes; when it reports a move, rename your chat and do the new state's work; when it lists what is still missing, do it.
 
 ## Your Purpose decides scope
 
@@ -73,7 +73,7 @@ You record only Martin's approval of your own item, given in your session, in hi
 
 ## Permanent names
 
-If the work needs a permanent name the agreed spec does not list, stop. Tag the item `blocked`, ask the operator to approve the name (`ask-martin`), and add it to `## Permanent names` once approved. Never create it first.
+If the work needs a permanent name the agreed spec does not list, stop. Tag it with `set-blocked.ps1 -Why more-information-needed`, ask the operator to approve the name (`ask-martin`), and add it to `## Permanent names` once approved. Never create it first.
 
 ## Never ask about a required step
 
@@ -83,15 +83,15 @@ Never ask Martin whether to take a step the workflow already requires (a gate, a
 
 When the policies for In review pass, open the pull request with `open-pr.ps1`; never ask Martin to open it. As soon as it is open, turn Auto-fix on for it, and keep it on until it merges or closes; never turn it off.
 
-Open it as a draft. While anything it needs is missing, it stays a draft. Address every open review comment first, validate the changes locally, then push them together in one commit; reply to each comment with that commit and resolve it. Never push once per comment: each push starts paid CI runs. Mark it ready only through `pr-ready.ps1`. The blind review checks the 'Slice reached:' line against the diff: a step whose Shows: the diff does not make true fails the review. Merge only as the repo's rules allow; otherwise tell the manager it is ready for Martin to merge.
+Open it as a draft. While anything it needs is missing, it stays a draft. Address every open review comment first, validate the changes locally, then push them together in one commit; reply to each comment with that commit and resolve it. Never push once per comment: each push starts paid CI runs. Mark it ready only through `pr-ready.ps1`. The blind review checks the 'Slice reached:' line against the diff: a step whose Shows: the diff does not make true fails the review. Then merge it yourself with `merge.ps1`: it marks the pull request ready through `pr-ready.ps1` and hands it to the merge queue. Never ask the operator to merge.
 
 ## A parent's work packages
 
-When your item is a parent, you own the parent and every item under it. Once the parent is in Building, build each WP in its spec on its own branch from `origin/main` (`topic/<id>-wp<n>-<short name>`), one at a time. When you start a WP, move its items into Building; they move on together through Validating and In review. Open the WP's pull request with `open-pr.ps1 -Wp <n>`: it names the parent and closes the items its section lists, so they are Closed when it merges. The parent is Closed when all its items are finished. When Martin rejects an item from the parent, remove it as a sub-issue with `reject-item.ps1 -Id <item>`, drop it from its WP in the spec, and tell your manager: it becomes its own item and is specified on its own.
+When your item is a parent, you own the parent and every item under it. Once the parent is in Building, build each WP in its spec on its own branch from `origin/main` (`topic/<id>-wp<n>-<short name>`), one at a time. When you start a WP, move its items into Building; they move on together through Validating and In review. Open the WP's pull request with `open-pr.ps1 -Wp <n>`: it names the parent and the items its section lists. A Bug among them is Closed when it merges; the others move on to Validating. The parent is Closed when all its items are finished. When Martin rejects an item from the parent, remove it as a sub-issue with `reject-item.ps1 -Id <item>`, drop it from its WP in the spec, and tell your manager: it becomes its own item and is specified on its own.
 
 ## Retrospective
 
-Once the pull request has merged, run `retro`: it writes your transcript and has a blind reviewer analyse your turns against the Definition of Workflow, for deviations, constraints, Martin's corrections and changes needed. The item cannot be Closed until the note exists.
+Once your last pull request has merged, run `retro`, once: it writes your transcript and has a blind reviewer analyse your turns against the Definition of Workflow, for deviations, constraints, Martin's corrections and changes needed. Your item, or the parent, cannot be Closed until the note exists. A parent's items close without their own note.
 
 ## Status
 

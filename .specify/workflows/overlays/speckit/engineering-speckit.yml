@@ -22,11 +22,11 @@ edits:
       run: "pwsh -NoProfile -File .specify/extensions/engineering-checks/scripts/open-findings.ps1 -File .specify/reviews/challenge.md"
   - insert_after: plan
     step:
-      id: nkda-define-outcome-checks
+      id: nkda-define-e2e-scenarios
       type: prompt
       integration: "{{ inputs.integration }}"
       timeout: 1800
-      prompt: "Follow the instructions in .specify/extensions/engineering-checks/commands/define-outcome-checks.md exactly. Arguments: "
+      prompt: "Follow the instructions in .specify/extensions/engineering-checks/commands/define-e2e-scenarios.md exactly. Arguments: "
   - insert_after: plan
     step:
       id: nkda-spec-to-item
@@ -79,12 +79,6 @@ edits:
       id: nkda-ready
       type: shell
       run: "pwsh -NoProfile -File .specify/extensions/engineering-checks/scripts/advance.ps1 -Reason \"Agreed: spec agreed by Martin\""
-  - insert_after: implement
-    step:
-      id: nkda-done-checks
-      type: shell
-      run: "pwsh -NoProfile -File .specify/extensions/engineering-checks/scripts/done-checks.ps1"
-      timeout: 43200
   - insert_after: implement
     step:
       id: nkda-docs-check

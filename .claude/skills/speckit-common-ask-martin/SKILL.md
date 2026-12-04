@@ -23,9 +23,9 @@ First check the repo's rules, its notes file and the item. If one settles it, ap
 
 If only one option survives the check below, there is no question: take it, record it on the item with the options dropped and why, and say so in your report.
 
-## A gate is not a QUESTION
+## A gate is a presentation
 
-Approving a gate (a WP, a spec, a plan, an assessment) is shown in full and asked in one line: "Approve this <thing> as written?" No options, no template, no Fable. This command is for decisions with options. Every QUESTION carries a `Fable:` line with Fable's assessment of the options.
+Approving a gate (a WP, a spec, a plan, an assessment) is shown in full and ends with one line: "Accept as written, or tell me what to adjust." No options, no template, no Fable. Decisions with options use the template below. Every DECISION carries a `Fable:` line with Fable's assessment of the options.
 
 ## Show it
 
@@ -33,7 +33,7 @@ He approves only what he has seen. Every ask says in plain words what the thing 
 
 ## The template
 
-**QUESTION n: a plain title, about the product**
+**DECISION n: a plain title, about the product**
 - **Context:** what has happened so far and where this stands, so he can answer from the message alone.
 - **What:** what is being decided, in plain words.
 - **Because:** what led to this, in one line, including a mistake of yours if that is the cause (for example "I cancelled run X by mistake").
@@ -42,11 +42,11 @@ He approves only what he has seen. Every ask says in plain words what the thing 
 - **Options:** each answer, lettered, and what a person would see or be able to do with it.
 - **Reasons and recommendation:** for each option, why it is right or wrong; then the one you recommend, and why.
 - **Impact:** for each option, what changes for the people using it, and what goes wrong if it is the wrong choice.
-- **Reply:** the exact words for each option.
+- **Accept or adjust:** end with "I recommend <letter>. Accept it, or tell me which other option or what to adjust." Never phrase it as a question.
 
-**Check every question before asking.** Write the question and every option, then have a separate reviewer check each option, seeing only the question, the options, the repo's architecture and core rules, the product outcome, and the item's Purpose and spec, never your reasoning. An option is valid only if it keeps the architecture and core rules, does the thing properly rather than fast (an option that cuts a corner to save time is invalid when a proper one exists), serves the product outcome, and delivers the item's Purpose and spec. With one valid option there is no question: take it, record it on the item with the dropped options and the test each failed, and say so in your report. With none, the question is wrong: rethink it. With two or more, ask Martin about those only, with one line naming each dropped option and the test it failed.
+**Check every decision before presenting it.** Write the question and every option, then have a separate reviewer check each option, seeing only the question, the options, the repo's architecture and core rules, the product outcome, and the item's Purpose and spec, never your reasoning. An option is valid only if it keeps the architecture and core rules, does the thing properly rather than fast (an option that cuts a corner to save time is invalid when a proper one exists), serves the product outcome, and delivers the item's Purpose and spec. With one valid option there is no question: take it, record it on the item with the dropped options and the test each failed, and say so in your report. With none, the question is wrong: rethink it. With two or more, ask Martin about those only, with one line naming each dropped option and the test it failed.
 
-Number QUESTIONs upwards across the conversation and never reuse a number. One decision per block.
+Number DECISIONs upwards across the conversation and never reuse a number. One decision per block.
 
 ## His instruction is his approval
 

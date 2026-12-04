@@ -1,8 +1,9 @@
-# After the done gates: hands the PR to the merge queue, but only when every recorded gate confidence meets the
-# repo's merge threshold (mergeMinConfidence in .specify/memory/workflow.json; default minConfidence, then 85),
-# the automated reviewers have reviewed the latest push (or 10 minutes have passed since it with no review),
-# and no review thread is still open. Below the threshold, auto-merge is turned off and the step fails, so the PR
-# waits for Martin. The merge method is the repo's mergeMethod (squash, the default; merge; or rebase). Idempotent.
+# The worker's own merge: marks the PR ready through pr-ready.ps1 (and stops if that fails), then hands it to the merge
+# queue, but only when the Output Done confidence kept in board state meets the repo's merge threshold
+# (mergeMinConfidence in .specify/memory/workflow.json; default minConfidence, then 85), the automated reviewers have
+# reviewed the latest push (or 10 minutes have passed since it with no review), and no review thread is still open.
+# Below the threshold, auto-merge is turned off and the step fails,
+# so the PR stays open until its worker raises the confidence. The merge method is the repo's mergeMethod (squash, the default; merge; or rebase). Idempotent.
 param([int]$ReviewWaitMinutes = 10, [int]$PollSeconds = 30)
 $ErrorActionPreference = 'Stop'
 $min = 85; $method = 'squash'
@@ -13,16 +14,17 @@ if (Test-Path .specify/memory/workflow.json) {
     if ($c.PSObject.Properties['mergeMethod'] -and $c.mergeMethod) { $method = "$($c.mergeMethod)".ToLower() }
 }
 if ($method -notin 'squash', 'merge', 'rebase') { Write-Error "mergeMethod '$method' is not squash, merge or rebase."; exit 1 }
-# Only the Output Done gate's own file: any other *-confidence.md left in the worktree (an older item's outcome
-# score, say) belongs to another item and never decides this merge.
-$files = @(Get-Item .specify/reviews/output-confidence.md -ErrorAction SilentlyContinue)
-if (-not $files) { gh pr merge --disable-auto 2>$null; Write-Error "no Output Done confidence is recorded in .specify/reviews/output-confidence.md; auto-merge is off."; exit 1 }
-foreach ($f in $files) {
-    $m = [regex]::Match((Get-Content $f.FullName -Raw), '(?im)^Confidence:\s*(\d{1,3})\s*%')
-    if (-not $m.Success) { gh pr merge --disable-auto 2>$null; Write-Error "$($f.Name) has no 'Confidence: N%' line; auto-merge is off."; exit 1 }
-    if ([int]$m.Groups[1].Value -lt $min) { gh pr merge --disable-auto 2>$null; Write-Error "$($f.Name): confidence $($m.Groups[1].Value)% is below this repo's merge threshold of $min%; auto-merge is off."; exit 1 }
-}
 
+# Ready first: pr-ready.ps1 runs every check for ready and marks the PR ready; if it refuses, nothing is merged.
+& pwsh -NoProfile -File (Join-Path $PSScriptRoot 'pr-ready.ps1')
+if ($LASTEXITCODE -ne 0) { Write-Error 'pr-ready.ps1 refused: the pull request is not ready, so it is not merged.'; exit 1 }
+
+# The Output Done confidence is read from board state (gate-done.ps1 keeps it there), never from the reviews file.
+Import-Module (Join-Path $PSScriptRoot '..\workflow\Workflow.psm1') -Force
+$id = if (Test-Path .specify/items/current.json) { (Get-Content .specify/items/current.json -Raw | ConvertFrom-Json).number } else { $null }
+$stored = if ($id) { Get-StoredConfidence $id 'output' } else { $null }
+if (-not $stored -or $null -eq $stored['value']) { gh pr merge --disable-auto 2>$null; Write-Error "no Output Done confidence is recorded in board state for #${id} (gate-done.ps1 records it); auto-merge is off."; exit 1 }
+if ([int]$stored['value'] -lt $min) { gh pr merge --disable-auto 2>$null; Write-Error "#${id}: Output Done confidence $($stored['value'])% is below this repo's merge threshold of $min%; auto-merge is off."; exit 1 }
 # Wait for the automated reviewers: a review by a bot after the latest push, or ReviewWaitMinutes since that push.
 $pr = gh pr view --json number,url,commits | ConvertFrom-Json
 $pushed = [datetime](@($pr.commits)[-1].committedDate)

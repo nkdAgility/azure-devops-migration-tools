@@ -39,7 +39,7 @@ if (-not $pn -or $pn -notmatch '(?i)^\s*none\b') { $problems.Add("'Permanent nam
 $d = Get-Section $ev 'Decisions for Martin'
 if ($d -and $d -match '(?i)\bopen\b') { $problems.Add("'Decisions for Martin' has open questions") }
 if (@(Get-OpenQuestions $ev).Count) { $problems.Add('an open QUESTION') }
-$tags = @($item.tags | Where-Object { $_ -match '^(blocked|outcome-check-failed|spec-reconcile-required|more-information-needed)' })
+$tags = @($item.tags | Where-Object { $_ -match '^(blocked|spec-reconcile-required|more-information-needed)' })
 if ($tags) { $problems.Add("tagged $($tags -join ', ')") }
 # 4. Contained
 $fm = Get-FrontMatter $recordText

@@ -3,8 +3,8 @@
 #   1. the working tree is clean (nothing uncommitted or untracked);
 #   2. the branch has a remote branch and matches it (nothing unpushed, nothing to pull);
 #   3. the shared copies under .specify/extensions/ match their source (nkda-speckit's extensions/);
-#   4. the PR's required CI checks have passed. No local proof runs here: the live end-to-end proof is the merge
-#      queue's required check on the combined result.
+#   4. the item meets the policy for In review (the build and tests included);
+#   5. the PR's required CI checks have passed. The end-to-end scenarios run in the merge queue, on the combined result.
 # The source is NKDA_SPECKIT_SOURCE, or `sharedSource` in .specify/memory/workflow.json, relative to the
 # repo's main checkout. In the source repo itself there are no copies to compare.
 param([int]$Number)
@@ -73,12 +73,12 @@ if (-not $isSource) {
         # in progress in nkda-speckit never blocks an item. With no sharedCommit, the live checkout is used.
         $sc = ''
         if (Test-Path .specify/memory/workflow.json) { $wc = Get-Content .specify/memory/workflow.json -Raw | ConvertFrom-Json; if ($wc.PSObject.Properties['sharedCommit']) { $sc = "$($wc.sharedCommit)" } }
-        try { foreach ($d in (Get-SharedDriftAt $src (Get-Location).Path $sc)) { $fail.Add("shared file differs from its source$(if ($sc) { " at $($sc.Substring(0, 7))" }): $d (run nkda-speckit's scripts/sync-to-repo.ps1)") } }
+        try { foreach ($d in (Get-SharedDriftAt $src (Get-Location).Path $sc)) { $fail.Add("shared file differs from its source$(if ($sc) { " at $($sc.Substring(0, 7))" }): $d (tell the nkda-speckit session; only it syncs)") } }
         catch { $fail.Add("the shared copies cannot be checked: $($_.Exception.Message)") }
     }
 }
 
-# Specs are not kept (Martin): once the outcome checks have passed, the item's folder, specs/<issue>-<name>/, is
+# Specs are not kept (Martin): once the item is built, the item's folder, specs/<issue>-<name>/, is
 # reconciled into the docs and deleted in this pull request, before it is marked ready.
 if (Test-Path .specify/items/current.json) {
     $curId = (Get-Content .specify/items/current.json -Raw | ConvertFrom-Json).number
@@ -113,8 +113,8 @@ if (-not $fail.Count -and (Test-Path .specify/items/current.json) -and -not (Tes
     if ($LASTEXITCODE -ne 0) { $fail.Add("#$rid does not meet the policies for In review yet: $(($chk | Select-Object -Skip 1) -join ' ')") } }
 }
 if (-not $fail.Count -and $pr) {
-    # The PR's own CI must have passed (failing or still running both stop it). The live end-to-end proof is the
-    # merge queue's required check on the combined result, never a local run (the operator, 2026-12-03).
+    # The PR's own CI must have passed (failing or still running both stop it). The end-to-end scenarios run in the
+    # merge queue, on the combined result, never as a local run (the operator, 2026-12-03).
     $ci = gh pr checks $pr.number --required 2>&1
     if ($LASTEXITCODE -ne 0) { $fail.Add("the pull request's required CI checks have not passed: $(($ci | Select-Object -First 5) -join '; ')") }
 }
@@ -126,4 +126,6 @@ if (-not $mine) { Write-Error 'this branch has no open pull request.'; exit 1 }
 if ($Number -and $Number -ne $mine.number) { Write-Error "PR #$Number is not this branch's pull request (#$($mine.number)); only the branch that passed the checks can be marked ready."; exit 1 }
 gh pr ready $mine.number
 if ($LASTEXITCODE -ne 0) { exit 1 }
+# The guard's cached answer for this branch said draft: it is ready now, so the guard reads it again.
+$gd = git rev-parse --absolute-git-dir 2>$null; if ($gd) { Remove-Item (Join-Path $gd 'nkda-guard-pr.json') -ErrorAction SilentlyContinue }
 exit 0

@@ -33,7 +33,7 @@ foreach ($t in @($cfg.tags.expedite, $cfg.tags.blocked, 'class-c-approved', 'evi
 $nwo = if ($cfg.board['repo']) { $cfg.board.repo } else { (gh repo view --json nameWithOwner | ConvertFrom-Json).nameWithOwner }
 $owner, $name = $nwo -split '/'
 $have = @(gh api graphql -f query="{repository(owner:`"$owner`",name:`"$name`"){issueTypes(first:50){nodes{name}}}}" --jq '.data.repository.issueTypes.nodes[].name' 2>$null)
-$want = @('Product Backlog Item', 'Bug', 'Feedback') + $(if ($cfg.usesPackage) { 'Package' } else { @() })
+$want = @('Product Backlog Item', 'Bug', 'Feedback')
 $missing = @($want | Where-Object { $_ -notin $have })
 New-Item -ItemType Directory -Force .specify/adopt | Out-Null
 @{ missingTypes = $missing; otherTypes = @($have | Where-Object { $_ -notin $want }); missingStatuses = $missingStatus } | ConvertTo-Json | Set-Content .specify/adopt/board.json -Encoding utf8

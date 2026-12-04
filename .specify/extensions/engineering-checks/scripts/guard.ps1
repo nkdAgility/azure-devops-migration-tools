@@ -289,6 +289,56 @@ if ($isShell) {
         exit 2
     }
 }
+# The branch's pull request, read through REST (the GraphQL limit is shared with everything else gh does), and kept
+# for 5 minutes per branch in the worktree's git dir (nkda-guard-pr.json). Returns kind: 'none' (no branch or no GitHub
+# remote), 'ok' or 'cached' (with pr: number and draft, or $null for no open pull request), 'rate-limited' (with the
+# last answer read, whatever its age, or $null), or 'error'.
+function Get-PrCachePath([string]$Dir) {
+    $g = git -C $Dir rev-parse --absolute-git-dir 2>$null
+    if ($LASTEXITCODE -ne 0 -or -not $g) { return $null }
+    Join-Path $g 'nkda-guard-pr.json'
+}
+function Read-PrCache([string]$Dir, [string]$Branch) {
+    $p = Get-PrCachePath $Dir
+    if (-not $p -or -not (Test-Path $p)) { return $null }
+    try { $all = Get-Content $p -Raw | ConvertFrom-Json -AsHashtable; if ($all -and $all.ContainsKey($Branch)) { $all[$Branch] } else { $null } } catch { $null }
+}
+function Save-PrCache([string]$Dir, [string]$Branch, $Entry, [switch]$Unverified) {
+    $p = Get-PrCachePath $Dir
+    if (-not $p) { return }
+    $all = @{}
+    if (Test-Path $p) { try { $r = Get-Content $p -Raw | ConvertFrom-Json -AsHashtable; if ($r) { $all = $r } } catch { } }
+    $e = if ($Entry) { @{} + $Entry } else { @{ found = $null } }
+    if ($Unverified) { $e['unverified'] = $true; if (-not $e.ContainsKey('at')) { $e['at'] = $null } }
+    else { $e['at'] = (Get-Date).ToUniversalTime().ToString('o'); $e.Remove('unverified') }
+    $all[$Branch] = $e
+    try { $all | ConvertTo-Json -Depth 4 | Set-Content $p -Encoding utf8 } catch { }
+}
+function Get-BranchPr([string]$Dir, [switch]$Fresh) {
+    $branch = git -C $Dir symbolic-ref --short -q HEAD 2>$null
+    if ($LASTEXITCODE -ne 0 -or -not $branch) { return @{ kind = 'none' } }
+    $cached = Read-PrCache $Dir $branch
+    if (-not $Fresh -and $cached -and -not $cached['unverified'] -and $cached['at'] -and ([datetime]::UtcNow - ([datetime]$cached['at']).ToUniversalTime()).TotalMinutes -lt 5) {
+        return @{ kind = 'cached'; branch = $branch; cached = $cached; pr = $(if ($cached['found']) { @{ number = $cached['number']; draft = [bool]$cached['draft'] } } else { $null }) }
+    }
+    Push-Location $Dir
+    try { $all = gh api -X GET 'repos/{owner}/{repo}/pulls' -f state=open -f per_page=100 2>&1; $code = $LASTEXITCODE } finally { Pop-Location }
+    # Only stdout is JSON; gh's error text is kept for the checks below when it fails.
+    $out = ($all | Where-Object { $_ -isnot [System.Management.Automation.ErrorRecord] }) -join "`n"
+    if ($code -ne 0) {
+        $err = ($all | ForEach-Object { "$_" }) -join ' '
+        # No GitHub remote at all, or not a repo: there is no pull request to mark draft.
+        if ($err -match '(?i)no git remotes|none of the git remotes|not a git repository') { return @{ kind = 'none' } }
+        if ($err -match '(?i)rate limit|HTTP 429') { return @{ kind = 'rate-limited'; branch = $branch; cached = $cached } }
+        return @{ kind = 'error'; error = $err }
+    }
+    $pulls = try { @($out | ConvertFrom-Json) } catch { return @{ kind = 'error'; error = "unreadable answer from GitHub: $out" } }
+    $mine = @($pulls | Where-Object { $_ -and $_.head -and "$($_.head.ref)" -eq $branch }) | Select-Object -First 1
+    $pr = if ($mine) { @{ number = $mine.number; draft = [bool]$mine.draft } } else { $null }
+    Save-PrCache $Dir $branch @{ found = [bool]$pr; number = $(if ($pr) { $pr.number } else { $null }); draft = $(if ($pr) { $pr.draft } else { $null }) }
+    @{ kind = 'ok'; branch = $branch; pr = $pr }
+}
+
 $writePattern = '(?i)\b(Set-Content|Add-Content|Out-File|Copy-Item|Move-Item|Remove-Item|New-Item|Rename-Item|Clear-Content|tee|cp|mv|rm|touch|truncate)\b|\bsed\s+-i|(?<![0-9&=-])>(?!\s*\$?null\b|&)|\bgit\b(\s+-\S+(\s+[^\s-]\S*)?)*\s+(add|commit|mv|rm|checkout|switch|reset|restore|merge|rebase|cherry-pick|revert|stash|apply|am|pull)\b|\bdotnet\s+(format|new|add)\b|\bnpm\s+(install|i|ci)\b'
 $writes = ($call.tool_name -match '^(Write|Edit|MultiEdit|NotebookEdit)$') -or ($isShell -and $cmd -match $writePattern)
 if ($writes) {
@@ -318,30 +368,52 @@ if ($writes) {
     if ($inRepo) {
         Push-Location $dir
         try {
-            # gh 2.106 writes a hint to stderr after `gh pr view` on an open pull request: only stdout is JSON, and gh's
-            # error text is kept for the check below when it fails.
-            $all = gh pr view --json number,isDraft,state 2>&1
-            $out = ($all | Where-Object { $_ -isnot [System.Management.Automation.ErrorRecord] }) -join "`n"
-            if ($LASTEXITCODE -ne 0) { $out = ($all | ForEach-Object { "$_" }) -join ' ' }
-            if ($LASTEXITCODE -ne 0) {
-                # No pull request, no GitHub remote at all, or a detached HEAD (no branch, so no PR; blocking here would
-                # also block the git switch back to the branch): nothing to mark draft.
-                if ("$out" -notmatch '(?i)no (open )?pull requests? found|no git remotes|none of the git remotes|not a git repository|not on any branch') {
-                    [Console]::Error.WriteLine("guard: could not check whether this branch has a pull request ready for review ($out); blocking the edit.")
-                    exit 2
-                }
-            } else {
-                $pr = "$out" | ConvertFrom-Json
-                if ($pr.state -eq 'OPEN' -and -not $pr.isDraft) {
-                    gh pr ready $pr.number --undo 2>&1 | Out-Null
-                    if ($LASTEXITCODE -ne 0) {
-                        [Console]::Error.WriteLine("guard: PR #$($pr.number) is ready for review and could not be marked draft; blocking the edit.")
-                        exit 2
-                    }
-                    [Console]::Error.WriteLine("guard: PR #$($pr.number) marked draft before this edit; mark it ready only through pr-ready.ps1.")
+            $look = Get-BranchPr '.'
+            if ($look.kind -eq 'error') {
+                [Console]::Error.WriteLine("guard: could not check whether this branch has a pull request ready for review ($($look.error)); blocking the edit.")
+                exit 2
+            }
+            if ($look.kind -eq 'rate-limited') {
+                # A rate limit is not a guard failure: the edit goes through on the state last read. If that was ready, or
+                # nothing was ever read, the branch's next push is blocked until the state can be read again.
+                $c = $look.cached
+                if (-not $c -or $null -eq $c['found'] -or ($c['found'] -and -not $c['draft'])) {
+                    Save-PrCache '.' $look.branch $c -Unverified
+                    [Console]::Error.WriteLine("guard: GitHub's rate limit stops the pull request check; this local edit goes through, and git push is blocked until the pull request's state can be read again.")
                 }
             }
+            elseif ($look.pr -and -not $look.pr.draft) {
+                gh pr ready $look.pr.number --undo 2>&1 | Out-Null
+                if ($LASTEXITCODE -ne 0) {
+                    [Console]::Error.WriteLine("guard: PR #$($look.pr.number) is ready for review and could not be marked draft; blocking the edit.")
+                    exit 2
+                }
+                Save-PrCache '.' $look.branch @{ found = $true; number = $look.pr.number; draft = $true }
+                [Console]::Error.WriteLine("guard: PR #$($look.pr.number) marked draft before this edit; mark it ready only through pr-ready.ps1.")
+            }
         } finally { Pop-Location }
+    }
+}
+
+# A push after an edit the rate limit let through unchecked waits until the pull request's state can be read again:
+# a ready pull request is marked draft first, as the edit would have done.
+if ($isShell -and $cmd -match '(?i)\bgit\b(\s+-\S+(\s+[^\s-]\S*)?)*\s+push\b' -and "$($call.cwd)" -and (Test-Path "$($call.cwd)")) {
+    $pdir = "$($call.cwd)"
+    $pbranch = git -C $pdir symbolic-ref --short -q HEAD 2>$null
+    $pc = if ($LASTEXITCODE -eq 0 -and $pbranch) { Read-PrCache $pdir $pbranch } else { $null }
+    if ($pc -and $pc['unverified']) {
+        $look = Get-BranchPr $pdir -Fresh
+        if ($look.kind -in 'rate-limited', 'error') {
+            [Console]::Error.WriteLine("guard: this branch was edited while GitHub's rate limit hid its pull request's state, and the state still cannot be read$(if ($look.kind -eq 'error') { " ($($look.error))" }); the push is blocked until it can.")
+            exit 2
+        }
+        if ($look.pr -and -not $look.pr.draft) {
+            Push-Location $pdir
+            try { gh pr ready $look.pr.number --undo 2>&1 | Out-Null; $undone = $LASTEXITCODE -eq 0 } finally { Pop-Location }
+            if (-not $undone) { [Console]::Error.WriteLine("guard: PR #$($look.pr.number) is ready for review and could not be marked draft; blocking the push."); exit 2 }
+            Save-PrCache $pdir $look.branch @{ found = $true; number = $look.pr.number; draft = $true }
+            [Console]::Error.WriteLine("guard: PR #$($look.pr.number) marked draft before this push; mark it ready only through pr-ready.ps1.")
+        }
     }
 }
 
@@ -421,7 +493,13 @@ if ($scope) {
     elseif ($isShell) { $targets = @(Get-ShellWriteTargets $cmd) }
     $rootFull = [IO.Path]::GetFullPath($scopeRoot).TrimEnd('\', '/') + [IO.Path]::DirectorySeparatorChar
     $restore = "#$($scope.id)'s record is kept on its issue and there is no local copy here, so its scope cannot be checked. Run .specify/extensions/engineering-checks/scripts/restore-item-docs.ps1 first."
-    $buildCmd = '(?i)\bdotnet\s+(build|test|run|publish|pack)\b|\bmsbuild\b|\bproof\.ps1\b|\bInvoke-MigrationE2E\.ps1\b|\bInvoke-Pester\b|\bnpm\s+(run|test)\b|\bBuild\.ps1\b'
+    # The common build and test commands, and the repo's own (buildCommands in its workflow.json: a list of patterns).
+    $buildCmd = '(?i)\bdotnet\s+(build|test|run|publish|pack)\b|\bmsbuild\b|\bInvoke-Pester\b|\bnpm\s+(run|test)\b|\bBuild\.ps1\b'
+    $wfPath = Join-Path $scopeRoot '.specify/memory/workflow.json'
+    if (Test-Path $wfPath) {
+        $ownBuild = try { $bw = Get-Content $wfPath -Raw | ConvertFrom-Json; if ($bw.PSObject.Properties['buildCommands']) { @($bw.buildCommands | Where-Object { $_ -is [string] -and $_.Trim() }) } else { @() } } catch { @() }
+        foreach ($b in $ownBuild) { $buildCmd += "|(?:$b)" }
+    }
     if ($scope.missing -and $isShell -and $cmd -match $buildCmd) { Write-Ask $restore }
     foreach ($target in $targets) {
         if (-not $target) { continue }

@@ -2,8 +2,8 @@
 # .specify/wkr/, or .specify/reviews/),
 # it checks the item against the exit policy for its state and, if the policy passes, moves it on through
 # move-state's own check. It never answers for Martin: only an item in a working state moves (wait states are pulled
-# by the manager within the WIP limits, or wait for Martin), and a policy that runs a slow check (a build, the tests,
-# the outcome checks) is left to the workflow step that runs it. It says nothing unless the item moved.
+# by the manager within the WIP limits, or wait for Martin), and a policy that runs a slow check (a build or the tests)
+# is left to the workflow step that runs it. It says nothing unless the item moved.
 # It never blocks: any error is reported and the tool call stands.
 $ErrorActionPreference = 'Stop'
 try {
