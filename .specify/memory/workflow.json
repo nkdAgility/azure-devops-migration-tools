@@ -49,7 +49,7 @@
       "name": "Refining",
       "category": "Proposed",
       "kind": "work",
-      "wipLimit": 2,
+      "wipLimit": 4,
       "stuckAfterMinutes": 240
     },
     {
@@ -63,7 +63,7 @@
       "name": "Specifying",
       "category": "In Progress",
       "kind": "work",
-      "wipLimit": 2,
+      "wipLimit": 4,
       "stuckAfterMinutes": 240
     },
     {
@@ -78,7 +78,7 @@
       "editsCode": true,
       "category": "In Progress",
       "kind": "work",
-      "wipLimit": 2,
+      "wipLimit": 4,
       "stuckAfterMinutes": 480
     },
     {
@@ -86,7 +86,7 @@
       "editsCode": true,
       "category": "In Progress",
       "kind": "work",
-      "wipLimit": 2,
+      "wipLimit": 4,
       "stuckAfterMinutes": 240
     },
     {
@@ -94,7 +94,7 @@
       "editsCode": true,
       "category": "In Progress",
       "kind": "work",
-      "wipLimit": 3,
+      "wipLimit": 4,
       "stuckAfterMinutes": 1440
     },
     {
