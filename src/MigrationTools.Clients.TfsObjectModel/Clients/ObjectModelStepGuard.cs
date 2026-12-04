@@ -19,9 +19,12 @@ namespace MigrationTools.Clients
         public const long DefaultCacheGrowthLimitBytes = 20L * 1024 * 1024 * 1024;
         public static readonly TimeSpan DefaultCheckInterval = TimeSpan.FromSeconds(15);
 
-        /// <summary>The object model's cache: %LOCALAPPDATA%\Microsoft\Azure DevOps (all versions).</summary>
-        public static string CacheFolder =>
-            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Microsoft", "Azure DevOps");
+        /// <summary>
+        /// The object model's cache as this process uses it: its own folder when <see cref="ObjectModelCacheLocation"/>
+        /// gave it one, so other processes' growth does not count against it; otherwise the shared
+        /// %LOCALAPPDATA%\Microsoft\Azure DevOps (all versions).
+        /// </summary>
+        public static string CacheFolder => ObjectModelCacheLocation.MeasuredFolder;
 
         public static T Run<T>(string step, string organisation, Func<T> work)
         {
