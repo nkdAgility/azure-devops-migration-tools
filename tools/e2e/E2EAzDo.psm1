@@ -267,9 +267,11 @@ function New-E2EProcess {
     (Invoke-E2ERest "_apis/work/processes" -Org $Org -Method POST -Body @{ name = $Name; parentProcessTypeId = $parentId }).typeId
 }
 
-function Remove-E2EProcess([string]$Name, [string]$Org = $script:DefaultOrg) {
+# With -Id the process whose users were just checked is deleted (#3389), never whichever one a fresh lookup of the name
+# finds: another run could have made a process of that name since.
+function Remove-E2EProcess([string]$Name, [string]$Org = $script:DefaultOrg, [string]$Id) {
     Assert-E2EName $Name
-    $id = Get-E2EProcessId $Name $Org
+    $id = if ($Id) { $Id } else { Get-E2EProcessId $Name $Org }
     if ($id) { Invoke-E2ERest "_apis/work/processes/$id" -Org $Org -Method DELETE | Out-Null }
 }
 
@@ -316,13 +318,16 @@ function Remove-E2EProject([string]$Name, [string]$Org = $script:DefaultOrg) {
 # project gives (destroying the item removes its links too). Its 'gone' project is created and deleted here, in the
 # source org only, which has room; each one counts toward that org's limit for about 28 days. No other scenario uses it.
 $script:DisposableOrg = "nkdagility-adomt-source"
-function Assert-E2EDisposable([string]$Name, [string]$Org) {
+function Assert-E2EDisposable([string]$Name, [string]$Org, [switch]$Removing) {
     # Two projects are made and deleted each run, nothing else (#3342): linkscope's '*-gone' in the source org, and
     # wicore-fresh's '*-fresh' target in the target org (a migration into a brand-new project).
     $allowed = @{ 'nkdagility-adomt-source' = '-gone$'; 'nkdagility-adomt-target' = '-fresh$' }
     if (-not $allowed.ContainsKey($Org)) { throw "Refusing a disposable project in '$Org': only the test orgs may have one." }
     if ($Name -notmatch $allowed[$Org]) { throw "Refusing disposable project '$Name' in '$Org': only names matching '$($allowed[$Org])' are disposable there." }
-    if ($Org -eq 'nkdagility-adomt-target' -and $env:AMTE2E_FRESH_PROJECTS -ne '1') { throw "Refusing a new project in '$Org': set AMTE2E_FRESH_PROJECTS=1 to allow wicore-fresh's project." }
+    # A killed run's -fresh project is removed by a later proof's sweep, which runs without the flag (#3389, D-1 (a)):
+    # only for a removal, and only once its run is at least 36 hours old, so no running proof's project qualifies.
+    $leftover = $Removing -and $Org -eq 'nkdagility-adomt-target' -and ($age = Get-E2EDatedRunAge $Name) -and $age.TotalHours -ge 36
+    if ($Org -eq 'nkdagility-adomt-target' -and $env:AMTE2E_FRESH_PROJECTS -ne '1' -and -not $leftover) { throw "Refusing a new project in '$Org': set AMTE2E_FRESH_PROJECTS=1 to allow wicore-fresh's project." }
     Assert-E2EName $Name
 }
 
@@ -353,7 +358,7 @@ function New-E2EDisposableProject {
 # With -Id, exactly that project is deleted, and only while it still has the name $Name (the guard checks the name);
 # without it, the project named $Name. Returns $true when it deleted one, $false when there was none.
 function Remove-E2EDisposableProject([string]$Name, [string]$Org = $script:DefaultOrg, [string]$Id) {
-    Assert-E2EDisposable $Name $Org
+    Assert-E2EDisposable $Name $Org -Removing
     $p = Get-E2EProjectOrNull $(if ($Id) { $Id } else { $Name }) $Org
     if (-not $p) { return $false }
     if ($p.name -ne $Name) { throw "Project $Id in $Org is now named '$($p.name)', not '$Name'; it is not deleted." }
@@ -361,10 +366,40 @@ function Remove-E2EDisposableProject([string]$Name, [string]$Org = $script:Defau
     $true
 }
 
+# Every project of the org, page by page (#3389 FR-006): one $top=500 read hid every project past the 500th, so a
+# full org's leftovers were never seen. -StateFilter deleted reads the recycle bin. A short page is the last one.
+$script:PageSize = 500
+function Get-E2EProjectList([string]$Org = $script:DefaultOrg, [string]$StateFilter) {
+    $filter = if ($StateFilter) { "stateFilter=$StateFilter&" } else { "" }
+    for ($skip = 0; ; $skip += $script:PageSize) {
+        $page = @((Invoke-E2ERest "_apis/projects?$filter`$top=$($script:PageSize)&`$skip=$skip" -Org $Org).value | Where-Object { $null -ne $_ })
+        $page
+        if ($page.Count -lt $script:PageSize) { break }
+    }
+}
+
 # -Prefix selects one issue's scratch objects (for example "amt3242-"); it must itself pass Assert-E2EName.
 # A project being deleted can be listed for a moment without a name, so a nameless entry is skipped.
-function Get-E2EProjects([string]$Org = $script:DefaultOrg, [string]$Prefix = $script:Prefix) { Assert-E2EName $Prefix; (Invoke-E2ERest "_apis/projects?`$top=500" -Org $Org).value | Where-Object { $_.name -and $_.name.StartsWith($Prefix) } }
+# The processes listing has no paging: Azure DevOps returns every process in one reply.
+function Get-E2EProjects([string]$Org = $script:DefaultOrg, [string]$Prefix = $script:Prefix) { Assert-E2EName $Prefix; Get-E2EProjectList -Org $Org | Where-Object { $_.name -and $_.name.StartsWith($Prefix) } }
 function Get-E2EProcesses([string]$Org = $script:DefaultOrg, [string]$Prefix = $script:Prefix) { Assert-E2EName $Prefix; (Invoke-E2ERest "_apis/work/processes" -Org $Org).value | Where-Object { $_.name.StartsWith($Prefix) } }
+
+# How long ago a dated run started (#3389), or $null when the name carries no run date. proof.ps1's run ids start with
+# MMddHHmm (local time) and Test-E2EPool.ps1's add a counter, so amte2e-<item>-p<MMddHHmm>... dates its run; the match
+# is anchored, so amte2e-3389b-... and amte2e-pool-NN never match. The year is not in the id: a date up to 26 hours
+# ahead is another machine's time zone, this year (a negative age); further ahead it is last year (31 Dec read on 1 Jan).
+$script:DatedRun = '^amte2e-(?<item>\d+)-p(?<run>\d{8})'
+function Get-E2EDatedRunAge([string]$Name, [datetime]$Now = (Get-Date)) {
+    if ($Name -notmatch $script:DatedRun) { return $null }
+    $run = $Matches.run
+    foreach ($year in $Now.Year, ($Now.Year - 1)) {
+        $at = [datetime]::MinValue
+        # 29 February does not exist in every year, so each year is parsed on its own.
+        if (-not [datetime]::TryParseExact("$year$run", 'yyyyMMddHHmm', [Globalization.CultureInfo]::InvariantCulture, 'None', [ref]$at)) { continue }
+        if ($at -le $Now.AddHours(26)) { return $Now - $at }
+    }
+    $null
+}
 
 # Which Custom.amte2e* fields a cleanup may delete. Every field a scenario creates is named amte2e<issue>..., so an issue's
 # prefix (amt<issue>- or amte2e-<issue>-) owns exactly the fields carrying that number, and not those of a longer number

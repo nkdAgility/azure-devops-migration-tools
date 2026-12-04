@@ -431,6 +431,25 @@ Describe "disposable projects (linkscope gone, wicore-fresh target)" {
         }
     }
 
+    # D-1 (a) (#3389): the start-of-proof sweep deletes another run's -fresh project once that run is 36 hours old.
+    It "removes a -fresh target project whose run is at least 36 hours old without the flag, and still refuses a younger one or a new one" {
+        InModuleScope E2EAzDo {
+            $flag = $env:AMTE2E_FRESH_PROJECTS; $env:AMTE2E_FRESH_PROJECTS = $null
+            try {
+                $old = "amte2e-3389-p$((Get-Date).AddHours(-40).ToString('MMddHHmm'))abc-wicore-fresh-tgt-fresh"
+                $young = "amte2e-3389-p$((Get-Date).AddHours(-30).ToString('MMddHHmm'))abc-wicore-fresh-tgt-fresh"
+                Mock Get-E2EProjectOrNull { [pscustomobject]@{ id = "f1"; name = $script:OldName } }
+                Mock Invoke-E2ERest {} -ParameterFilter { $Method -eq "DELETE" }
+                $script:OldName = $old
+                Remove-E2EDisposableProject -Name $old -Org "nkdagility-adomt-target" -Id "f1" | Should -BeTrue
+                Should -Invoke Invoke-E2ERest -Times 1 -Exactly -ParameterFilter { $Method -eq "DELETE" -and $Path -eq "_apis/projects/f1" }
+                { Remove-E2EDisposableProject -Name $young -Org "nkdagility-adomt-target" -Id "f2" } | Should -Throw "*set AMTE2E_FRESH_PROJECTS=1*"
+                { New-E2EDisposableProject -Name $old -Org "nkdagility-adomt-target" } | Should -Throw "*set AMTE2E_FRESH_PROJECTS=1*"
+            }
+            finally { $env:AMTE2E_FRESH_PROJECTS = $flag }
+        }
+    }
+
     It "refuses <Case>" -ForEach @(
         @{ Case = "a gone project in the target org"; Name = "amte2e-x-gone"; Org = "nkdagility-adomt-target"; Msg = "*only names matching '-fresh$'*" }
         @{ Case = "a fresh project in the source org"; Name = "amte2e-x-fresh"; Org = "nkdagility-adomt-source"; Msg = "*only names matching '-gone$'*" }

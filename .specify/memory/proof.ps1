@@ -6,10 +6,14 @@
 # them, then run the scenario's assertions. Fails if any seed, migration or assertion fails.
 # Scenarios without an assert are listed as not covered. Projects come from the scratch project pool (#3342): each
 # scenario's projects are given back (cleared and renamed back) before the next scenario and in a finally, and the
-# pool slots used are listed at the end. Scratch processes are listed and not deleted here: Remove-E2EObjects.ps1 with
-# a per-run prefix also deletes other scenarios' fields (#3278).
+# pool slots used are listed at the end. After each give-back the run's own scratch processes (and its -fresh project,
+# destroyed where Azure DevOps allows) are deleted with Remove-E2EObjects.ps1 -Prefix amte2e-<item>-p<run>- -SkipFields,
+# which touches no field (#3278, #3389). Before it creates anything, the proof removes what runs at least 36 hours old
+# left (Remove-E2EObjects.ps1 -OlderThanHours 36 -SkipFields, #3389): a hard-killed run never reaches its finally.
 # The run id ends in six random hex digits, and a run id already in use is refused at the start, so two runs do not
 # share names. Deletion does not rely on that: releasePool deletes only the projects this invocation recorded making.
+# The run id starts with its start time (MMddHHmm); a -RunId whose first 8 digits are not that is refused, since the
+# sweep reads them as the run's date.
 param([string]$RunId = "$(Get-Date -Format 'MMddHHmm')$([Guid]::NewGuid().ToString('N').Substring(0, 6))", [string]$Item, [switch]$All, [string]$Base = 'origin/main',
     # Run only these scenarios, whatever the change touches (used by tools/e2e/Test-E2EPool.ps1 -Case Scenario).
     [string[]]$Only)
@@ -113,8 +117,41 @@ $otherRunsProcess = { param([string]$ScenarioLog)
     }
     @($named.Keys)
 }
+# A -RunId that starts with 8 digits must be this run's start, MMddHHmm within 1 hour of now (#3389): a later proof's
+# sweep reads those digits as the run's date and removes its objects once they are 36 hours old. Returns why not, or nothing.
+$datedRunIdProblem = { param([string]$RunId, [datetime]$Now = (Get-Date))
+    if ($RunId -notmatch '^\d{8}') { return }
+    $age = Get-E2EDatedRunAge "amte2e-0-p$RunId" -Now $Now
+    if ($null -eq $age -or [Math]::Abs($age.TotalHours) -gt 1) { "run id $RunId starts with 8 digits that are not this run's start (MMddHHmm within 1 hour of now, $($Now.ToString('MMddHHmm'))); a later proof would read them as the run's date. Leave -RunId out, or give one that does not start with 8 digits." }
+}
+# Deletes this run's own scratch processes, and destroys its -fresh project once releasePool has deleted it (#3389), with
+# Remove-E2EObjects.ps1's own delete code: a process only once no project is on it, by the id it checked, "in use"
+# retried. What it cannot delete is listed at the end and never fails the run; Azure DevOps unavailable stops the proof.
+$removeOwn = {
+    try {
+        $lines = @(& (Join-Path $PWD 'tools/e2e/Remove-E2EObjects.ps1') -Organisations $poolOrgs -Prefix "amte2e-$Item-p$RunId-" -SkipFields 3>&1 | ForEach-Object { "$_" })
+        foreach ($line in $lines) {
+            if ($line -match '^(deleted process|destroyed recycled project) (\S+)$') { $script:notDeleted.Remove($Matches[2]); "   $line" }
+            elseif ($line -match '^kept process (\S+?): (.+)$') { $script:notDeleted[$Matches[1]] = "$($Matches[1]): $($Matches[2])" }
+            elseif ($line -match '^  (?:process|project) (\S+?): (.+)$') { $script:notDeleted[$Matches[1]] = "$($Matches[1]): $($Matches[2])" }
+        }
+    }
+    catch {
+        if ($_.Exception.GetType().Name -eq 'E2EUnavailableException') { throw }
+        $script:notDeleted["amte2e-$Item-p$RunId-*"] = "amte2e-$Item-p$RunId-*: the clean-up failed: $($_.Exception.Message)"
+    }
+}
+# Before the proof creates anything (#3389): what runs at least 36 hours old left. No proof runs that long, so none of it
+# is a live run's. Its errors are logged and the proof goes on; Azure DevOps unavailable stops it, as anywhere else.
+$sweepOld = {
+    try { & (Join-Path $PWD 'tools/e2e/Remove-E2EObjects.ps1') -Organisations $poolOrgs -OlderThanHours 36 -SkipFields 3>&1 | ForEach-Object { "   $_" } }
+    catch {
+        if ($_.Exception.GetType().Name -eq 'E2EUnavailableException') { throw }
+        "   the sweep of old leftovers failed, and the proof goes on: $($_.Exception.Message)"
+    }
+}
 $unavailable = $false
-$failed = @(); $notCovered = @(); $scratch = @(); $processes = @(); $used = @(); $released = @(); $notReleased = [ordered]@{}
+$failed = @(); $notCovered = @(); $scratch = @(); $processes = @(); $used = @(); $released = @(); $notReleased = [ordered]@{}; $notDeleted = [ordered]@{}
 # Projects come from the scratch project pool (#3342). Every seed this run starts takes them as this proof, so the
 # proof can give back everything the run holds, after each scenario and again in the finally below.
 $poolRun = "proof-$Item-$RunId"
@@ -142,12 +179,15 @@ trap {
 }
 # What this invocation creates outside the pool is recorded here (by pid as well as run id), so it deletes only that.
 $env:AMTE2E_CREATED_LOG = Join-Path ([IO.Path]::GetTempPath()) "amte2e-created-$Item-$RunId-$PID.log"
+if ($runIdProblem = & $datedRunIdProblem $RunId) { $running.Dispose(); Write-Error $runIdProblem; exit 1 }
 # A run id already in use (passed again with -RunId, or drawn twice) is refused, so no two runs share a name.
 $inUse = @($(foreach ($org in $poolOrgs) { @(Get-E2EProjects -Org $org -Prefix "amte2e-$Item-p$RunId-").name; @(Get-E2EProcesses -Org $org -Prefix "amte2e-$Item-p$RunId-").name }) | Where-Object { $_ })
 if ($inUse) { $running.Dispose(); Write-Error "run id $RunId is already in use (found: $($inUse -join ', ')); give another -RunId"; exit 1 }
 # A run id used before (its scratch objects since removed) keeps its work folder: its waits are not this run's.
 # A waits file that cannot be emptied is not used, so an earlier run's waits are never read as this run's.
 try { Set-Content -Path $env:AMTE2E_WAITS_LOG -Value $null -ErrorAction Stop } catch { $env:AMTE2E_WAITS_LOG = $null }
+& $progress "removing what runs at least 36 hours old left"
+& $sweepOld
 # Renews this run's leases before each long step (migration, assertions), so they do not expire mid-scenario.
 $renewPool = { foreach ($org in $poolOrgs) { foreach ($h in @(Get-E2EPoolProject -Org $org -Owner $poolRun)) { Set-E2EPoolLease $h.Id $org -Renew } } }
 $releasePool = {
@@ -184,10 +224,12 @@ foreach ($d in Get-ChildItem tools/e2e/scenarios -Directory) {
     if (-not $runAll -and -not $why.ContainsKey($d.Name)) { continue }
     # wicore-fresh makes a new target project, which the target org may have no room for: it runs only behind the flag.
     if ($d.Name -eq 'wicore-fresh' -and $env:AMTE2E_FRESH_PROJECTS -ne '1') { "wicore-fresh skipped: AMTE2E_FRESH_PROJECTS is not set"; Add-ProofScenarioTiming -Run $timing -Name $d.Name -Result 'skipped' | Out-Null; continue }
-    # The previous scenario's projects go back to the pool before the next one takes any.
-    # Timed as the previous scenario's give-back.
+    # The previous scenario's projects go back to the pool before the next one takes any, and then its scratch
+    # processes are deleted, so a hard kill leaves at most one scenario's objects (#3389).
+    # Both are timed as the previous scenario's give-back.
     if ($lastRun) { Set-ProofPhase -Run $timing -Name $lastRun -Phase 'giveBack' }
     & $releasePool
+    & $removeOwn
     Set-ProofPhase -Run $timing
     if (-not ((Test-Path $seed) -and (Test-Path $assert) -and (Test-Path $config))) { $notCovered += $d.Name; Add-ProofScenarioTiming -Run $timing -Name $d.Name -Result 'not covered' | Out-Null; continue }
     Add-ProofScenarioTiming -Run $timing -Name $d.Name -Start | Out-Null; $lastRun = $d.Name
@@ -282,7 +324,7 @@ foreach ($d in Get-ChildItem tools/e2e/scenarios -Directory) {
     # session does not hold the worktree after it has finished (#3362).
     $running.Dispose()
     # Every project this run keeps leased is named (#3369); the STOPPED line with the outage still follows from the trap.
-    if ($unavailable) { Get-E2EPoolKeptReport -Orgs $poolOrgs -Owner $poolRun -Item $Item | ForEach-Object { & $progress $_ } }
+    if ($unavailable) { Get-E2EPoolKeptReport -Orgs $poolOrgs -Owner $poolRun -Item $Item | ForEach-Object { & $progress $_ }; if ($processes) { & $progress "scratch processes not deleted (Azure DevOps unavailable): $($processes -join ', ')" } }
     else {
         # Give back every pool project this run holds, whatever else happened above. Each is cleared and renamed back.
         & $progress "giving pool projects back"
@@ -291,6 +333,14 @@ foreach ($d in Get-ChildItem tools/e2e/scenarios -Directory) {
         try { & $releasePool }
         catch {
             if ($_.Exception.GetType().Name -eq 'E2EUnavailableException') { Get-E2EPoolKeptReport -Orgs $poolOrgs -Owner $poolRun -Item $Item | ForEach-Object { & $progress $_ } }
+            throw
+        }
+        # Then this run's scratch processes, once nothing of the run is on them (#3389). An outage names what is left,
+        # and the trap still prints STOPPED last.
+        & $progress "deleting this run's scratch processes"
+        try { & $removeOwn }
+        catch {
+            if ($_.Exception.GetType().Name -eq 'E2EUnavailableException') { & $progress "scratch processes not deleted (Azure DevOps unavailable): $($processes -join ', ')" }
             throw
         }
         Set-ProofPhase -Run $timing
@@ -302,7 +352,9 @@ try { Complete-ProofTimings -Run $timing -Result (Get-ProofResult -NotReleased:(
 "not covered (no seed, config and assert with scratch-project parameters): $($notCovered -join ', ')"
 "pool projects used: $((@($used | Sort-Object -Unique)) -join ', ')"
 "released: $((@($released | Sort-Object -Unique) | ForEach-Object { "$_ (cleared)" }) -join ', ')"
-"scratch processes (Remove-E2EObjects.ps1 deletes them): $($processes -join ', ')"
+"scratch processes: $($processes -join ', ')"
+# Not deleted is reported, never a failure (#3389): a later proof's sweep removes it once the run is 36 hours old.
+if ($notDeleted.Count) { "NOT DELETED (the run does not fail on these):"; $notDeleted.Values | ForEach-Object { "  $_" } }
 if ($notReleased.Count) { "NOT RELEASED:"; $notReleased.Values | ForEach-Object { "  $_" }; Write-Error "pool projects could not be given back"; exit 1 }
 if (-not $scratch) { Write-Error "no scenario was run: the proof covers nothing"; exit 1 }
 if ($failed) { Write-Error "end-to-end proof failed: $($failed -join ', '); each scenario's output is in $work\<scenario>.log"; exit 1 }
