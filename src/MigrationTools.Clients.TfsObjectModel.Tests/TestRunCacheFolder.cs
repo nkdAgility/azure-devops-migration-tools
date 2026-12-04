@@ -87,11 +87,10 @@ namespace MigrationTools.Tests
             {
                 var owners = Path.Combine(dir, OwnersFile);
                 if (!File.Exists(owners)) { continue; }
-                var text = File.ReadAllText(owners);
-                var pid = Regex.Match(text, "\"pid\"\\s*:\\s*(\\d+)");
-                var start = Regex.Match(text, "\"start\"\\s*:\\s*\"([^\"]+)\"");
-                if (!pid.Success || !start.Success) { continue; }
-                if (IsAlive(int.Parse(pid.Groups[1].Value, CultureInfo.InvariantCulture), start.Groups[1].Value)) { continue; }
+                // Same rule as tools/e2e/E2ERunFolder.psm1: removed only when every recorded owner has exited.
+                var entries = Regex.Matches(File.ReadAllText(owners), "\"pid\"\\s*:\\s*(\\d+)\\s*,\\s*\"start\"\\s*:\\s*\"([^\"]+)\"");
+                if (entries.Count == 0) { continue; }
+                if (entries.Cast<Match>().Any(e => IsAlive(int.Parse(e.Groups[1].Value, CultureInfo.InvariantCulture), e.Groups[2].Value))) { continue; }
                 try { Directory.Delete(dir, true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
             }
         }

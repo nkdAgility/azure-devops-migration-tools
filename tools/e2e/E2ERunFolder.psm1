@@ -63,7 +63,9 @@ function Test-E2ERunOwnerAlive {
         $start = Get-E2EProcessStart -ProcessId ([int]$o.pid)
         if (-not $start) { continue }
         # PowerShell 7 reads the recorded time back as a DateTime, Windows PowerShell as a string.
-        $recorded = if ($o.start -is [datetime]) { $o.start } else { [datetime]::Parse("$($o.start)", [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::RoundtripKind) }
+        # A start time that cannot be read counts as alive, as in the test assembly's TestRunCacheFolder: never delete on doubt.
+        try { $recorded = if ($o.start -is [datetime]) { $o.start } else { [datetime]::Parse("$($o.start)", [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::RoundtripKind) } }
+        catch { return $true }
         $running = [datetime]::Parse($start, [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::RoundtripKind)
         if ([Math]::Abs(($recorded.ToUniversalTime() - $running.ToUniversalTime()).TotalSeconds) -lt 1) { return $true }
     }
