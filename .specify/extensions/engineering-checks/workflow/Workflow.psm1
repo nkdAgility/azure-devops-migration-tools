@@ -639,6 +639,13 @@ function Resolve-SkillsFolder([string]$Path) {
     # A skills folder may be a link (the Hub's .claude/skills points at platform/capabilities/skills). Its target is
     # resolved against the link's own folder, not the current directory, so files under it can be read.
     $i = Get-Item $Path -Force -ErrorAction SilentlyContinue
+    # A real link is followed first. Git on Windows can create a file-type link to a folder (in a worktree, say): it
+    # looks like an empty file and cannot be read, but its target is the folder.
+    if ($i -and $i.LinkType -and $i.Target) {
+        $t = "$(@($i.Target)[0])"
+        $abs = if ([IO.Path]::IsPathRooted($t)) { $t } else { [IO.Path]::GetFullPath((Join-Path (Split-Path $Path -Parent) $t)) }
+        if (Test-Path $abs -PathType Container) { return $abs }
+    }
     # Where git checks out symlinks as plain files (core.symlinks false), the link is a small file holding its target
     # path: that path is the folder (ADMP's .claude/skills holds "../.agents/skills").
     if ($i -is [IO.FileInfo] -and $i.Length -lt 512) {
