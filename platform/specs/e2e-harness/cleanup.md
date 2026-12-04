@@ -123,6 +123,24 @@ it belongs to. For example, the `fields` and `procdef` scenarios came from #3227
 | no `-Prefix`, `-All` or `-ClearPool` | refused before anything is changed | none | none | error |
 | `-All` | every leased one given back whose run has expired or exited, whatever its harness name (`amte2e-*` or `amt<issue>-*`); the lease is checked again at the reset, so one claimed since the listing is kept | every `amte2e-*` | every `Custom.amte2e*` | 0 |
 | `-ClearPool` | every leased one given back, whoever holds it (each holder is printed first) | none | none | 0, or 1 if one could not be given back |
+| `-OlderThanHours 36 -SkipFields` | given back if its lease names a proof run at least 36 hours old, at most 3 per sweep | `amte2e-<item>-p<run>-…` whose run id starts with a `MMddHHmm` date at least 36 hours old, deleted by the id checked for users; `-fresh` projects of such runs are deleted and destroyed first | none | 0, or 1 if something could not be removed |
+
+## What each proof run deletes (#3389)
+
+Each proof run (`.specify/memory/proof.ps1`) cleans up after itself and before itself:
+
+- **Before it creates anything**, it runs `Remove-E2EObjects.ps1 -OlderThanHours 36 -SkipFields` on both test orgs. Only
+  names matching `^amte2e-<item>-p<MMddHHmm>` count. A run date under 36 hours old, or up to 26 hours ahead (another
+  machine's time zone), is kept as too young; a date further ahead is read as last year. Undated run ids, pool slots,
+  the lease-store project and guarded projects are never touched. A process a project still uses is kept as in use.
+  The sweep stops after 50 deletes or 5 minutes and lists what it left for the next run. Its errors never fail the
+  proof, except Azure DevOps being unavailable.
+- **After each scenario's give-back, and again in its `finally`**, it deletes that run's `-fresh` project (destroyed
+  where Azure DevOps allows) and then its scratch processes, retrying "in use". What it cannot delete is listed under
+  "NOT DELETED" and does not fail the run; on an outage the STOPPED line still prints last.
+
+A run id given with `-RunId` that starts with 8 digits must be a `MMddHHmm` within an hour of now, so its date always
+says when the run started. A hard-killed run leaves at most its current scenario's objects, for up to 36 hours.
 
 A scratch project that is not in the pool is left and reported ("kept project …"); add it with `Initialize-E2EPool.ps1`.
 The mapping is `Get-E2EFieldFilter` in `tools/e2e/E2EAzDo.psm1`, next to `Assert-E2EName`, which decides which names the
