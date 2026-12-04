@@ -1,6 +1,6 @@
 # The facts for a status report: one row per WP that has a WKR or is In Progress, read from the board, the
 # manager's board state, each item's record and GitHub. It cannot see the WKR sessions: the manager adds each WKR's
-# state (working, waiting on Martin, waiting on CI, stuck) from its session tools, and says where a WKR's own account
+# state (working, waiting on the operator, waiting on CI, stuck) from its session tools, and says where a WKR's own account
 # disagrees with these facts.
 #   pwsh .specify/extensions/engineering-checks/scripts/status.ps1 [-Root <repo>]
 # It prints JSON only (-Json is still accepted and changes nothing).
@@ -24,7 +24,7 @@ foreach ($i in $all) {
     $ev = Get-ItemEvidence $i $Root
     if (-not $wkr -and $i.state -notin $inProgress) { continue }
     # A stored label such as [WKR#530][Refining] carries the state from when it was stored: show the board's state now.
-    if ($wkr) { $wkr = "$wkr" -replace '^(\[WKR[^\]]*\])\[[^\]]*\]', "`$1[$($i.state)]" }
+    if ($wkr) { $wkr = "$wkr" -replace '^(\[(?:WKR|BUG|PBI|FBK)[^\]]*\])\[[^\]]*\]', "`$1[$($i.state)]" }
     $iroot = Get-ItemRoot $i $Root
     $branch = Get-TopicBranch $iroot $i.id
     $pr = $null

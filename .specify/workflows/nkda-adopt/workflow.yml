@@ -4,7 +4,7 @@ workflow:
   name: "Adopt a repo"
   version: "0.1.0"
   author: "nkdAgility"
-  description: "Moves a repo onto the workflow: board set-up, docs conversion, reconcile of work in flight, carry-over and a final check. Stops for Martin's approval of the docs plan and of the reconcile."
+  description: "Moves a repo onto the workflow: board set-up, docs conversion, reconcile of work in flight, carry-over and a final check. Stops for the operator's approval of the docs plan and of the reconcile."
 requires:
   speckit_version: ">=1.4,<2.0"
 inputs:
@@ -19,11 +19,11 @@ inputs:
   docs_verdict:
     type: string
     default: ""
-    prompt: "Martin's verdict on the docs plan (approve or reject), for a non-interactive resume"
+    prompt: "the operator's verdict on the docs plan (approve or reject), for a non-interactive resume"
   reconcile_verdict:
     type: string
     default: ""
-    prompt: "Martin's verdict on the reconcile dry run (approve or reject), for a non-interactive resume"
+    prompt: "the operator's verdict on the reconcile dry run (approve or reject), for a non-interactive resume"
 steps:
   - id: board
     type: shell

@@ -19,7 +19,7 @@ inputs:
   wp_verdict:
     type: string
     default: ""
-    prompt: "Martin's verdict on the WP as written (approve or reject), for a non-interactive resume"
+    prompt: "the operator's verdict on the WP as written (approve or reject), for a non-interactive resume"
 steps:
   - id: intake
     type: shell

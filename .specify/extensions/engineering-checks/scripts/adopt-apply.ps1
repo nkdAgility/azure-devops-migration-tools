@@ -1,4 +1,4 @@
-# Adoption step 5, after Martin approves the dry run: applies .specify/adopt/reconcile.json exactly as approved.
+# Adoption step 5, after the operator approves the dry run: applies .specify/adopt/reconcile.json exactly as approved.
 $ErrorActionPreference = 'Stop'
 Import-Module (Join-Path $PSScriptRoot '..\workflow\Workflow.psm1') -Force
 $cfg = Get-WorkflowConfig

@@ -23,10 +23,10 @@ function Sec($name) { $m = [regex]::Match($t, "(?ms)^##\s*$([regex]::Escape($nam
 if ($t -match '(?im)^\s*-\s*\*\*Verdict\*\*:\s*invalid') { Write-Error "The assessment says this is not a bug. Record 'Removed because:' and move it to Removed."; exit 1 }
 $rec = Join-Path $PSScriptRoot 'record.ps1'
 $rel = [IO.Path]::GetRelativePath((Get-Location), $a.FullName).Replace('\', '/')
-& $rec -Section 'Spec' -Body "Working spec: ``$rel`` (the bug assessment Martin approves)."
-# The version Martin is shown at the review gate; spec-agreed.ps1 binds his approval to exactly this. An assessment
+& $rec -Section 'Spec' -Body "Working spec: ``$rel`` (the bug assessment the operator approves)."
+# The version the operator is shown at the review gate; spec-agreed.ps1 binds his approval to exactly this. An assessment
 # already presented and unchanged (for example only moved into the item's folder) is not presented again, so an
-# approval Martin has already given still stands.
+# approval the operator has already given still stands.
 $recText = Get-Content (Get-ItemRecordPath '.' $id) -Raw
 # The presented version is kept in board state, never as a line on the record (read here only for an item in flight).
 $st = Get-StoredSpec '.' $id
@@ -38,7 +38,7 @@ if (-not $stands -and -not ($lastHash -and (Test-TextHash $a.FullName $lastHash)
 & $rec -Section 'Proposed fix' -Body (Sec 'Proposed Remediation')
 $open = [regex]::Matches((Sec 'Open Questions') + "`n" + (Sec 'Reproduction'), '\[NEEDS CLARIFICATION:\s*([^\]]+)\]')
 if ($open.Count) {
-    $n = 0; $lines = foreach ($o in $open) { $n++; "- Q-$n $($o.Groups[1].Value.Trim()) (for Martin) open" }
+    $n = 0; $lines = foreach ($o in $open) { $n++; "- Q-$n $($o.Groups[1].Value.Trim()) (for the operator) open" }
     & $rec -Section 'Questions' -Body ($lines -join "`n")
 }
 "assessment moved to $rel and brought onto the item; commit the item's folder"

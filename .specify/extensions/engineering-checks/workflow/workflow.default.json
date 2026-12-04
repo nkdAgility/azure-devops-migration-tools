@@ -1,6 +1,6 @@
 {
   "docsRoot": "docs/specs",
-  "$comment": "The approved engineering Definition of Workflow (spec/definition-of-workflow-engineering.md) as data. A repo copies this to .specify/memory/workflow.json as a template. The four categories are the core: every repo has at least one state in each, and exactly one in Completed and one in Removed. The states are the repo's own: it may rename, remove or add them. A state flagged editsCode may change product code. WIP limits and stuckAfterMinutes are placeholders until Martin sets them.",
+  "$comment": "The approved engineering Definition of Workflow (spec/definition-of-workflow-engineering.md) as data. A repo copies this to .specify/memory/workflow.json as a template. The four categories are the core: every repo has at least one state in each, and exactly one in Completed and one in Removed. The states are the repo's own: it may rename, remove or add them. A state flagged editsCode may change product code. WIP limits and stuckAfterMinutes are placeholders until the operator sets them.",
   "validatingBeforeMerge": false,
   "checkInMinutes": 30,
   "autoApprove": { "Bug": { "minConfidence": 90 } },
@@ -207,7 +207,7 @@
       "checks": [
         {
           "type": "productOutcome",
-          "message": "no product outcome: .specify/memory/product-outcome.md needs 'Outcome:' and Martin's 'Words:' before any spec is started"
+          "message": "no product outcome: .specify/memory/product-outcome.md needs 'Outcome:' and the operator's 'Words:' before any spec is started"
         }
       ]
     },
@@ -304,7 +304,7 @@
         {
           "type": "specAgreed",
           "source": "wkr",
-          "message": "no 'Spec agreed:' line with Martin's words"
+          "message": "no 'Spec agreed:' line with the operator's words"
         },
         {
           "type": "frontMatter",
@@ -320,8 +320,8 @@
         },
         {
           "type": "noOpen",
-          "name": "Decisions for Martin",
-          "message": "'Decisions for Martin' still holds open questions"
+          "name": "Decisions for the operator",
+          "message": "'Decisions for the operator' still holds open questions"
         },
         {
           "type": "noOpenQuestions",
@@ -366,7 +366,7 @@
         {
           "type": "pattern",
           "pattern": "(?m)^Outcome:[ \\t]*\\S",
-          "message": "no 'Outcome:' line: the item's signal read after release with Martin's decision in his words (met, not met or inconclusive), or the goal whose signal it contributes to"
+          "message": "no 'Outcome:' line: the item's signal read after release with the operator's decision in his words (met, not met or inconclusive), or the goal whose signal it contributes to"
         },
         {
           "message": "no retrospective note: run the retro command (a blind analysis of the work against the Definition of Workflow) before the item closes",

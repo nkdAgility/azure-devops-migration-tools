@@ -2,14 +2,28 @@
 # Usage: new-item.ps1 -Type Bug -Title "..." -BodyFile body.md
 # Exits 0 with "filed #<n> (<type>, <state>)"; 1 when a step fails (the number is printed if the issue was created).
 param([Parameter(Mandatory)][ValidateSet('Product Backlog Item', 'PBI', 'Bug', 'Feedback')][string]$Type,
-      [Parameter(Mandatory)][string]$Title, [Parameter(Mandatory)][string]$BodyFile, [string]$Root = '.')
+      [Parameter(Mandatory)][string]$Title, [Parameter(Mandatory)][string]$BodyFile, [string]$Root = '.',
+      # The open items found as close matches that the filer has read and judged not the same: every one must be named.
+      [string[]]$NotDuplicateOf = @())
 $ErrorActionPreference = 'Stop'
 if ($Type -eq 'PBI') { $Type = 'Product Backlog Item' }
 if (-not (Test-Path $BodyFile)) { Write-Error "no body file at $BodyFile"; exit 1 }
 Import-Module (Join-Path $PSScriptRoot '..\workflow\Workflow.psm1') -Force
 $cfg = Get-WorkflowConfig -Root $Root
-if ($cfg.board.adapter -ne 'github') { Write-Error "new-item.ps1 files GitHub issues; this repo's board is '$($cfg.board.adapter)'"; exit 1 }
 $ad = Get-BoardAdapter $cfg $Root
+# Duplicates are never tolerated (the operator): the open items whose titles share the new title's key words are
+# searched first, and a close match stops the filing unless the filer named it as read and not the same.
+$open = @(& $ad.GetItems | Where-Object { -not (Test-IsFinished $cfg "$($_.state)") })
+$close = @(Get-DuplicateCandidates $open $Title)
+# Named as 12,34 or #12 #34: from pwsh -File the list arrives as text.
+$named = @($NotDuplicateOf | ForEach-Object { [regex]::Matches("$_", '\d+') } | ForEach-Object { $_.Value })
+$unnamed = @($close | Where-Object { "$($_.id)" -notin $named })
+if ($unnamed) {
+    Write-Error ("nothing was filed: open items match '$Title':`n" + (($close | ForEach-Object { "  #$($_.id) ($($_.type), $($_.state)): $($_.title)" }) -join "`n") +
+        "`nAdd to one of them instead, or, if none is the same, file again with -NotDuplicateOf $(($close | ForEach-Object { $_.id }) -join ',').")
+    exit 1
+}
+if ($cfg.board.adapter -ne 'github') { Write-Error "new-item.ps1 files GitHub issues; this repo's board is '$($cfg.board.adapter)'"; exit 1 }
 $nwo = if ($cfg.board['repo']) { $cfg.board['repo'] } else { (gh repo view --json nameWithOwner | ConvertFrom-Json).nameWithOwner }
 $owner, $name = $nwo -split '/'
 
