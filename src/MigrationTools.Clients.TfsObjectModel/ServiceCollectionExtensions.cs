@@ -53,6 +53,7 @@ namespace MigrationTools
 
         public static void AddMigrationToolServicesForClientAzureDevOpsObjectModel(this IServiceCollection context, IConfiguration configuration)
         {
+            ObjectModelCacheLocation.Apply(configuration);
             TfsUserAgent.Install();
 
             //Processors
