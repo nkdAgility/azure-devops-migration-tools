@@ -646,6 +646,12 @@ function Get-ItemRecord($State, $Id) { $k = "$Id"; if (-not $State.ContainsKey($
 function Add-StoredMove($Id, $Record) { $s = Read-BoardState; $r = Get-ItemRecord $s $Id; $r.moves = @(@($r.moves) + @($Record)); Write-BoardState $s }
 function Get-StoredWkr($Id) { $s = Read-BoardState; $k = "$Id"; if ($s.ContainsKey($k)) { $s[$k].wkr } else { $null } }
 function Set-StoredWkr($Id, [string]$Wkr) { $s = Read-BoardState; (Get-ItemRecord $s $Id).wkr = $Wkr; Write-BoardState $s }
+function Get-StoredApproval($Id, [string]$Name) { $s = Read-BoardState; $k = "$Id"; if ($s.ContainsKey($k) -and $s[$k]['approvals'] -and $s[$k]['approvals'].ContainsKey($Name)) { $s[$k]['approvals'][$Name] } else { $null } }
+function Set-StoredApproval($Id, [string]$Name, [string]$Words) {
+    $s = Read-BoardState; $r = Get-ItemRecord $s $Id
+    if (-not $r['approvals']) { $r['approvals'] = @{} }
+    $r['approvals'][$Name] = @{ words = $Words; at = (Get-Date).ToUniversalTime().ToString('o') }; Write-BoardState $s
+}
 function Get-StoredWorktree($Id) { $s = Read-BoardState; $k = "$Id"; if ($s.ContainsKey($k)) { $s[$k]['worktree'] } else { $null } }
 function Set-StoredWorktree($Id, [string]$Path) { $s = Read-BoardState; $r = Get-ItemRecord $s $Id; if ($r['worktree'] -ne $Path) { $r['worktree'] = $Path; Write-BoardState $s } }
 
@@ -727,7 +733,9 @@ function Test-Check {
         'slice'           { $script:sliceProblem = Get-SliceProblem $Evidence (Get-SliceLayers $Config); $null -eq $script:sliceProblem }
         'section'         { $s = Get-Section $Evidence $Check.name; $null -ne $s -and $s -ne '' -and -not [regex]::IsMatch($s, '(?im)^\s*(status:\s*)?(open|tbd|todo)\b(?!\s+findings:\s*0\s*$)') }
         'frontMatter'     { $fm = Get-FrontMatter $Evidence; $null -ne $fm -and $fm.Contains($Check.field) -and @($fm[$Check.field] | Where-Object { "$_".Trim().Length -ge 3 }).Count -gt 0 }
-        'wkrAssigned'     { $script:StoreRoot = $Root; [bool](Get-StoredWkr $Item.id) -or [regex]::IsMatch($Evidence, '(?m)^WKR:\s*\S') }
+        # Who manages the item and the operator's approvals are the workflow's own records (board state), never the issue.
+        'wkrAssigned'     { $script:StoreRoot = $Root; [bool](Get-StoredWkr $Item.id) }
+        'approved'        { $script:StoreRoot = $Root; [bool](Get-StoredApproval $Item.id $Check.name) }
         'specAgreed'      { $null -eq (Get-SpecApprovalProblem $Evidence $Root) }
         'retroDone'       { [bool](Get-RetroNote $Config $ev $Root) }
         'noOpen'          { $s = Get-Section $Evidence $Check.name; $null -eq $s -or -not [regex]::IsMatch($s, '(?i)\bopen\b') }
@@ -1131,6 +1139,6 @@ function Format-AttentionList($Report) {
     $lines -join "`n"
 }
 
-Export-ModuleMember -Function New-ManagerDir, Get-EvidenceItem, Get-TopicBranch, Get-SupportedState, Get-AdoptionPlan, Format-AdoptionPlan, Invoke-AdoptionApply, Test-IsParent, Get-ItemOrder, Get-WorkflowConfig, Get-WorkflowConfigProblem, Get-OperatorOnlyMatch, Get-StateIndex, Get-PullOrder, Get-SharedDriftAt, Get-SliceLayers, Get-SliceProblem, Get-CategoryState, Get-EntryState, Test-StateFlag, Test-IsFinished, Get-StateDef, New-FileBoardAdapter, New-GitHubBoardAdapter, Get-BoardAdapter,
+Export-ModuleMember -Function New-ManagerDir, Set-StoredApproval, Get-EvidenceItem, Get-TopicBranch, Get-SupportedState, Get-AdoptionPlan, Format-AdoptionPlan, Invoke-AdoptionApply, Test-IsParent, Get-ItemOrder, Get-WorkflowConfig, Get-WorkflowConfigProblem, Get-OperatorOnlyMatch, Get-StateIndex, Get-PullOrder, Get-SharedDriftAt, Get-SliceLayers, Get-SliceProblem, Get-CategoryState, Get-EntryState, Test-StateFlag, Test-IsFinished, Get-StateDef, New-FileBoardAdapter, New-GitHubBoardAdapter, Get-BoardAdapter,
     Get-ItemEvidence, Get-Section, Get-ItemMoves, Get-StateSince, Test-Check, Test-Move, Move-WorkItem, Invoke-WorkflowManager, Format-AttentionList, Get-OpenQuestions, Sync-ItemWatch,
     Get-SpecAgreed, Get-SpecApprovalProblem, Resolve-SpecPath, Get-SharedSource, Get-RetroNote, Get-TextHash, Test-TextHash, Get-ItemFolder, Get-ItemRecordPath, New-ItemFolder, Get-ItemDocsMode, Get-ArtifactName, Get-ItemArtifacts, Get-ItemArtifactText, Get-ItemArtifactVersions, Get-ItemDocFiles, Publish-ItemDocs, Get-ItemDocsDrift, Restore-ItemDocs, Get-ItemDocsRepoArgs, Get-LastActivity, Get-StoredWkr, Get-ItemRoot, Get-StoredWorktree, Set-StoredWorktree, Get-FrontMatter, Get-SkillText, Get-SkillCopies, Resolve-SkillsFolder, Get-SharedDrift

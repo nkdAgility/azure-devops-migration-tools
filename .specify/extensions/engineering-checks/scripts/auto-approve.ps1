@@ -1,0 +1,74 @@
+# Approves an item at a gate without the operator, when nothing in it needs him. The repo opts in per item type with
+# "autoApprove" in .specify/memory/workflow.json, for example { "Bug": { "minConfidence": 90 } }. Every condition must
+# pass; any that fails is named and the gate goes to the operator as usual:
+#   1. a Bug's Reproduction section shows it failing on main;
+#   2. 'Permanent names' is None;
+#   3. nothing open: no open 'Decisions for Martin', no open QUESTION, no blocked tag;
+#   4. contained: the record's paths touch no workflow, rule or hook file (any dot folder at the root, an agent rules
+#      file, a hooks folder), and (where <docsRoot>/systems.md lists the systems) all lie in one system;
+#   5. Fable agrees: the assessment file (written by a Fable subagent from the spec, the reproduction and the rules,
+#      never the worker's reasoning) says "Verdict: approve" and "Confidence: N%" at or above the bar, and is newer
+#      than the item's record and the spec it judged.
+# On a pass: -Gate WP records the approval in board state; -Gate Spec writes "Spec agreed: auto: ..." to the item's
+# record, after which spec-agreed.ps1 binds it as usual.
+#   pwsh .specify/extensions/engineering-checks/scripts/auto-approve.ps1 -Id <n> -Gate WP|Spec -Assessment <file> [-Spec <file>]
+param([Parameter(Mandatory)][string]$Id, [Parameter(Mandatory)][ValidateSet('WP', 'Spec')][string]$Gate,
+      [Parameter(Mandatory)][string]$Assessment, [string]$Spec, [string]$Root = '.')
+$ErrorActionPreference = 'Stop'
+Import-Module (Join-Path $PSScriptRoot '..\workflow\Workflow.psm1') -Force
+$cfg = Get-WorkflowConfig -Root $Root
+$ad = Get-BoardAdapter $cfg $Root
+$item = & $ad.GetItem $Id
+if (-not $item) { Write-Error "#$Id is not on the board."; exit 1 }
+$rule = if ($cfg.ContainsKey('autoApprove') -and $cfg.autoApprove -and $cfg.autoApprove.ContainsKey("$($item.type)")) { $cfg.autoApprove["$($item.type)"] } else { $null }
+if (-not $rule) { "#$Id needs the operator at the $Gate gate:"; "- automatic approval is not switched on for $($item.type) (autoApprove in workflow.json)"; exit 1 }
+$min = if ($rule.ContainsKey('minConfidence')) { [int]$rule.minConfidence } else { 90 }
+$problems = [Collections.Generic.List[string]]::new()
+
+$ev = Get-ItemEvidence $item $Root
+$iroot = & (Get-Module Workflow) { param($i, $r) Get-ItemRoot $i $r } $item $Root
+$record = Get-ItemRecordPath $iroot $Id
+$recordText = if (Test-Path $record) { (Get-Content $record -Raw) -replace "`r`n", "`n" } else { '' }
+
+# 1. Reproduction
+if ($item.type -eq 'Bug') { $r = Get-Section $ev 'Reproduction'; if (-not $r -or $r -match '(?i)^\s*(tbd|todo|open)\b') { $problems.Add('no Reproduction showing it fails on main') } }
+# 2. Permanent names
+$pn = Get-Section $ev 'Permanent names'
+if (-not $pn -or $pn -notmatch '(?i)^\s*none\b') { $problems.Add("'Permanent names' is not None") }
+# 3. Nothing open
+$d = Get-Section $ev 'Decisions for Martin'
+if ($d -and $d -match '(?i)\bopen\b') { $problems.Add("'Decisions for Martin' has open questions") }
+if (@(Get-OpenQuestions $ev).Count) { $problems.Add('an open QUESTION') }
+$tags = @($item.tags | Where-Object { $_ -match '^(blocked|outcome-check-failed|spec-reconcile-required|more-information-needed)' })
+if ($tags) { $problems.Add("tagged $($tags -join ', ')") }
+# 4. Contained
+$fm = Get-FrontMatter $recordText
+$paths = if ($fm -and $fm.Contains('paths')) { @($fm['paths']) } else { @() }
+if (-not $paths) { $problems.Add('the record names no paths') }
+$guarded = @($paths | Where-Object { $_ -match '^\.[^/]+(/|$)|(^|/)[A-Z]+\.md$|(^|/)hooks(/|$)' -and $_ -notmatch '(^|/)README\.md$' })
+if ($guarded) { $problems.Add("touches workflow, rule or hook files: $($guarded -join ', ')") }
+$docsRoot = if ($cfg.ContainsKey('docsRoot') -and $cfg.docsRoot) { "$($cfg.docsRoot)".TrimEnd('/') } else { 'docs/specs' }
+$sysFile = Join-Path $Root "$docsRoot/systems.md"
+if ($paths -and (Test-Path $sysFile)) {
+    $systems = @([regex]::Matches((Get-Content $sysFile -Raw), '(?m)^\s*-\s*([^:]+):\s*(.+)$') | ForEach-Object { @{ name = $_.Groups[1].Value.Trim(); paths = @($_.Groups[2].Value -split '[,\s]+' | Where-Object { $_ } | ForEach-Object { $_.Trim('`').TrimEnd('/') }) } })
+    $hit = @(foreach ($p in $paths) { $s = $systems | Where-Object { $sp = $_.paths; @($sp | Where-Object { "$p".StartsWith($_) }).Count } | Select-Object -First 1; if ($s) { $s.name } else { "(none: $p)" } }) | Sort-Object -Unique
+    if (@($hit).Count -ne 1 -or "$($hit[0])" -like '(none*') { $problems.Add("paths are not within one system ($($hit -join ', '))") }
+}
+# 5. Fable agrees
+$conf = $null
+if (-not (Test-Path $Assessment)) { $problems.Add("no Fable assessment at $Assessment") }
+else {
+    $a = Get-Content $Assessment -Raw
+    if ($a -notmatch '(?im)^Verdict:\s*approve\b') { $problems.Add("Fable's verdict is not 'approve'") }
+    $c = [regex]::Match($a, '(?im)^Confidence:\s*(\d{1,3})\s*%')
+    if (-not $c.Success) { $problems.Add("Fable's assessment has no 'Confidence: N%' line") }
+    else { $conf = [int]$c.Groups[1].Value; if ($conf -lt $min) { $problems.Add("Fable's confidence $conf% is below $min%") } }
+    $at = (Get-Item $Assessment).LastWriteTimeUtc
+    foreach ($f in @($record, $Spec) | Where-Object { $_ -and (Test-Path $_) }) { if ((Get-Item $f).LastWriteTimeUtc -gt $at) { $problems.Add("$(Split-Path $f -Leaf) changed after Fable assessed it") } }
+}
+
+if ($problems.Count) { "#$Id needs the operator at the $Gate gate:"; $problems | ForEach-Object { "- $_" }; exit 1 }
+$words = "auto: Fable $conf% ($(Split-Path $Assessment -Leaf))"
+if ($Gate -eq 'WP') { Set-StoredApproval $Id 'WP' $words; "#$Id WP approved automatically: $words" }
+else { Add-Content $record "`nSpec agreed: $words" -Encoding utf8; "#$Id spec agreed automatically: $words. Run spec-agreed.ps1 to bind it." }
+exit 0

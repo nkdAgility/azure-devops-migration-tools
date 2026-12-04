@@ -1,0 +1,10 @@
+# Records the operator's approval of an item at a gate (WP: the work package as written) in the workflow's own
+# records (.specify/manager/board-state.json), with his words. Nothing is written on the issue. The manager runs it.
+#   pwsh .specify/extensions/engineering-checks/scripts/record-approval.ps1 -Id <n> -Name WP -Words "<his words>"
+param([Parameter(Mandatory)][string]$Id, [Parameter(Mandatory)][string]$Name, [Parameter(Mandatory)][string]$Words)
+$ErrorActionPreference = 'Stop'
+Import-Module (Join-Path $PSScriptRoot '..\workflow\Workflow.psm1') -Force
+if ($Words.Trim().Length -lt 3) { Write-Error "give the operator's own words approving #$Id; nothing was recorded."; exit 1 }
+Set-StoredApproval $Id $Name $Words.Trim()
+"#$Id ${Name} approval recorded"
+exit 0

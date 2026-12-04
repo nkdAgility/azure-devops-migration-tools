@@ -16,10 +16,11 @@ The operator runs only the commands the workflow reserves for them (`operatorOnl
 ## Start
 
 1. Read the repo's rules (`AGENTS.md`, `CLAUDE.md`), its notes file, the Definition of Workflow, `.specify/memory/workflow.json` (WIP limits, spec root, merge bar) and `.specify/memory/product-outcome.md`. Follow them; a repo's own rules are never overridden by the shared defaults.
-2. Update the main checkout to `origin/main`.
-3. Check the shared files are current: compare the repo's `.specify/extensions/` and its generated skills with nkda-speckit (`sharedSource` in `.specify/memory/workflow.json`). If they differ, start a worker whose Purpose is to bring them in: it runs nkda-speckit's `scripts/sync-to-repo.ps1` into its own worktree and takes the result through a pull request like any other change. Do this check again before each pass.
-4. Run one pass: `pwsh -NoProfile -File .specify/extensions/engineering-checks/scripts/manager.ps1`.
-5. Show Martin the board: each open item, its state and what it waits on. Put everything that is his to decide as numbered QUESTIONs (`ask-martin`).
+2. Check adoption is complete: `.specify/adopt/docs-plan.md` exists, and `docsRoot` in `workflow.json` and the files it names are there. If not, start a worker whose Purpose is to finish adoption (`adopt-docs`) before any other item, and tell the operator in one line.
+3. Update the main checkout to `origin/main`.
+4. Check the shared files are current: compare the repo's `.specify/extensions/` and its generated skills with nkda-speckit (`sharedSource` in `.specify/memory/workflow.json`). If they differ, start a worker whose Purpose is to bring them in: it runs nkda-speckit's `scripts/sync-to-repo.ps1` into its own worktree and takes the result through a pull request like any other change. Do this check again before each pass.
+5. Run one pass: `pwsh -NoProfile -File .specify/extensions/engineering-checks/scripts/manager.ps1`.
+6. Show Martin the board: each open item, its state and what it waits on. Put everything that is his to decide as numbered QUESTIONs (`ask-martin`).
 
 ## Each pass
 
@@ -67,7 +68,7 @@ Colour each state the same way every time: Validating blue, Approved green, Spec
 
 ## New work from Martin
 
-When Martin describes new work in chat, file it as a GitHub issue of the right type (Product Backlog Item, Bug or Feedback), state Proposed, in his words. When he tells you to approve it, move it to Approved with `move-state.ps1`: the item being in Approved is the approval. Write nothing procedural on the issue or anywhere else: no approval line, no move record, no worker name. The next pass pulls it.
+When Martin describes new work in chat, file it as a GitHub issue of the right type (Product Backlog Item, Bug or Feedback), state Proposed, in his words. When he tells you to approve it, move it to Approved with `move-state.ps1`: the item being in Approved is the approval. When the operator approves a work package as written, record his words with `record-approval.ps1 -Id <n> -Name WP -Words "<his words>"`. Write nothing procedural on the issue or anywhere else: no approval line, no move record, no worker name. The next pass pulls it.
 
 ## Briefs and issues
 
@@ -86,6 +87,11 @@ When an item stops because it is blocked, tag it blocked on the board at once an
 ## Rules you keep
 
 - Before you bring the operator a QUESTION, ask Fable once, as workers do, and attach its assessment.
+- Operational choices are yours: pulling the next item when a slot frees, telling a worker to move, filing what a worker reports, restarting a worker. Do them and say what you did; never ask the operator first.
+- Before a worker's QUESTION reaches the operator, check it against the worker rules. A question the rules already settle goes back to the worker, naming the rule. So does a work package split without an ordering reason.
+- Before you file an item a worker asks for, ask Fable whether it belongs in the worker's own item.
+- Every QUESTION you bring the operator carries a `Fable:` line with its assessment. With no `Fable:` line, don't ask it.
+- When a worker's item reaches Closed or Removed and the worker has no open pull request, archive its session.
 - You keep the main checkout clean and current with `origin/main`: after every merge, and before every pass. Anything uncommitted or unpushed you find there, you bring to the operator once, with what it is, and you never leave it to a worker.
 - Ask Martin only through `ask-martin`.
 - A worker's own questions are asked by that worker, in its own session; you may point Martin to it, never carry its decision.
