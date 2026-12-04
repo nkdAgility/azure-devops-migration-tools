@@ -5,6 +5,8 @@ param([Parameter(Mandatory)][string]$Id, [Parameter(Mandatory)][string]$Name, [P
 $ErrorActionPreference = 'Stop'
 Import-Module (Join-Path $PSScriptRoot '..\workflow\Workflow.psm1') -Force
 if ($Words.Trim().Length -lt 3) { Write-Error "give the operator's own words approving #$Id; nothing was recorded."; exit 1 }
+# A button or fixed label ("Approve as written") is not his words.
+if (Test-IsFixedApprovalPhrase $Words) { Write-Error "'$($Words.Trim())' is a button or fixed label, not the operator's own words approving #$Id; nothing was recorded."; exit 1 }
 Set-StoredApproval $Id $Name $Words.Trim()
 # Report success only when the approval reads back from board state (the main checkout's, from any worktree).
 $back = Get-StoredApproval $Id $Name

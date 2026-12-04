@@ -12,7 +12,7 @@ New-ManagerDir .specify/manager
 Format-AttentionList $report | Set-Content .specify/manager/attention.md -Encoding utf8
 Get-Content .specify/manager/attention.md
 if ($bad) { "items in no valid state: $(($bad | ForEach-Object { "#$($_.id)" }) -join ', ')" }
-# The adoption ignores WIP limits (Martin, 2026-11-30): items go to the state their evidence supports, and the board is
+# The adoption ignores WIP limits (the operator, 2026-11-30): items go to the state their evidence supports, and the board is
 # then worked down until each limit is met. A state over its limit takes no new item until it is back within it.
 if ($over) { "over their WIP limit after adoption, to be worked down (nothing new is pulled into them until they are within it): $($over -join '; ')" }
 if ($bad) { exit 1 }

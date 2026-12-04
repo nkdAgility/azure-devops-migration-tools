@@ -3,7 +3,7 @@
 # pass; any that fails is named and the gate goes to the operator as usual:
 #   1. a Bug's Reproduction section shows it failing on main;
 #   2. 'Permanent names' is None;
-#   3. nothing open: no open 'Decisions for Martin', no open QUESTION, no blocked tag;
+#   3. nothing open: no open 'Decisions for the operator', no open QUESTION, no blocked tag;
 #   4. contained: the record's paths touch no workflow, rule or hook file (any dot folder at the root, an agent rules
 #      file, a hooks folder), and (where <docsRoot>/systems.md lists the systems) all lie in one system;
 #   5. Fable agrees: the assessment file (written by a Fable subagent from the spec, the reproduction and the rules,
@@ -36,8 +36,8 @@ if ($item.type -eq 'Bug') { $r = Get-Section $ev 'Reproduction'; if (-not $r -or
 $pn = Get-Section $ev 'Permanent names'
 if (-not $pn -or $pn -notmatch '(?i)^\s*none\b') { $problems.Add("'Permanent names' is not None") }
 # 3. Nothing open
-$d = Get-Section $ev 'Decisions for Martin'
-if ($d -and $d -match '(?i)\bopen\b') { $problems.Add("'Decisions for Martin' has open questions") }
+$d = Get-Section $ev 'Decisions for the operator'
+if ($d -and $d -match '(?i)\bopen\b') { $problems.Add("'Decisions for the operator' has open questions") }
 if (@(Get-OpenQuestions $ev).Count) { $problems.Add('an open QUESTION') }
 $tags = @($item.tags | Where-Object { $_ -match '^(blocked|spec-reconcile-required|more-information-needed)' })
 if ($tags) { $problems.Add("tagged $($tags -join ', ')") }

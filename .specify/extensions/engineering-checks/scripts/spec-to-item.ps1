@@ -11,8 +11,8 @@ $spec = if ($own -and (Test-Path (Join-Path $own 'spec.md'))) { Get-Item (Join-P
 if (-not $spec) { Write-Error 'No spec.md under specs/.'; exit 1 }
 $rel = [IO.Path]::GetRelativePath((Get-Location), $spec.FullName).Replace('\', '/')
 & $rec -Section 'Spec' -Body "Working spec: ``$rel`` (deleted once reconciled into $root/)."
-# The version Martin is shown at the review gate; spec-agreed.ps1 binds his approval to exactly this.
-# A spec already presented and unchanged is not presented again, so an approval Martin has given still stands.
+# The version the operator is shown at the review gate; spec-agreed.ps1 binds his approval to exactly this.
+# A spec already presented and unchanged is not presented again, so an approval the operator has given still stands.
 $recPath = Get-ItemRecordPath '.' $id
 $recText = if (Test-Path $recPath) { Get-Content $recPath -Raw } else { '' }
 # The presented version is kept in board state, never as a line on the record (read here only for an item in flight).

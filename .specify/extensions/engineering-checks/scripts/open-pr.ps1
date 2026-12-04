@@ -32,6 +32,15 @@ else {
     $mustClose = @("$id")
 }
 if (Test-Path .specify/reviews/completion-report.md) { $body += Get-Content .specify/reviews/completion-report.md -Raw }
+# One item, one pull request: an open one for the item on another branch (one opened by hand on a branch a brief
+# named, say) stops this one before anything is pushed. A work package's own PR is the item's, not another.
+"open-pr: checking #$id has no open pull request on another branch"
+$pulls = gh api -X GET 'repos/{owner}/{repo}/pulls' -f state=open -f per_page=100 2>$null | ConvertFrom-Json
+if ($LASTEXITCODE -ne 0) { Write-Error "could not list the open pull requests to check #$id has no other."; exit 1 }
+# A PR from this local branch (opened before the topic branch was used) is this one, and is updated below.
+$local = git symbolic-ref --short -q HEAD 2>$null
+$other = @(Get-OtherItemPrs @($pulls) $id $head | Where-Object { $Wp -or "$($_.head.ref)" -ne "$local" })
+if ($other) { Write-Error "#$id already has an open pull request on another branch: $(($other | ForEach-Object { "#$($_.number) ($($_.head.ref))" }) -join ', '). One item has one PR: close it, or work on its branch."; exit 1 }
 # Each step says what it is doing, so a slow step is never mistaken for a hang.
 "open-pr: pushing to $head"
 git push -u origin "HEAD:refs/heads/$head"
