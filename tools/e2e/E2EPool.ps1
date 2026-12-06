@@ -148,7 +148,7 @@ function Format-E2EPoolName([int]$Slot) { "{0}{1:D2}" -f $script:PoolPrefix, $Sl
 function Test-E2EGuardedName([string]$Name) { try { Assert-E2EName $Name; $true } catch { $false } }
 
 function Get-E2EGuardedProjects([string]$Org) {
-    @((Invoke-E2ERest "_apis/projects?`$top=1000" -Org $Org).value) | Where-Object { Test-E2EGuardedName $_.name }
+    @(Get-E2EProjectList -Org $Org) | Where-Object { Test-E2EGuardedName $_.name }
 }
 
 # Pool projects with their lease and state. Free pool projects are found by name; leased ones carry the seed's name,

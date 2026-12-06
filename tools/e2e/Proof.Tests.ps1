@@ -155,6 +155,144 @@ Describe "proof.ps1 otherRunsProcess (#3362)" {
     }
 }
 
+# #3389: each run deletes its own scratch processes and -fresh project, and its start sweeps runs 36 hours old.
+Describe "proof.ps1 removes its own run's objects (#3389)" {
+    BeforeAll {
+        Import-Module (Join-Path $PSScriptRoot "E2EProcess.psm1") -Force
+        $find ={ param($name) ($script:Ast.Find({ param($n) $n -is [Management.Automation.Language.AssignmentStatementAst] -and $n.Left.Extent.Text -eq $name }, $true)).Right.Expression.ScriptBlock.GetScriptBlock() }
+        $script:RemoveOwn = & $find '$removeOwn'
+        $script:SweepOld = & $find '$sweepOld'
+        $script:Unavailable = { & (Get-Module E2EAzDo) { throw [E2EUnavailableException]::new("DELETE x in nkdagility-adomt-source returned HTTP 503; it is not sent again") } }
+    }
+    BeforeEach {
+        # The variables the proof's blocks read, as the proof sets them.
+        $script:Item = "3389"; $script:RunId = "12041100abc123"; $script:poolOrgs = @("nkdagility-adomt-source"); $script:notDeleted = [ordered]@{}
+        Mock Set-E2EOrg {}
+        Mock Start-Sleep {}
+        Mock Invoke-E2ERest { [pscustomobject]@{ value = @(); projects = @() } }
+        Mock Get-E2EProjects { @() }
+        Mock Get-E2EProjectList { @() }
+        Mock Get-E2EProcesses { @([pscustomobject]@{ name = "amte2e-3389-p12041100abc123-wicore-process"; typeId = "t-run" }) } -ParameterFilter { $Prefix -eq "amte2e-3389-p12041100abc123-" }
+        Mock Get-E2EProcesses { @() } -ParameterFilter { $Prefix -ne "amte2e-3389-p12041100abc123-" }
+        Mock Get-E2EFields { @([pscustomobject]@{ referenceName = "Custom.amte2e3389X" }) }
+        Mock Get-E2EPoolProject { @() }
+        Mock Get-E2EPoolLease { $null }
+        Mock Remove-E2EProcess {}
+        Mock Remove-E2EField {}
+    }
+
+    It "deletes the run's scratch processes by checked id, and no field" {
+        $out = & $script:RemoveOwn
+        Should -Invoke Remove-E2EProcess -Times 1 -Exactly -ParameterFilter { $Id -eq "t-run" }
+        Should -Invoke Remove-E2EField -Times 0 -Exactly
+        $script:notDeleted.Count | Should -Be 0
+        @($out | Where-Object { $_ -like "*deleted process nkdagility-adomt-source/amte2e-3389-p12041100abc123-wicore-process" }).Count | Should -Be 1
+    }
+
+    It "retries a process in use, then reports it as not deleted without failing the run" {
+        Mock Remove-E2EProcess { $e = [Management.Automation.ErrorRecord]::new([Exception]::new("409"), "x", "InvalidOperation", $null); $e.ErrorDetails = [Management.Automation.ErrorDetails]::new('{"message":"The process is in use by a project."}'); throw $e }
+        { & $script:RemoveOwn } | Should -Not -Throw
+        Should -Invoke Remove-E2EProcess -Times 4 -Exactly
+        $script:notDeleted.Values | Should -Match "nkdagility-adomt-source/amte2e-3389-p12041100abc123-wicore-process: The process is in use"
+    }
+
+    It "reports a process a project is still on as not deleted" {
+        Mock Invoke-E2ERest { [pscustomobject]@{ projects = @([pscustomobject]@{ name = "amte2e-pool-04" }) } } -ParameterFilter { $Path -like "_apis/work/processes/t-run?*" }
+        & $script:RemoveOwn | Out-Null
+        Should -Invoke Remove-E2EProcess -Times 0 -Exactly
+        $script:notDeleted.Values | Should -Match "in use by amte2e-pool-04"
+    }
+
+    It "never fails the run on a clean-up error other than an outage" {
+        Mock Get-E2EProcesses { throw "something else went wrong" } -ParameterFilter { $Prefix -eq "amte2e-3389-p12041100abc123-" }
+        { & $script:RemoveOwn } | Should -Not -Throw
+        $script:notDeleted.Values | Should -Match "something else went wrong"
+    }
+
+    It "drops an earlier attempt's general failure once a later attempt runs to its end" {
+        $script:notDeleted["amte2e-3389-p12041100abc123-*"] = "amte2e-3389-p12041100abc123-*: the clean-up failed: earlier"
+        $script:notDeleted["nkdagility-adomt-source/other"] = "nkdagility-adomt-source/other: still there"
+        & $script:RemoveOwn | Out-Null
+        $script:notDeleted.Contains("amte2e-3389-p12041100abc123-*") | Should -BeFalse
+        $script:notDeleted.Contains("nkdagility-adomt-source/other") | Should -BeTrue
+    }
+
+    It "passes an outage on, so the proof stops with its STOPPED line" {
+        Mock Remove-E2EProcess $script:Unavailable
+        { & $script:RemoveOwn } | Should -Throw "*HTTP 503*"
+    }
+
+    It "runs after each scenario's give-back and again after the give-back in the finally, also after a throw" {
+        $script:Text | Should -Match '(?m)^\s+& \$releasePool\s*\r?\n\s+& \$removeOwn'
+        $fin = $script:Ast.Find({ param($n) $n -is [Management.Automation.Language.TryStatementAst] -and $n.Finally -and $n.Finally.Extent.Text -match 'releasePool' }, $true)
+        $fin.Finally.Extent.Text | Should -Match '(?s)try \{ & \$releasePool \}.*try \{ & \$removeOwn \}\s+catch \{[^}]*E2EUnavailableException[^\n]*\s+throw'
+    }
+
+    It "lists what it could not delete and does not fail the run on it" {
+        $script:Text | Should -Match '"NOT DELETED \(the run does not fail on these\):"'
+        $script:Text | Should -Not -Match 'NOT DELETED[^\n]*exit 1'
+    }
+}
+
+Describe "proof.ps1 sweeps runs 36 hours old before it creates anything (#3389)" {
+    BeforeAll {
+        Import-Module (Join-Path $PSScriptRoot "E2EProcess.psm1") -Force
+        $script:SweepOld =($script:Ast.Find({ param($n) $n -is [Management.Automation.Language.AssignmentStatementAst] -and $n.Left.Extent.Text -eq '$sweepOld' }, $true)).Right.Expression.ScriptBlock.GetScriptBlock()
+    }
+    BeforeEach {
+        $script:poolOrgs = @("nkdagility-adomt-target")
+        Mock Set-E2EOrg {}
+        Mock Get-E2EProjectList { @() }
+        Mock Get-E2EPoolProject { @() }
+        Mock Get-E2EProcesses { @([pscustomobject]@{ name = "amte2e-3389-p$((Get-Date).AddHours(-70).ToString('MMddHHmm'))abc-wicore-process"; typeId = "t-old" }) }
+        Mock Invoke-E2ERest { [pscustomobject]@{ value = @(); projects = @() } }
+        Mock Remove-E2EProcess {}
+    }
+
+    It "runs Remove-E2EObjects.ps1 -OlderThanHours 36 -SkipFields and logs what it removed" {
+        $out = & $script:SweepOld
+        Should -Invoke Remove-E2EProcess -Times 1 -Exactly -ParameterFilter { $Id -eq "t-old" }
+        @($out | Where-Object { $_ -like "*removed process nkdagility-adomt-target/amte2e-3389-p*" }).Count | Should -Be 1
+    }
+
+    It "goes on after an error other than an outage" {
+        Mock Get-E2EProcesses { throw "listing refused" }
+        $out = & $script:SweepOld
+        @($out | Where-Object { $_ -like "*listing refused*" }).Count | Should -Be 1
+    }
+
+    It "stops on an outage" {
+        Mock Remove-E2EProcess { & (Get-Module E2EAzDo) { throw [E2EUnavailableException]::new("DELETE x returned HTTP 503") } }
+        { & $script:SweepOld } | Should -Throw "*HTTP 503*"
+    }
+
+    It "is run before the proof creates anything" {
+        $sweep = $script:Text.IndexOf('& $sweepOld'); $sweep | Should -BeGreaterThan 0
+        # Every Azure DevOps object a run makes is made inside the scenario loop (the work folder is only local).
+        $sweep | Should -BeLessThan $script:Text.IndexOf('foreach ($d in Get-ChildItem tools/e2e/scenarios -Directory) {', $script:Text.IndexOf('$releasePool = {'))
+    }
+}
+
+Describe "proof.ps1 -RunId (#3389 FR-002)" {
+    BeforeAll {
+        $script:RunIdProblem = ($script:Ast.Find({ param($n) $n -is [Management.Automation.Language.AssignmentStatementAst] -and $n.Left.Extent.Text -eq '$datedRunIdProblem' }, $true)).Right.Expression.ScriptBlock.GetScriptBlock()
+        $script:At = [datetime]::new(2026, 12, 4, 12, 0, 0)
+    }
+
+    It "accepts <RunId>" -ForEach @(@{ RunId = "12041200a1b2c3" }, @{ RunId = "12041100a1b2c3" }, @{ RunId = "12041300a1b2c3" }, @{ RunId = "mine" }, @{ RunId = "1204abc" }) {
+        & $script:RunIdProblem $RunId $script:At | Should -BeNullOrEmpty
+    }
+
+    It "refuses <RunId>, which would date the run wrongly" -ForEach @(@{ RunId = "12040900a1b2c3" }, @{ RunId = "11011200x" }, @{ RunId = "99999999" }, @{ RunId = "12041301" }) {
+        & $script:RunIdProblem $RunId $script:At | Should -Match "starts with 8 digits"
+    }
+
+    It "is checked before anything is created" {
+        $check = $script:Text.IndexOf('& $datedRunIdProblem $RunId'); $check | Should -BeGreaterThan 0
+        $check | Should -BeLessThan $script:Text.IndexOf('& $sweepOld')
+    }
+}
+
 # Proof timings (#3391): the table, summary line and proof-timings.json, and the waits they are built from.
 Describe "proof timings: result word (#3391)" {
     BeforeAll { . (Join-Path $PSScriptRoot "ProofTimings.ps1") }
