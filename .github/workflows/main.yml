@@ -795,8 +795,10 @@ jobs:
         shell: pwsh
         id: nkdagility-summery
         run: |
-          if ('${{ steps.azureDeploy.outcome }}' -eq 'skipped') {
+          if ('${{ steps.prstate.outcome }}' -eq 'success' -and '${{ steps.prstate.outputs.open }}' -eq 'false') {
             $line = "Docs not deployed: the pull request is closed."
+          } elseif ('${{ steps.azureDeploy.outcome }}' -ne 'success') {
+            $line = "Docs not deployed: the upload step was ${{ steps.azureDeploy.outcome }}."
           } else {
             $line = "Docs deployed to [${{steps.azureDeploy.outputs.static_web_app_url}}](${{steps.azureDeploy.outputs.static_web_app_url}})"
           }
