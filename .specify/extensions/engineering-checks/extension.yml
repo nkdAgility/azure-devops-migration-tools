@@ -31,6 +31,9 @@ provides:
     - name: speckit.engineering-checks.define-e2e-scenarios
       file: commands/define-e2e-scenarios.md
       description: "Name the repo's end-to-end scenarios that apply to the item"
+    - name: speckit.engineering-checks.auto-approve
+      file: commands/auto-approve.md
+      description: "Approve a Bug's spec automatically when nothing in it needs the operator"
     - name: speckit.engineering-checks.mcp-story
       file: commands/mcp-story.md
       description: "Spec bar for a Product Backlog Item: MCP story"
