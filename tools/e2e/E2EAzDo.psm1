@@ -271,7 +271,12 @@ function New-E2EProcess {
 # finds: another run could have made a process of that name since.
 function Remove-E2EProcess([string]$Name, [string]$Org = $script:DefaultOrg, [string]$Id) {
     Assert-E2EName $Name
-    $id = if ($Id) { $Id } else { Get-E2EProcessId $Name $Org }
+    if ($Id) {
+        # The id must still be the process of that name: a mismatched pair never deletes an unrelated process.
+        $proc = Invoke-E2ERest "_apis/work/processes/$Id" -Org $Org
+        if ($proc.name -ne $Name) { throw "Process $Id in $Org is now named '$($proc.name)', not '$Name'; it is not deleted." }
+        $id = $Id
+    } else { $id = Get-E2EProcessId $Name $Org }
     if ($id) { Invoke-E2ERest "_apis/work/processes/$id" -Org $Org -Method DELETE | Out-Null }
 }
 
@@ -326,7 +331,7 @@ function Assert-E2EDisposable([string]$Name, [string]$Org, [switch]$Removing) {
     if ($Name -notmatch $allowed[$Org]) { throw "Refusing disposable project '$Name' in '$Org': only names matching '$($allowed[$Org])' are disposable there." }
     # A killed run's -fresh project is removed by a later proof's sweep, which runs without the flag (#3389, D-1 (a)):
     # only for a removal, and only once its run is at least 36 hours old, so no running proof's project qualifies.
-    $leftover = $Removing -and $Org -eq 'nkdagility-adomt-target' -and ($age = Get-E2EDatedRunAge $Name) -and $age.TotalHours -ge 36
+    $leftover = $Removing -and $Org -eq 'nkdagility-adomt-target' -and ($age = Get-E2EDatedRunAge $Name -Least) -and $age.TotalHours -ge 36
     if ($Org -eq 'nkdagility-adomt-target' -and $env:AMTE2E_FRESH_PROJECTS -ne '1' -and -not $leftover) { throw "Refusing a new project in '$Org': set AMTE2E_FRESH_PROJECTS=1 to allow wicore-fresh's project." }
     Assert-E2EName $Name
 }
@@ -386,17 +391,22 @@ function Get-E2EProcesses([string]$Org = $script:DefaultOrg, [string]$Prefix = $
 
 # How long ago a dated run started (#3389), or $null when the name carries no run date. proof.ps1's run ids start with
 # MMddHHmm (local time) and Test-E2EPool.ps1's add a counter, so amte2e-<item>-p<MMddHHmm>... dates its run; the match
-# is anchored, so amte2e-3389b-... and amte2e-pool-NN never match. The year is not in the id: a date up to 26 hours
-# ahead is another machine's time zone, this year (a negative age); further ahead it is last year (31 Dec read on 1 Jan).
+# is anchored, so amte2e-3389b-... and amte2e-pool-NN never match. The year is not in the id, so the latest year that
+# puts the date no more than 26 hours ahead is taken: next year (1 Jan read on 31 Dec by a machine behind), else this
+# year (a date up to 26 hours ahead is another machine's time zone: a negative age), else last year.
+# The date is the creating machine's local time, and machines' clocks differ by up to 26 hours (UTC-12 to UTC+14), so
+# -Least gives the least the run can really have aged: 26 hours less. Deciding to delete uses -Least, so a live run on
+# a machine in any time zone is never read as old (#3389).
 $script:DatedRun = '^amte2e-(?<item>\d+)-p(?<run>\d{8})'
-function Get-E2EDatedRunAge([string]$Name, [datetime]$Now = (Get-Date)) {
+$script:ClockSpread = [timespan]::FromHours(26)
+function Get-E2EDatedRunAge([string]$Name, [datetime]$Now = (Get-Date), [switch]$Least) {
     if ($Name -notmatch $script:DatedRun) { return $null }
     $run = $Matches.run
-    foreach ($year in $Now.Year, ($Now.Year - 1)) {
+    foreach ($year in ($Now.Year + 1), $Now.Year, ($Now.Year - 1)) {
         $at = [datetime]::MinValue
         # 29 February does not exist in every year, so each year is parsed on its own.
         if (-not [datetime]::TryParseExact("$year$run", 'yyyyMMddHHmm', [Globalization.CultureInfo]::InvariantCulture, 'None', [ref]$at)) { continue }
-        if ($at -le $Now.AddHours(26)) { return $Now - $at }
+        if ($at -le $Now + $script:ClockSpread) { return $(if ($Least) { $Now - $at - $script:ClockSpread } else { $Now - $at }) }
     }
     $null
 }

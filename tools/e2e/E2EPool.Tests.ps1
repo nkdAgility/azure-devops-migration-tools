@@ -432,12 +432,12 @@ Describe "disposable projects (linkscope gone, wicore-fresh target)" {
     }
 
     # D-1 (a) (#3389): the start-of-proof sweep deletes another run's -fresh project once that run is 36 hours old.
-    It "removes a -fresh target project whose run is at least 36 hours old without the flag, and still refuses a younger one or a new one" {
+    It "removes a -fresh target project whose run is at least 36 hours old in any time zone (36 + 26 by this clock) without the flag, and still refuses a younger one or a new one" {
         InModuleScope E2EAzDo {
             $flag = $env:AMTE2E_FRESH_PROJECTS; $env:AMTE2E_FRESH_PROJECTS = $null
             try {
-                $old = "amte2e-3389-p$((Get-Date).AddHours(-40).ToString('MMddHHmm'))abc-wicore-fresh-tgt-fresh"
-                $young = "amte2e-3389-p$((Get-Date).AddHours(-30).ToString('MMddHHmm'))abc-wicore-fresh-tgt-fresh"
+                $old = "amte2e-3389-p$((Get-Date).AddHours(-70).ToString('MMddHHmm'))abc-wicore-fresh-tgt-fresh"
+                $young = "amte2e-3389-p$((Get-Date).AddHours(-50).ToString('MMddHHmm'))abc-wicore-fresh-tgt-fresh"
                 Mock Get-E2EProjectOrNull { [pscustomobject]@{ id = "f1"; name = $script:OldName } }
                 Mock Invoke-E2ERest {} -ParameterFilter { $Method -eq "DELETE" }
                 $script:OldName = $old

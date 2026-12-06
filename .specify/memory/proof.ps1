@@ -135,6 +135,8 @@ $removeOwn = {
             elseif ($line -match '^kept process (\S+?): (.+)$') { $script:notDeleted[$Matches[1]] = "$($Matches[1]): $($Matches[2])" }
             elseif ($line -match '^  (?:process|project) (\S+?): (.+)$') { $script:notDeleted[$Matches[1]] = "$($Matches[1]): $($Matches[2])" }
         }
+        # This attempt ran to its end, so an earlier attempt's general failure no longer stands; failures it named stay.
+        $script:notDeleted.Remove("amte2e-$Item-p$RunId-*")
     }
     catch {
         if ($_.Exception.GetType().Name -eq 'E2EUnavailableException') { throw }

@@ -209,6 +209,14 @@ Describe "proof.ps1 removes its own run's objects (#3389)" {
         $script:notDeleted.Values | Should -Match "something else went wrong"
     }
 
+    It "drops an earlier attempt's general failure once a later attempt runs to its end" {
+        $script:notDeleted["amte2e-3389-p12041100abc123-*"] = "amte2e-3389-p12041100abc123-*: the clean-up failed: earlier"
+        $script:notDeleted["nkdagility-adomt-source/other"] = "nkdagility-adomt-source/other: still there"
+        & $script:RemoveOwn | Out-Null
+        $script:notDeleted.Contains("amte2e-3389-p12041100abc123-*") | Should -BeFalse
+        $script:notDeleted.Contains("nkdagility-adomt-source/other") | Should -BeTrue
+    }
+
     It "passes an outage on, so the proof stops with its STOPPED line" {
         Mock Remove-E2EProcess $script:Unavailable
         { & $script:RemoveOwn } | Should -Throw "*HTTP 503*"
@@ -236,7 +244,7 @@ Describe "proof.ps1 sweeps runs 36 hours old before it creates anything (#3389)"
         Mock Set-E2EOrg {}
         Mock Get-E2EProjectList { @() }
         Mock Get-E2EPoolProject { @() }
-        Mock Get-E2EProcesses { @([pscustomobject]@{ name = "amte2e-3389-p$((Get-Date).AddHours(-40).ToString('MMddHHmm'))abc-wicore-process"; typeId = "t-old" }) }
+        Mock Get-E2EProcesses { @([pscustomobject]@{ name = "amte2e-3389-p$((Get-Date).AddHours(-70).ToString('MMddHHmm'))abc-wicore-process"; typeId = "t-old" }) }
         Mock Invoke-E2ERest { [pscustomobject]@{ value = @(); projects = @() } }
         Mock Remove-E2EProcess {}
     }

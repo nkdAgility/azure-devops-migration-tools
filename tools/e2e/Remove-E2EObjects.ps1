@@ -19,9 +19,10 @@
     ./tools/e2e/Remove-E2EObjects.ps1 -OlderThanHours 36 -SkipFields
 .NOTES
     -OlderThanHours <n> (#3389) is the sweep every proof runs before it creates anything. It touches only objects named
-    amte2e-<item>-p<MMddHHmm>... whose run started at least <n> hours ago: it gives back pool projects whose lease names
-    such a run (at most 3), deletes such -fresh projects by id and destroys them where Azure DevOps allows, then deletes
-    such processes by the type id whose users it checked. It stops after 50 deletes or 5 minutes and lists what it left.
+    amte2e-<item>-p<MMddHHmm>... whose run started at least <n> hours ago in any time zone (<n> + 26 hours by this
+    machine's clock): it gives back pool projects whose lease names such a run (at most 3, under its own lease owner),
+    deletes such -fresh projects by id unless their run still holds a pool lease, and destroys them where Azure DevOps
+    allows, then deletes such processes by the type id whose users it checked. It stops after 50 deletes or 5 minutes and lists what it left.
     No proof runs that long, so a run that old is not running. Fields carry no run date, so it deletes none.
     -SkipFields leaves every Custom.amte2e* field alone and exits 0 when nothing failed (1 when something did).
 #>
@@ -32,9 +33,13 @@ Import-Module (Join-Path $PSScriptRoot "E2EAzDo.psm1") -Force -WarningAction Sil
 Import-Module (Join-Path $PSScriptRoot "E2EProcess.psm1") -Force
 
 # The projects on a process: every project Azure DevOps lists on it, and every leased pool project whose process it is.
-function Get-E2EProcessUsers($Process, [string]$Org) {
+# With -GoneAsFalse a process deleted since it was listed (its own read answers 404) returns $false; every other failure,
+# the lease and project lookups' included, is thrown.
+function Get-E2EProcessUsers($Process, [string]$Org, [switch]$GoneAsFalse) {
     if (-not $Process.typeId) { throw "Process $Org/$($Process.name) has no id, so who uses it cannot be read." }
-    $on = @((Invoke-E2ERest "_apis/work/processes/$($Process.typeId)?`$expand=projects" -Org $Org).projects | ForEach-Object name)
+    try { $read = Invoke-E2ERest "_apis/work/processes/$($Process.typeId)?`$expand=projects" -Org $Org }
+    catch { if ($GoneAsFalse -and (Test-E2ENotFound $_)) { return $false }; throw }
+    $on = @($read.projects | ForEach-Object name)
     $leased = @(Get-E2EPoolProject -Org $Org -All | Where-Object Lease | Where-Object { (Get-E2EProjectProcessId $_.Id $Org) -eq $Process.typeId } | ForEach-Object Name)
     @($on + $leased | Where-Object { $_ } | Sort-Object -Unique)
 }
@@ -63,7 +68,20 @@ if ($PSBoundParameters.ContainsKey('OlderThanHours')) {
     $left = @(); $leftovers = @()
     $budget = { $script:deletes -lt 50 -and (Get-Date) -lt $script:deadline }
     # Age of a dated name, as "old", or the reason it is kept; $null for a name with no run date (never touched).
-    $ageOf = { param([string]$Name) $a = Get-E2EDatedRunAge $Name; if ($null -eq $a) { $null } elseif ($a.TotalHours -ge $OlderThanHours) { "old" } else { "too young (its run started $([Math]::Round($a.TotalHours, 1)) hours ago)" } }
+    # -Least: the age is the least the run can have, whatever time zone made it.
+    $ageOf = { param([string]$Name) $a = Get-E2EDatedRunAge $Name -Least; if ($null -eq $a) { $null } elseif ($a.TotalHours -ge $OlderThanHours) { "old" } else { "too young (its run started $([Math]::Round($a.TotalHours, 1)) hours ago)" } }
+    # A -fresh project has no lease of its own, so its run is live while that run still holds a pool lease in any org:
+    # the run prefixes (amte2e-<item>-p<run id>-) of every Held lease named proof-<item>-<run id>.
+    $liveRuns = @(foreach ($o in $Organisations) {
+        foreach ($h in @(Get-E2EPoolProject -Org $o -All | Where-Object { $_.Lease -and $_.State -eq 'Held' })) {
+            if ("$($h.Lease.Run)" -match '^proof-(\d+)-(.+)$') { "amte2e-$($Matches[1])-p$($Matches[2])-" }
+        }
+    })
+    # Leases the sweep takes over are its own, never the calling proof's: a give-back that fails part-way leaves its
+    # lease out of the proof's own release (#3389).
+    $savedOwner = $env:AMTE2E_POOL_OWNER
+    $env:AMTE2E_POOL_OWNER = "${PID}:sweep-" + [Guid]::NewGuid().ToString("N").Substring(0, 12)
+    try {
     foreach ($org in $Organisations) {
         Set-E2EOrg $org
         # Pool projects are only ever given back, never deleted. The take prefers free slots, so a dead run's leases are
@@ -87,6 +105,8 @@ if ($PSBoundParameters.ContainsKey('OlderThanHours')) {
             if (-not $age) { continue }
             if ($p.name -notmatch '-fresh$' -or (Get-E2EPoolSlot $p.name) -or (Get-E2EPoolLease $p.id $org)) { "kept project $org/$($p.name): protected (only -fresh projects are deleted)"; continue }
             if ($age -ne "old") { "kept project $org/$($p.name): $age"; continue }
+            $owner = $liveRuns | Where-Object { $p.name.StartsWith($_) } | Select-Object -First 1
+            if ($owner) { "kept project $($org)/$($p.name): its run still holds a pool lease"; continue }
             if (-not (& $budget)) { $left += "project $org/$($p.name)"; continue }
             if (-not $PSCmdlet.ShouldProcess("$org/$($p.name)", "Delete fresh project")) { "would delete fresh project $org/$($p.name)"; continue }
             $script:deletes++
@@ -125,7 +145,10 @@ if ($PSBoundParameters.ContainsKey('OlderThanHours')) {
             if ($age -ne "old") { "kept process $org/$($pr.name): $age"; continue }
             if (-not (& $budget)) { $left += "process $org/$($pr.name)"; continue }
             # A process a project is still on stays (#3362); the type id checked here is the one deleted.
-            $users = @(Get-E2EProcessUsers $pr $org)
+            # Another proof may have deleted it since the listing: that is already done, and the sweep goes on.
+            $users = Get-E2EProcessUsers $pr $org -GoneAsFalse
+            if ($users -is [bool]) { "removed process $org/$($pr.name) (already gone)"; continue }
+            $users = @($users)
             if ($users.Count) { "kept process $org/$($pr.name): in use by $($users -join ', ')"; continue }
             if (-not $PSCmdlet.ShouldProcess("$org/$($pr.name)", "Delete process")) { "would delete process $org/$($pr.name)"; continue }
             $script:deletes++
@@ -133,6 +156,7 @@ if ($PSBoundParameters.ContainsKey('OlderThanHours')) {
             if ($null -eq $why) { "removed process $org/$($pr.name)" } elseif (-not $why) { "removed process $org/$($pr.name) (already gone)" } else { $leftovers += "could not remove process $org/$($pr.name): $why" }
         }
     }
+    } finally { $env:AMTE2E_POOL_OWNER = $savedOwner }
     foreach ($l in $left) { "left for the next run: $l" }
     if ($leftovers) { "LEFTOVERS:"; $leftovers | ForEach-Object { "  $_" } }
     if (-not $SkipFields) { Write-Warning "-OlderThanHours deletes no fields: they carry no run date."; exit 1 }

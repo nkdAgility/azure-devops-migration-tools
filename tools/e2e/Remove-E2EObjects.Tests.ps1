@@ -65,6 +65,17 @@ Describe "Get-E2EDatedRunAge (#3389)" {
         (Get-E2EDatedRunAge "amte2e-3389-p12051500abc" -Now $script:Now).TotalDays | Should -BeGreaterThan 300
     }
 
+    It "reads 1 January on 31 December as next year, from a machine ahead (another time zone)" {
+        (Get-E2EDatedRunAge "amte2e-3389-p01010000abc" -Now ([datetime]::new(2026, 12, 31, 23, 0, 0))).TotalHours | Should -Be -1
+    }
+
+    It "with -Least gives the least age the run can have in any time zone: 26 hours less" {
+        (Get-E2EDatedRunAge "amte2e-3389-p12021200abc" -Now $script:Now -Least).TotalHours | Should -Be 22
+        # A run made 12 real hours ago at UTC-12 reads 38 hours old at UTC+14; it is not old enough for a 36-hour sweep.
+        (Get-E2EDatedRunAge "amte2e-3389-p12022200abc" -Now $script:Now).TotalHours | Should -Be 38
+        (Get-E2EDatedRunAge "amte2e-3389-p12022200abc" -Now $script:Now -Least).TotalHours | Should -Be 12
+    }
+
     It "reads 31 December on 1 January as last year, a day old" {
         (Get-E2EDatedRunAge "amte2e-3389-p12311200abc" -Now ([datetime]::new(2027, 1, 1, 12, 0, 0))).TotalHours | Should -Be 24
     }
@@ -75,6 +86,20 @@ Describe "Get-E2EDatedRunAge (#3389)" {
         @{ Name = "amte2e-3389-p13021200abc" }, @{ Name = "amt3389-p12021200abc" }
     ) {
         Get-E2EDatedRunAge $Name -Now $script:Now | Should -BeNullOrEmpty
+    }
+}
+
+Describe "Remove-E2EProcess -Id (#3389)" {
+    It "deletes the id only while it is still the process of that name" {
+        Mock Invoke-E2ERest -ModuleName E2EAzDo { [pscustomobject]@{ name = "amte2e-3389-p12021200abc-wicore-process" } }
+        Remove-E2EProcess "amte2e-3389-p12021200abc-wicore-process" -Org "nkdagility-adomt-source" -Id "t-1"
+        Should -Invoke Invoke-E2ERest -ModuleName E2EAzDo -Times 1 -Exactly -ParameterFilter { $Method -eq "DELETE" -and $Path -eq "_apis/work/processes/t-1" }
+    }
+
+    It "refuses an id whose process has another name" {
+        Mock Invoke-E2ERest -ModuleName E2EAzDo { [pscustomobject]@{ name = "Customer Agile" } }
+        { Remove-E2EProcess "amte2e-3389-p12021200abc-wicore-process" -Org "nkdagility-adomt-source" -Id "t-1" } | Should -Throw "*now named 'Customer Agile'*"
+        Should -Invoke Invoke-E2ERest -ModuleName E2EAzDo -Times 0 -Exactly -ParameterFilter { $Method -eq "DELETE" }
     }
 }
 
@@ -314,8 +339,9 @@ Describe "Remove-E2EObjects.ps1 never pulls a process from under another run (#3
 Describe "Remove-E2EObjects.ps1 -OlderThanHours (#3389)" {
     BeforeAll {
         $Tgt = "nkdagility-adomt-target"
-        $Old = (Get-Date).AddHours(-40).ToString("MMddHHmm")
-        $Young = (Get-Date).AddHours(-30).ToString("MMddHHmm")
+        # The sweep reads the least age a run can have (26 hours less than by this clock), so old is 36 + 26 hours.
+        $Old = (Get-Date).AddHours(-70).ToString("MMddHHmm")
+        $Young = (Get-Date).AddHours(-50).ToString("MMddHHmm")
         $Ahead = (Get-Date).AddHours(20).ToString("MMddHHmm")
         $script:Sweep = { param([hashtable]$More = @{}) & (Join-Path $PSScriptRoot "Remove-E2EObjects.ps1") -Organisations $Tgt -OlderThanHours 36 -SkipFields @More }
         $script:NotFound = { throw [Microsoft.PowerShell.Commands.HttpResponseException]::new("not found", [Net.Http.HttpResponseMessage]::new([Net.HttpStatusCode]::NotFound)) }
@@ -405,6 +431,32 @@ Describe "Remove-E2EObjects.ps1 -OlderThanHours (#3389)" {
         $out = & $script:Sweep
         Should -Invoke Remove-E2EProcess -Times 0 -Exactly -ParameterFilter { $Id -eq "t-old" }
         $out | Should -Contain "kept process $($Tgt)/amte2e-3389-p$($Old)abc123-wicore-process: in use by amte2e-pool-05"
+    }
+
+    It "keeps an old -fresh project while its run still holds a pool lease in any org" {
+        Mock Get-E2EPoolProject { @([pscustomobject]@{ Org = $Tgt; Id = "pool4"; Name = "amte2e-pool-04"; Slot = 4; Lease = [pscustomobject]@{ Run = "proof-3389-$($Old)abc123"; Token = "m|4|r"; Expires = [datetime]::UtcNow.AddHours(1) }; State = "Held" }) }
+        $out = & $script:Sweep
+        Should -Invoke Remove-E2EDisposableProject -Times 0 -Exactly
+        $out | Should -Contain "kept project $($Tgt)/amte2e-3389-p$($Old)abc123-wicore-fresh-tgt-fresh: its run still holds a pool lease"
+    }
+
+    It "takes over leases as its own owner, never the calling proof's, and restores the proof's afterwards" {
+        $env:AMTE2E_POOL_OWNER = "1:proof-3389-mine"
+        try {
+            Mock Reset-E2EPoolProject { $global:SeenOwner = $env:AMTE2E_POOL_OWNER; throw "switch failed" }
+            $out = & $script:Sweep
+            $global:SeenOwner | Should -Match '^\d+:sweep-[0-9a-f]{12}$'
+            $env:AMTE2E_POOL_OWNER | Should -Be "1:proof-3389-mine"
+            @($out | Where-Object { $_ -like "  could not remove pool project lease*switch failed" }).Count | Should -Be 3
+        } finally { $env:AMTE2E_POOL_OWNER = $null }
+    }
+
+    It "counts a process deleted by another run since the listing as removed, and goes on" {
+        Mock Invoke-E2ERest $script:NotFound -ParameterFilter { $Path -like "_apis/work/processes/t-old?*" }
+        $out = & $script:Sweep
+        $out | Should -Contain "removed process $($Tgt)/amte2e-3389-p$($Old)abc123-wicore-process (already gone)"
+        Should -Invoke Remove-E2EProcess -Times 0 -Exactly -ParameterFilter { $Id -eq "t-old" }
+        Should -Invoke Remove-E2EProcess -Times 1 -Exactly -ParameterFilter { $Id -eq "t-pooltest" }
     }
 
     It "counts a delete that finds nothing as removed" {
