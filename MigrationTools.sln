@@ -9,7 +9,6 @@ Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "Chocolatey", "Chocolatey", 
 	ProjectSection(SolutionItems) = preProject
 		src\MigrationTools.Chocolatey\chocolateyInstall.ps1 = src\MigrationTools.Chocolatey\chocolateyInstall.ps1
 		src\MigrationTools.Chocolatey\chocolateyUninstall.ps1 = src\MigrationTools.Chocolatey\chocolateyUninstall.ps1
-		src\MigrationTools.Chocolatey\vstssyncmigration.nuspec = src\MigrationTools.Chocolatey\vstssyncmigration.nuspec
 	EndProjectSection
 EndProject
 Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "Extension", "Extension", "{243265E4-0E5A-4E95-BE7C-B92B7666FF79}"
@@ -28,7 +27,6 @@ Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "Solution Items", "Solution 
 		Directory.Build.props = Directory.Build.props
 		Directory.Packages.props = Directory.Packages.props
 		GitVersion.yml = GitVersion.yml
-		mkdocs.yml = mkdocs.yml
 		README.md = README.md
 	EndProjectSection
 EndProject
@@ -78,7 +76,6 @@ EndProject
 Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = ".build", ".build", "{88C3582D-6C5D-4A8B-9EC3-F816C501AFA0}"
 	ProjectSection(SolutionItems) = preProject
 		build\build.ps1 = build\build.ps1
-		build\buildDocs.ps1 = build\buildDocs.ps1
 		build\compile-and-test.ps1 = build\compile-and-test.ps1
 		build\install-prerequsits.ps1 = build\install-prerequsits.ps1
 		build\packageChocolatey.ps1 = build\packageChocolatey.ps1
