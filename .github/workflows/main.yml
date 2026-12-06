@@ -795,8 +795,13 @@ jobs:
         shell: pwsh
         id: nkdagility-summery
         run: |
+          if ('${{ steps.azureDeploy.outcome }}' -eq 'skipped') {
+            $line = "Docs not deployed: the pull request is closed."
+          } else {
+            $line = "Docs deployed to [${{steps.azureDeploy.outputs.static_web_app_url}}](${{steps.azureDeploy.outputs.static_web_app_url}})"
+          }
           $markdown = @"
               ## ${{needs.Setup.outputs.GitVersion_SemVer}} (${{needs.Setup.outputs.nkdAgility_Ring}})
-             Docs deployed to [${{steps.azureDeploy.outputs.static_web_app_url}}](${{steps.azureDeploy.outputs.static_web_app_url}})
+             $line
           "@
           echo $markdown >> $Env:GITHUB_STEP_SUMMARY
