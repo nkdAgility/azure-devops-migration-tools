@@ -53,6 +53,13 @@ $found = Resolve-SpecPath '.' $shownPath
 if (-not $found) { Write-Error "The working spec $shownPath is missing."; exit 1 }
 $path = [IO.Path]::GetRelativePath((Get-Location), $found).Replace('\', '/')
 $prior = if ($stored) { $stored.approval } else { $null }
+# Every assumption in the spec presented is listed and checked once: "## Assumptions" lists each with "Validated: <how>" or
+# "Not validated: <why>" (or says None). A "Not validated:" line passes: the operator saw it and approved. Only a new
+# approval is checked; an item whose approval is already recorded is not.
+if (-not $prior) {
+    $assume = Get-AssumptionProblem (Get-Content $found -Raw) -AllowNotValidated
+    if ($assume) { Write-Error "#$id's spec $path fails the Assumptions check ($assume); the approval is not recorded. List each assumption with 'Validated: <how>' or 'Not validated: <why>' (or 'None'), then present the spec again."; exit 1 }
+}
 if ($prior) {
     $same = "$($prior['sha256'])" -eq $shownHash
     if ($same -and (Test-TextHash $path $shownHash)) { "spec agreed: $($prior['words']) (already bound to $path at $shownHash)"; exit 0 }

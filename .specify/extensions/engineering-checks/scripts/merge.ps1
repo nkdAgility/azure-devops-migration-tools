@@ -38,7 +38,10 @@ while ($true) {
 # Every finding fixed: no review thread left unresolved.
 $owner, $name = (gh repo view --json nameWithOwner -q .nameWithOwner) -split '/'
 $q = 'query($o:String!,$n:String!,$p:Int!){repository(owner:$o,name:$n){pullRequest(number:$p){reviewThreads(first:100){nodes{isResolved path}}}}}'
-$threads = @((gh api graphql -f query=$q -f o=$owner -f n=$name -F p=$pr.number | ConvertFrom-Json).data.repository.pullRequest.reviewThreads.nodes)
+# "p=$($pr.number)" in quotes: a bare p=$pr.number in a native argument passes the whole object, not the number.
+$raw = gh api graphql -f query=$q -f o=$owner -f n=$name -F "p=$($pr.number)"
+if ($LASTEXITCODE -ne 0) { Write-Error "the review threads of PR #$($pr.number) could not be read: $raw"; exit 1 }
+$threads = @(($raw | ConvertFrom-Json).data.repository.pullRequest.reviewThreads.nodes | Where-Object { $_ })
 $open = @($threads | Where-Object { -not $_.isResolved })
 if ($open.Count) { gh pr merge --disable-auto 2>$null; Write-Error "$($open.Count) review thread(s) still open ($((@($open | ForEach-Object path) | Select-Object -Unique) -join ', ')): fix each finding, reply with the commit and resolve it; auto-merge is off."; exit 1 }
 
