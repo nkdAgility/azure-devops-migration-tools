@@ -21,6 +21,13 @@ edits:
       prompt: "Follow the instructions in .specify/extensions/engineering-checks/commands/define-e2e-scenarios.md exactly. Arguments: "
   - insert_after: assess
     step:
+      id: nkda-auto-approve
+      type: prompt
+      integration: "{{ inputs.integration }}"
+      timeout: 1800
+      prompt: "Follow the instructions in .specify/extensions/engineering-checks/commands/auto-approve.md exactly. Arguments: "
+  - insert_after: assess
+    step:
       id: nkda-specified
       type: shell
       run: "pwsh -NoProfile -File .specify/extensions/engineering-checks/scripts/advance.ps1 -Reason \"bug assessed: reproduction, cause and proposed fix written\""

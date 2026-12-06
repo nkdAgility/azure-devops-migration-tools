@@ -1,7 +1,7 @@
 {
   "buildCommands": ["\\bInvoke-MigrationE2E\\.ps1\\b", "\\bproof\\.ps1\\b"],
   "autoApprove": { "Bug": { "minConfidence": 90 } },
-  "sharedCommit": "8adc61039e7f41a359a38fbb4f463e8954314e10",
+  "sharedCommit": "b517d79b97cc7fe12816ca56366281905baba913",
   "itemDocs": "artifacts",
   "mergeMinConfidence": 90,
   "specRoot": "platform/specs",
@@ -242,6 +242,10 @@
       "name": "Specified",
       "checks": [
         {
+          "type": "specAgreed",
+          "source": "wkr",
+          "message": "the operator has not approved the spec: no 'Spec agreed:' line with his words (spec-agreed.ps1, or automatic approval where autoApprove covers the type)"
+        },        {
           "type": "slice",
           "name": "Vertical slice",
           "message": "a step in 'Vertical slice' is not a vertical slice: <step>: <the layer missing or empty>. Every step says where a user sees or uses the result (Shows:) and names each of the repo's layers (sliceLayers, if it sets them) or 'not needed: <reason>'."
