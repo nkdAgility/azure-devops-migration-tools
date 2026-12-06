@@ -1,7 +1,6 @@
 <Solution>
   <Folder Name="/.build/">
     <File Path="build/build.ps1" />
-    <File Path="build/buildDocs.ps1" />
     <File Path="build/compile-and-test.ps1" />
     <File Path="build/install-prerequsits.ps1" />
     <File Path="build/packageChocolatey.ps1" />
@@ -44,14 +43,12 @@
     <File Path="Directory.Build.props" />
     <File Path="Directory.Packages.props" />
     <File Path="GitVersion.yml" />
-    <File Path="mkdocs.yml" />
     <File Path="README.md" />
   </Folder>
   <Folder Name="/Solution Items/Distribution/" />
   <Folder Name="/Solution Items/Distribution/Chocolatey/">
     <File Path="src/MigrationTools.Chocolatey/chocolateyInstall.ps1" />
     <File Path="src/MigrationTools.Chocolatey/chocolateyUninstall.ps1" />
-    <File Path="src/MigrationTools.Chocolatey/vstssyncmigration.nuspec" />
   </Folder>
   <Folder Name="/Solution Items/Distribution/Extension/">
     <File Path="src/MigrationTools.Extension/LICENSE.txt" />

@@ -8,6 +8,11 @@ jobs:
   pr_cleanup:
     runs-on: ubuntu-latest
     if: ${{ !(github.event.pull_request.head.repo.fork) }}
+    # Same group as the DocsRelease job in main.yml: a deploy still running for this pull request finishes first,
+    # so this close removes the preview it created rather than running before it.
+    concurrency:
+      group: docs-preview-${{ github.event.pull_request.number }}
+      cancel-in-progress: false
     steps:
       - uses: actions/create-github-app-token@v1
         id: app-token

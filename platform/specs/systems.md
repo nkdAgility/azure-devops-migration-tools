@@ -7,7 +7,7 @@ Each system and the source paths that belong to it. The docs check uses this to 
 - rest-client: src/MigrationTools.Clients.AzureDevops.Rest/
 - file-system-client: src/MigrationTools.Clients.FileSystem/
 - host: src/MigrationTools.Host/ src/MigrationTools.ConsoleFull/
-- docs-generator: src/MigrationTools.ConsoleDataGenerator/ GenerateDocs.ps1 buildDocs.ps1
+- docs-generator: src/MigrationTools.ConsoleDataGenerator/ GenerateDocs.ps1
 - telemetry: src/MigrationTools.Telemetery/
 - packaging: src/MigrationTools.Chocolatey/ src/MigrationTools.WinGet/ src/MigrationTools.Extension/ build/ .github/workflows/
 - e2e-harness: tools/e2e/
