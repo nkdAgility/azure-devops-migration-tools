@@ -25,16 +25,13 @@ if (-not $Words -and $stored -and $stored.approval) {
     Write-Error "#$id's recorded spec approval does not stand ($why)."; exit 1
 }
 $words = "$Words".Trim()
-if ($words.Length -ge 3 -and (Test-IsFixedApprovalPhrase $words)) {
-    Write-Error "'$words' is a button or fixed label, not the operator's own words; nothing was recorded. Record what he said (spec-agreed.ps1 -Words ""<what he said>"")."
-    exit 1
-}
 if ($words.Length -lt 3) {
     Write-Error "No approval with the operator's own words for #${id}: run spec-agreed.ps1 -Words ""<what he said>"", then resume the run."
     exit 1
 }
 # The words must be his: typed by the operator in a session of this checkout, not written by an agent (#182).
-$said = Test-OperatorSaid '.' $words
+# A button or fixed label ("Accept as written") counts only as the whole of his latest turn, so it answers the gate just shown.
+$said = if (Test-IsFixedApprovalPhrase $words) { Test-OperatorSaid '.' $words -Latest } else { Test-OperatorSaid '.' $words }
 if ($null -eq $said) { Write-Error "no session transcript of this checkout was found, so the operator's words cannot be checked; nothing was recorded. Record the approval in the session he gave it in."; exit 1 }
 if (-not $said) { Write-Error "'$words' is not in anything the operator typed in this checkout's sessions in the last 3 days; quote his words exactly. Nothing was recorded."; exit 1 }
 # The operator's approval cannot be recorded while any step in the plan fails the slice check: every step

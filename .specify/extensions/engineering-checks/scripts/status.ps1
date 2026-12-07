@@ -14,22 +14,32 @@ function Format-Age($t) { if (-not $t) { return '' }; $m = [int]($now - ([dateti
 
 $inProgress = @($cfg.states | Where-Object { $_.category -eq 'In Progress' } | ForEach-Object { $_.name })
 $all = @(& $ad.GetItems)
+# Every pull request read once, with its checks, rather than one call per row (#185).
+Push-Location $Root
+try { $prs = @(gh pr list --state open --limit 200 --json number,isDraft,state,headRefName,statusCheckRollup 2>$null | ConvertFrom-Json) } finally { Pop-Location }
+# Each row's open questions, read in parallel: reading an item's record from its issue takes seconds (#185).
+$rowIds = & (Get-Module Workflow) { param($all, $Root, $inProgress) $script:StoreRoot = $Root; @($all | Where-Object { (Get-StoredWkr $_.id) -or $_.state -in $inProgress } | ForEach-Object { $_.id }) } $all $Root $inProgress
+$modulePath = Join-Path $PSScriptRoot '..\workflow\Workflow.psm1'
+$fullRoot = (Resolve-Path $Root).Path
+$questions = @{}
+@($all | Where-Object { $_.id -in $rowIds }) | ForEach-Object -ThrottleLimit 8 -Parallel {
+    Import-Module $using:modulePath -Force
+    $q = & (Get-Module Workflow) { param($i, $r) $script:StoreRoot = $r; @(Get-OpenQuestions (Get-ItemEvidence $i $r) | ForEach-Object { $_.id }) } $_ $using:fullRoot
+    [pscustomobject]@{ id = "$($_.id)"; q = @($q) }
+} | ForEach-Object { $questions[$_.id] = @($_.q) }
 # The item helpers are the module's own (not exported): the rows are gathered inside it.
 $rows = & (Get-Module Workflow) {
-param($all, $Root, $inProgress, $now)
+param($all, $Root, $inProgress, $now, $prs, $questions)
 function Format-Age($t) { if (-not $t) { return '' }; $m = [int]($now - ([datetime]$t).ToUniversalTime()).TotalMinutes; if ($m -lt 60) { "$m min" } elseif ($m -lt 2880) { "$([int]($m / 60)) h" } else { "$([int]($m / 1440)) d" } }
 $script:StoreRoot = $Root
 foreach ($i in $all) {
     $wkr = Get-StoredWkr $i.id
-    $ev = Get-ItemEvidence $i $Root
+    # Only board rows are read further: the evidence read is slow, and most open issues are not rows (#185).
     if (-not $wkr -and $i.state -notin $inProgress) { continue }
     # A stored label such as [WKR#530][Refining] carries the state from when it was stored: show the board's state now.
     if ($wkr) { $wkr = "$wkr" -replace '^(\[(?:WKR|BUG|PBI|FBK)[^\]]*\])\[[^\]]*\]', "`$1[$($i.state)]" }
-    $iroot = Get-ItemRoot $i $Root
-    $branch = Get-TopicBranch $iroot $i.id
-    $pr = $null
-    Push-Location $Root; try { $all2 = gh pr view $branch --json number,isDraft,state,statusCheckRollup 2>&1 } finally { Pop-Location }
-    if ($LASTEXITCODE -eq 0) { $pr = (($all2 | Where-Object { $_ -isnot [System.Management.Automation.ErrorRecord] }) -join "`n") | ConvertFrom-Json }
+    # The item's pull request, from the one read of all of them: the one on its topic/<id> branch, open first (#185).
+    $pr = @($prs | Where-Object { "$($_.headRefName)" -match "^topic/$($i.id)(-|$)" } | Sort-Object { $_.state -ne 'OPEN' }) | Select-Object -First 1
     $ci = if ($pr -and $pr.statusCheckRollup) {
         $c = @($pr.statusCheckRollup)
         # A check run has status and conclusion; a status context has state.
@@ -46,13 +56,13 @@ foreach ($i in $all) {
         state     = $i.state
         inState   = Format-Age (Get-StateSince $i)
         lastSeen  = Format-Age (Get-LastActivity $i $Root)
-        questions = @(Get-OpenQuestions $ev | ForEach-Object { $_.id })
+        questions = @($questions["$($i.id)"])
         blocked   = $blocked
         pr        = if ($pr) { "#$($pr.number) $(if ($pr.state -ne 'OPEN') { $pr.state.ToLower() } elseif ($pr.isDraft) { 'draft' } else { 'ready' })" } else { '' }
         ci        = $ci
     }
 }
-} $all $Root $inProgress $now
+} $all $Root $inProgress $now $prs $questions
 $rows = @($rows)
 # WP n/m: each WKR's WPs, in item order.
 foreach ($g in ($rows | Group-Object { $_.wkr })) {
