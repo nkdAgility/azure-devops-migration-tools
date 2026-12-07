@@ -45,7 +45,9 @@ if (Test-Path .specify/items/current.json) {
 }
 if (-not $pr) { $pr = gh pr view --json number,headRefName,body 2>$null | ConvertFrom-Json }
 # The pull request names its item, so the board links them: a hand-edited description that lost the line is not ready.
-if ($pr -and $cid -and "$($pr.body)" -notmatch "(?i)\b(close[sd]?|fix(e[sd])?|resolve[sd]?|refs?)\s+#$cid\b") { $fail.Add("PR #$($pr.number) does not name its item #$cid in its description (Closes #$cid for a Bug, else Refs #$cid): put the line back") }
+if ($pr -and $cid -and "$($pr.body)" -notmatch "(?i)\brefs?\s+#$cid\b") { $fail.Add("PR #$($pr.number) does not name its item #$cid in its description as 'Refs #$cid': put the line back") }
+# A closing keyword would close the item at merge, before it reaches Closed (the operator, #133).
+if ($pr -and $cid -and "$($pr.body)" -match "(?i)\b(close[sd]?|fix(e[sd])?|resolve[sd]?)\s*:?\s+#$cid\b") { $fail.Add("PR #$($pr.number) closes #$cid on merge ('$($Matches[0])'): use 'Refs #$cid'; the item closes when it reaches Closed") }
 $up = if ($pr) { "origin/$($pr.headRefName)" } else { git rev-parse --abbrev-ref --symbolic-full-name '@{u}' 2>$null }
 $remote = if ($up) { git rev-parse --verify -q "$up" 2>$null } else { $null }
 if (-not $remote) { $fail.Add("the branch has no remote branch$(if ($up) { " ($up)" }): push it first") }
@@ -99,6 +101,15 @@ if (Test-Path .specify/items/current.json) {
 # No temporary Spec Kit or workflow file reaches main: a bug or idea assessment, a review file, or an older item record.
 $temp = @(git ls-files -- .specify/bugs .specify/assessments .specify/reviews .specify/wkr 2>$null)
 if ($temp) { $fail.Add("temporary workflow files are tracked on this branch: $($temp -join ', '). Fold what matters into the item's record or the docs, then remove them (git rm) in this pull request") }
+
+# The blind review has run with no open findings, and the completion report is written, before the PR is ready (#160).
+if ((Test-Path .specify/items/current.json) -and -not $isSource) {
+    $br = '.specify/reviews/blind-review.md'
+    if (-not (Test-Path $br)) { $fail.Add("the blind review has not run ($br is missing)") }
+    else { $last = @(Get-Content $br | Where-Object { $_.Trim() }) | Select-Object -Last 1; $m = [regex]::Match("$last", '^\s*Open findings:\s*(\d+)\s*$')
+        if (-not $m.Success) { $fail.Add("$br does not end with 'Open findings: N'") } elseif ([int]$m.Groups[1].Value -gt 0) { $fail.Add("$br has $($m.Groups[1].Value) open findings") } }
+    if (-not (Test-Path .specify/reviews/completion-report.md)) { $fail.Add('the completion report has not been written (.specify/reviews/completion-report.md is missing)') }
+}
 
 # Ready means the item is in In review, or its move there passes.
 if (-not $fail.Count -and (Test-Path .specify/items/current.json) -and -not (Test-Path 'extensions/engineering-checks/extension.yml')) {
