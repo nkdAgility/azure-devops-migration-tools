@@ -961,6 +961,169 @@ function Set-StoredConfidence($Id, [string]$Gate, [int]$Value) {
 function Get-StoredWorktree($Id) { $s = Read-BoardState; $k = "$Id"; if ($s.ContainsKey($k)) { $s[$k]['worktree'] } else { $null } }
 function Set-StoredWorktree($Id, [string]$Path) { $s = Read-BoardState; $r = Get-ItemRecord $s $Id; if ($r['worktree'] -ne $Path) { $r['worktree'] = $Path; Write-BoardState $s } }
 
+# ---------------------------------------------------------------- waits
+# An agent never waits silently: every wait is one record in board state (wait.ps1), read by staffing, the stop
+# hooks and the manager. A wait is cleared by the worker when it resumes, or here once its condition is gone.
+$script:WaitKinds = 'operator', 'ci', 'merge-queue', 'manager', 'slot'
+function Set-StoredWait($Id, [string]$On, [string]$What, [string]$State) {
+    $s = Read-BoardState; $r = Get-ItemRecord $s $Id
+    $r['wait'] = @{ on = $On; what = $What; state = $State; at = (Get-Date).ToUniversalTime().ToString('o') }; Write-BoardState $s
+}
+function Clear-StoredWait($Id) { $s = Read-BoardState; $k = "$Id"; if ($s.ContainsKey($k) -and $s[$k].ContainsKey('wait')) { $s[$k].Remove('wait'); Write-BoardState $s } }
+function Get-StoredWait($Id) { $s = Read-BoardState; $k = "$Id"; if ($s.ContainsKey($k) -and $s[$k]['wait']) { $s[$k]['wait'] } else { $null } }
+# Why a recorded wait no longer stands, or $null while it does.
+function Get-WaitGone($Config, $Item, $Wait, $Adapter, [string]$Root = '.') {
+    if ("$($Wait['state'])" -and "$($Wait['state'])" -ne "$($Item.state)") { return "#$($Item.id) moved from $($Wait['state']) to $($Item.state)" }
+    $on = "$($Wait['on'])"
+    if ($on -match '^item\s*#?(\d+)$') {
+        $o = try { & $Adapter.GetItem $Matches[1] } catch { $null }
+        if ($o -and (Test-IsFinished $Config $o.state)) { return "#$($Matches[1]) is $($o.state)" }
+        return $null
+    }
+    switch ($on) {
+        'slot' {
+            $order = Get-ItemOrder $Config $Item; $i = Get-StateIndex $order $Item.state
+            if ($i -lt 0 -or $i -ge $order.Count - 1) { return $null }
+            $next = Get-StateDef $Config $order[$i + 1]
+            if (-not $next.wipLimit) { return "$($next.name) has no WIP limit" }
+            $in = @(& $Adapter.GetItems | Where-Object { $_.state -eq $next.name }).Count
+            if ($in -lt $next.wipLimit) { return "$($next.name) has a free slot ($in of $($next.wipLimit))" }
+        }
+        'operator' {
+            $s = Read-BoardState; $k = "$($Item.id)"
+            $ap = if ($s.ContainsKey($k) -and $s[$k]['approvals']) { @($s[$k]['approvals'].Values) } else { @() }
+            $newer = @($ap | Where-Object { $_ -and "$($_['at'])" -gt "$($Wait['at'])" })
+            if ($newer.Count) { return 'the operator''s approval is recorded' }
+        }
+        { $_ -in 'ci', 'merge-queue' } {
+            Push-Location $Root
+            # A failed read never clears a wait: only a read that shows the pull request gone or its checks done does.
+            try { $raw = gh pr list --state open --json number,headRefName,statusCheckRollup 2>$null; $ok = $LASTEXITCODE -eq 0 } catch { $ok = $false } finally { Pop-Location }
+            if (-not $ok) { return $null }
+            $prs = @("$raw" | ConvertFrom-Json)
+            $pr = @($prs | Where-Object { "$($_.headRefName)" -match "^topic/$($Item.id)(-|$)" }) | Select-Object -First 1
+            if (-not $pr) { return 'its pull request is no longer open' }
+            if ($on -eq 'ci') {
+                $pending = @($pr.statusCheckRollup | Where-Object { $q = $_.PSObject.Properties; ($q['status'] -and $q['status'].Value -and $q['status'].Value -ne 'COMPLETED') -or ($q['state'] -and $q['state'].Value -in 'PENDING', 'EXPECTED') })
+                if (-not $pending.Count) { return 'its checks have finished' }
+            }
+        }
+    }
+    $null
+}
+# The item's wait while it stands. One whose condition is gone is cleared (unless -NoWrite, for read-only callers).
+function Get-ItemWait($Config, $Item, $Adapter, [string]$Root = '.', [switch]$NoWrite) {
+    $w = Get-StoredWait $Item.id
+    if (-not $w) { return $null }
+    $gone = Get-WaitGone $Config $Item $w $Adapter $Root
+    if ($gone) { if (-not $NoWrite) { Clear-StoredWait $Item.id }; return $null }
+    $w
+}
+function Format-Wait($Wait) { $who = if ("$($Wait['on'])" -eq 'operator') { 'the operator' } else { "$($Wait['on'])" }; "waiting on ${who}: $($Wait['what'])" }
+
+# ---------------------------------------------------------------- the worker's next step
+# The one next step for an item, read-only: kind 'step' (something to do now), 'wait' (a recorded wait stands) or
+# 'none' (the item is finished). next.ps1 prints it; the stop hook reads it.
+function Get-NextStep($Config, $Item, $Adapter, [string]$Root = '.') {
+    $id = $Item.id; $state = "$($Item.state)"
+    $def = Get-StateDef $Config $state
+    if (-not $def -or $def.kind -eq 'end' -or (Test-IsFinished $Config $state)) { return @{ kind = 'none'; text = "nothing to do: #$id is $state" } }
+    $w = Get-ItemWait $Config $Item $Adapter $Root -NoWrite
+    if ($w) { return @{ kind = 'wait'; text = (Format-Wait $w) } }
+    $rec = "wait.ps1 -Id $id"
+    if ($Config.tags -and $Config.tags.blocked -and @($Item.tags) -contains $Config.tags.blocked) {
+        return @{ kind = 'step'; text = "#$id is blocked: clear its cause, or record what it waits on with $rec -On <who> -What ""<what>""" }
+    }
+    $order = Get-ItemOrder $Config $Item
+    $i = Get-StateIndex $order $state
+    $to = if ($i -ge 0 -and $i -lt $order.Count - 1) { $order[$i + 1] } else { $null }
+    $entry = Get-EntryState $Config
+    switch ($def.kind) {
+        'wait-martin' { return @{ kind = 'step'; text = "#$id is in $state, which waits on the operator: record it with $rec -On operator -What ""<what he decides>"", then end your turn with the line it prints" } }
+        'wait' {
+            # The wait state right after the entry state (Approved) is left by the worker's own move into the next state.
+            $ei = Get-StateIndex $order $entry
+            if ($ei -ge 0 -and $i -eq $ei + 1 -and $to) {
+                return @{ kind = 'step'; text = "run advance.ps1 -Reason ""<why>"" to move #$id into $to; if $to is full, record $rec -On slot -What ""$to full""" }
+            }
+            return @{ kind = 'step'; text = "#$id is in $state, which waits on the operator: record it with $rec -On operator -What ""<what he decides>""" }
+        }
+        default {
+            if (-not $to) { return @{ kind = 'none'; text = "nothing to do: #$id is in $state, the last state on its route" } }
+            $t = Test-Move -Config $Config -Item $Item -To $to -Adapter $Adapter -Root $Root -SkipScripts
+            if ($t.ok) { return @{ kind = 'step'; text = "move on: run advance.ps1 -Reason ""<why>"" (#$id $state -> $to)" } }
+            $missing = @($t.failures | Where-Object { $_ -notmatch ' is full \(' })
+            if (-not $missing.Count) { return @{ kind = 'step'; text = "$to is full: record $rec -On slot -What ""$to full""" } }
+            $more = if ($missing.Count -gt 1) { " (and $($missing.Count - 1) more: run move-state.ps1 -WhatIf for the list)" } else { '' }
+            return @{ kind = 'step'; text = "#$id in ${state}: do what the move to $to still needs: $($missing[0])$more" }
+        }
+    }
+}
+
+# ---------------------------------------------------------------- staffing
+# The worktrees on this machine whose .specify/items/current.json names each item, from git's own list (#188: a
+# restarted worker works in a new worktree while board state still names the old one).
+function Get-ItemWorktrees([string]$Root = '.') {
+    $map = @{}
+    $lines = @(git -C $Root worktree list --porcelain 2>$null)
+    foreach ($l in $lines) {
+        if ($l -notmatch '^worktree (.+)$') { continue }
+        $wt = $Matches[1].Trim()
+        $cur = Join-Path $wt '.specify/items/current.json'
+        if (-not (Test-Path $cur)) { continue }
+        $n = try { "$((Get-Content $cur -Raw | ConvertFrom-Json).number)" } catch { '' }
+        if ($n) { if (-not $map.ContainsKey($n)) { $map[$n] = @() }; $map[$n] += [IO.Path]::GetFullPath($wt) }
+    }
+    $map
+}
+# The newest write to any session file the agent keeps for a checkout: <home>/.<agent>/projects/<path, mangled>/*.jsonl.
+function Get-LastSessionWrite([string]$Path) {
+    $m = ([IO.Path]::GetFullPath($Path)) -replace '[:\\/.]', '-'
+    $dirs = @(Get-ChildItem $HOME -Directory -Force -Filter '.*' -ErrorAction SilentlyContinue | ForEach-Object { Join-Path $_.FullName "projects/$m" } | Where-Object { Test-Path $_ })
+    @($dirs | ForEach-Object { Get-ChildItem $_ -Filter *.jsonl -File } | Sort-Object LastWriteTime | Select-Object -Last 1 | ForEach-Object LastWriteTime) | Select-Object -First 1
+}
+# One row per open item in a working state (a WIP limit, or In Progress): start, resume or ok. Changes nothing.
+function Get-StaffingRows($Config, [string]$Root = '.', $Items, [int]$IdleMinutes = 30) {
+    $full = (Resolve-Path $Root).Path
+    $script:StoreRoot = $full
+    $bs = Read-BoardState
+    $trees = Get-ItemWorktrees $full
+    $working = @($Config.states | Where-Object { $_.wipLimit -or $_.category -eq 'In Progress' } | ForEach-Object { $_.name })
+    foreach ($i in @($Items | Where-Object { $_.state -in $working })) {
+        $k = "$($i.id)"
+        $isChild = $i -is [System.Collections.IDictionary] -and $i.Contains('parent') -and $i['parent']
+        $own = if ($bs.ContainsKey($k)) { $bs[$k] } else { @{} }
+        $wkr = $own['wkr']; $wt = $own['worktree']; $key = $k
+        if (-not $wkr -and $isChild -and $bs.ContainsKey("$($i['parent'])")) { $p = $bs["$($i['parent'])"]; $wkr = $p['wkr']; $wt = $p['worktree']; $key = "$($i['parent'])" }
+        # Every worktree that holds the item: the one board state names, and any whose current.json names it.
+        $cands = @(@($wt) + @($trees[$key]) | Where-Object { $_ -and (Test-Path $_) } | Select-Object -Unique)
+        $last = @($cands | ForEach-Object { Get-LastSessionWrite $_ } | Where-Object { $_ } | Sort-Object) | Select-Object -Last 1
+        $live = if ($cands.Count) { $cands[0] } else { $null }
+        if ($last) { $live = @($cands | Sort-Object { Get-LastSessionWrite $_ }) | Select-Object -Last 1 }
+        $idle = if ($last) { [int]((Get-Date) - $last).TotalMinutes } else { $null }
+        $action, $why = if (-not $wkr) { 'start', 'no worker is assigned' }
+            elseif (-not $live) { 'start', "$wkr has no worktree here$(if ($wt) { " ($wt is gone)" })" }
+            elseif ($null -eq $idle) { 'resume', "$wkr has no session in its worktree" }
+            elseif ($idle -gt $IdleMinutes) { 'resume', "$wkr's session has written nothing for $idle minutes" }
+            else { 'ok', "$wkr active $idle minutes ago" }
+        [pscustomobject]@{ id = $i.id; state = $i.state; wkr = "$wkr"; worktree = "$live"; idleMinutes = $idle; action = $action; why = $why; parent = $(if ($isChild) { $i['parent'] } else { $null }) }
+    }
+}
+# The staffing actions the manager must take: start or resume rows, leaving out an item that rightly waits (a
+# recorded wait, a blocked tag, or a state that waits on the operator).
+function Get-StaffingActions($Config, [string]$Root = '.', $Adapter, $Items, [int]$IdleMinutes = 30) {
+    if (-not $Items) { $Items = @(& $Adapter.GetItems) }
+    $blocked = if ($Config.tags) { $Config.tags.blocked } else { $null }
+    foreach ($r in @(Get-StaffingRows $Config $Root $Items $IdleMinutes | Where-Object { $_.action -ne 'ok' })) {
+        $it = @($Items | Where-Object { "$($_.id)" -eq "$($r.id)" }) | Select-Object -First 1
+        if (-not $it) { continue }
+        if ($blocked -and @($it.tags) -contains $blocked) { continue }
+        if ((Get-StateDef $Config $it.state).kind -eq 'wait-martin') { continue }
+        if (Get-ItemWait $Config $it $Adapter $Root -NoWrite) { continue }
+        @{ action = $(if ($r.action -eq 'start') { 'start-wkr' } else { 'resume-wkr' }); id = $r.id; wkr = $r.wkr; state = $r.state; worktree = $r.worktree; why = $r.why; staffing = $true }
+    }
+}
+
 function Get-ItemMoves($Item) {
     $fromComments = @($Item.comments | ForEach-Object {
         $m = [regex]::Match("$($_.body)", "<!--\s*$script:MoveMarker\s+(\{.*?\})\s*-->")
@@ -1052,7 +1215,7 @@ function Test-Check {
             $names = @($Check.name, ($Check.name -replace '\bMartin\b', 'the operator'), ($Check.name -replace '\bthe operator\b', 'Martin')) | Select-Object -Unique
             -not @($names | ForEach-Object { Get-Section $Evidence $_ } | Where-Object { $null -ne $_ -and [regex]::IsMatch($_, '(?i)\bopen\b') }).Count
         }
-        'noOpenQuestions' { @(Get-OpenQuestions $Evidence).Count -eq 0 }
+        'noOpenQuestions' { @(Get-OpenQuestions $Evidence $ev).Count -eq 0 }
         'confidence'      {
             $s = Get-Section $Evidence $Check.name
             $min = if ($Check.ContainsKey('min')) { $Check.min } elseif ($Config -and $Config.ContainsKey('minConfidence')) { $Config.minConfidence } else { 85 }
@@ -1103,7 +1266,7 @@ function Test-Check {
         @{ message = "$($Check.message -replace '<step>: <the layer missing or empty>', $script:sliceProblem) ($fmt)" }
     }
     elseif ($Check.type -eq 'noOpenQuestions') {
-        $why = @(Get-OpenQuestions $Evidence | Where-Object { $_['why'] } | ForEach-Object { "$($_.id): $($_.why)" })
+        $why = @(Get-OpenQuestions $Evidence $ev | Where-Object { $_['why'] } | ForEach-Object { "$($_.id): $($_.why)" })
         @{ message = if ($why.Count) { "$($Check.message) ($($why -join '; '))" } else { $Check.message } }
     }
     elseif ($Check.type -eq 'script' -and $script:lastScriptLog) {
@@ -1230,19 +1393,47 @@ function Move-WorkItem {
 
 # ---------------------------------------------------------------- watching and questions
 
-function Get-OpenQuestions([string]$Evidence) {
+# Questions on items filed from this date go through the check in ask-operator first: each open Q-n carries a
+# "Reviewed: <reviewer>, <date>" line under it. Questions on items filed before it are treated as reviewed.
+$script:ReviewedQuestionsFrom = [datetime]::Parse('2026-12-08T00:00:00Z').ToUniversalTime()
+function Test-QuestionsNeedReview($Item) {
+    if (-not $Item) { return $false }
+    $c = if ($Item -is [System.Collections.IDictionary]) { $Item['createdAt'] } else { $Item.createdAt }
+    if (-not $c) { return $false }
+    try { ([datetime]"$c").ToUniversalTime() -ge $script:ReviewedQuestionsFrom } catch { $false }
+}
+# The questions that wait on the operator: every open question except one not yet run through the check, which goes
+# back to the worker as a failing check instead (it never reaches the operator and never sets the blocked tag).
+function Get-OperatorQuestions([string]$Evidence, $Item) {
+    $all = @(Get-OpenQuestions $Evidence $Item)
+    $unrev = @($all | Where-Object { $_['kind'] -eq 'unreviewed' } | ForEach-Object { $_.id })
+    @($all | Where-Object { $_['kind'] -ne 'unreviewed' -and $_.id -notin $unrev })
+}
+function Get-OpenQuestions([string]$Evidence, $Item = $null) {
     $s = Get-Section $Evidence 'Questions'
     if (-not $s) { return @() }
-    $open = @([regex]::Matches($s, '(?im)^\s*-\s*(Q-\d+)\b(.*?)\bopen\s*$') | ForEach-Object { @{ id = $_.Groups[1].Value; text = $_.Groups[2].Value.Trim() } })
+    $open = @([regex]::Matches($s, '(?im)^\s*-\s*(Q-\d+)\b(.*?)\bopen\s*$') | ForEach-Object { @{ id = $_.Groups[1].Value; text = $_.Groups[2].Value.Trim(); kind = 'open' } })
+    $unreviewed = @()
+    if (Test-QuestionsNeedReview $Item) {
+        $ls = @($s -split "`n")
+        for ($n = 0; $n -lt $ls.Count; $n++) {
+            $m = [regex]::Match($ls[$n], '(?i)^\s*-\s*(Q-\d+)\b(.*?)\bopen\s*$')
+            if (-not $m.Success) { continue }
+            $under = if ($n + 1 -lt $ls.Count) { $ls[$n + 1] } else { '' }
+            if ($under -notmatch '(?i)^\s+Reviewed:\s*\S') {
+                $unreviewed += @{ id = $m.Groups[1].Value; text = $m.Groups[2].Value.Trim(); kind = 'unreviewed'; why = 'not run through the check in ask-operator first: no "Reviewed: <reviewer>, <date>" line under it' }
+            }
+        }
+    }
     # Only the watch closes a question, from the operator's reply: it writes 'answered: "<reply>" (<who>, <when>)'.
     # A question closed any other way (a worker marking it answered to pass this check) still waits for the operator.
     $lines = @([regex]::Matches($s, '(?im)^\s*-\s*(Q-\d+)\b([^\n]*)$'))
     $self = @($lines | Where-Object { $_.Groups[2].Value -notmatch '(?i)\bopen\s*$' -and $_.Groups[2].Value -notmatch '(?i)\banswered:\s*".*"\s*\([^()]+,[^()]+\)\s*$' } |
-        ForEach-Object { @{ id = $_.Groups[1].Value; text = $_.Groups[2].Value.Trim(); why = 'not answered by the operator through the watch' } })
+        ForEach-Object { @{ id = $_.Groups[1].Value; text = $_.Groups[2].Value.Trim(); why = 'not answered by the operator through the watch'; kind = 'self' } })
     # An id names one question: a reused id lets an answer to one close the other.
     $reused = @($lines | Group-Object { $_.Groups[1].Value.ToUpper() } | Where-Object Count -gt 1 |
-        ForEach-Object { @{ id = $_.Group[0].Groups[1].Value; text = ''; why = "id used $($_.Count) times" } })
-    @($open + $self + $reused)
+        ForEach-Object { @{ id = $_.Group[0].Groups[1].Value; text = ''; why = "id used $($_.Count) times"; kind = 'reused' } })
+    @($open + $self + $reused + $unreviewed)
 }
 
 function Sync-ItemWatch {
@@ -1275,7 +1466,7 @@ function Sync-ItemWatch {
     if ($changes.answered.Count) { Set-Content $wkr $wkrText -NoNewline -Encoding utf8 }
 
     $item = & $Adapter.GetItem $Id
-    $open = @(Get-OpenQuestions (Get-ItemEvidence $item $Root))
+    $open = @(Get-OperatorQuestions (Get-ItemEvidence $item $Root) $item)
     $tag = $Config.tags.blocked
     $isBlocked = $item.tags -contains $tag
     # `blocked` also stays while a reason tag (spec-reconcile-required, more-information-needed) is on the item.
@@ -1490,7 +1681,7 @@ function Invoke-WorkflowManager {
         # Open questions are read only for items on the board: past the entry state, or held by a worker. Reading the
         # evidence of every Proposed issue took most of a pass (#185).
         $onBoard = $item.state -ne (Get-EntryState $Config) -or (Get-StoredWkr $item.id)
-        if ($onBoard) { foreach ($oq in @(Get-OpenQuestions (Get-ItemEvidence $item $Root))) { $report.attention += @{ kind = 'question'; id = $item.id; question = $oq.id; state = $item.state } } }
+        if ($onBoard) { foreach ($oq in @(Get-OperatorQuestions (Get-ItemEvidence $item $Root) $item)) { $report.attention += @{ kind = 'question'; id = $item.id; question = $oq.id; state = $item.state } } }
         # The options of a one-spec work package have no worker of their own: its worker is watched, not them.
         if ($def.kind -eq 'work' -and $def.stuckAfterMinutes -and $item.tags -notcontains $blocked -and -not $grouped.ContainsKey("$($item.id)")) {
             $idle = ($Now - (Get-LastActivity $item $Root)).TotalMinutes
@@ -1534,6 +1725,6 @@ function Test-IsFixedApprovalPhrase([string]$Words) {
     $w -match '^(?:(?:yes|ok|okay|sure)\s)?(?:yes|y|ok|okay|sure|lgtm|go|go ahead|proceed|continue|confirm(?:ed)?|approve[ds]?|accept(?:ed)?|agree[ds]?)(?:\s(?:it|this|that|all|now|the\s)?\s?(?:revised\s)?(?:spec|plan|package|work package|wp|changes?)?(?:\s?as written|\sas is|\sand build)?)?$'
 }
 
-Export-ModuleMember -Function Test-OperatorSaid, Get-ItemOutstandingWork, Get-BuildState, Test-BeforeBuilding, Test-IsFixedApprovalPhrase, Get-WorkerPrefix, Get-RouteMismatch, Get-OtherItemPrs, Get-TitleWords, Get-DuplicateCandidates, Test-IsSyncedPath, Get-SyncedChangeRefusal, New-ManagerDir, Set-StoredApproval, Get-StoredConfidence, Set-StoredConfidence, Get-BuildCommands, Get-EvidenceItem, Get-TopicBranch, Get-SupportedState, Get-AdoptionPlan, Format-AdoptionPlan, Invoke-AdoptionApply, Test-IsParent, Get-ItemOrder, Get-WorkflowConfig, Get-WorkflowConfigProblem, Get-OperatorOnlyMatch, Get-StateIndex, Get-PullOrder, Test-IsExpedited, Get-AssumptionProblem, Get-SharedDriftAt, Get-SliceLayers, Get-SliceProblem, Get-CategoryState, Get-EntryState, Test-StateFlag, Test-IsFinished, Get-StateDef, New-FileBoardAdapter, New-GitHubBoardAdapter, Get-BoardAdapter,
+Export-ModuleMember -Function Get-OperatorQuestions, Test-QuestionsNeedReview, Set-StoredWait, Clear-StoredWait, Get-StoredWait, Get-WaitGone, Get-ItemWait, Format-Wait, Get-NextStep, Get-ItemWorktrees, Get-StaffingRows, Get-StaffingActions, Test-OperatorSaid, Get-ItemOutstandingWork, Get-BuildState, Test-BeforeBuilding, Test-IsFixedApprovalPhrase, Get-WorkerPrefix, Get-RouteMismatch, Get-OtherItemPrs, Get-TitleWords, Get-DuplicateCandidates, Test-IsSyncedPath, Get-SyncedChangeRefusal, New-ManagerDir, Set-StoredApproval, Get-StoredConfidence, Set-StoredConfidence, Get-BuildCommands, Get-EvidenceItem, Get-TopicBranch, Get-SupportedState, Get-AdoptionPlan, Format-AdoptionPlan, Invoke-AdoptionApply, Test-IsParent, Get-ItemOrder, Get-WorkflowConfig, Get-WorkflowConfigProblem, Get-OperatorOnlyMatch, Get-StateIndex, Get-PullOrder, Test-IsExpedited, Get-AssumptionProblem, Get-SharedDriftAt, Get-SliceLayers, Get-SliceProblem, Get-CategoryState, Get-EntryState, Test-StateFlag, Test-IsFinished, Get-StateDef, New-FileBoardAdapter, New-GitHubBoardAdapter, Get-BoardAdapter,
     Get-ItemEvidence, Get-Section, Get-ItemMoves, Get-StateSince, Test-Check, Test-Move, Move-WorkItem, Invoke-WorkflowManager, Format-AttentionList, Get-OpenQuestions, Sync-ItemWatch,
     Get-SpecAgreed, Get-SpecApprovalProblem, Get-SpecApproval, Get-StoredSpec, Set-StoredSpecPresented, Set-StoredSpecApproval, Add-StoredSpecFix, Get-CurrentItemId, Get-StoredApproval,Resolve-SpecPath, Get-SharedSource, Get-RetroNote, Get-TextHash, Test-TextHash, Get-ItemFolder, Get-ItemRecordPath, New-ItemFolder, Get-ItemDocsMode, Get-ArtifactName, Get-ItemArtifacts, Get-ItemArtifactText, Get-ItemArtifactVersions, Get-ItemDocFiles, Publish-ItemDocs, Get-ItemDocsDrift, Restore-ItemDocs, Get-ItemDocsRepoArgs, Get-LastActivity, Get-StoredWkr, Get-ItemRoot, Get-StoredWorktree, Set-StoredWorktree, Get-FrontMatter, Get-SkillText, Get-SkillCopies, Resolve-SkillsFolder, Get-SharedDrift

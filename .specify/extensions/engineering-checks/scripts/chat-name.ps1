@@ -1,6 +1,6 @@
 # Stop hook: a worker's chat is named [<type>#<id>][<state>] - <system> - <topic>: <type> is BUG, PBI or FBK (WKR for any
 # other type), from the item the worker was created for; <id> is fixed for the worker's life.
-# Reads the hook payload on stdin. Only a worker's checkout (.specify/items/current.json) is checked; the manager's is not.
+# Reads the hook payload on stdin. The name is checked only in a worker's checkout (.specify/items/current.json).
 # Asks the worker to rename (exit 2, the reason on stderr) when the title is missing or does not match; otherwise exits 0.
 $ErrorActionPreference = 'Stop'
 # Spec Kit stops a hook at 30 s with exit 2, which keeps the agent going (github/spec-kit issue 5336). The check runs in a
@@ -18,21 +18,50 @@ if (-not $env:NKDA_CHAT_NAME_CHILD) {
     if ($errTask.Result) { [Console]::Error.Write($errTask.Result) }
     exit $p.ExitCode
 }
+# After the name, the same hook keeps work moving (system-fixes part D): a worker whose item has a next step and no
+# recorded wait, or a manager whose pass lists a start-wkr or resume-wkr, is sent back once with that step. It never
+# blocks twice on the same step in a session, never blocks a recorded wait, and lets the stop stand when another
+# stop hook already sent the agent back (stop_hook_active).
+function Send-Nudge([string]$Root, [string]$Session, [string]$Step) {
+    # The step last nudged in this session, kept under the main checkout's .specify/manager/ (ignored by git).
+    $common = git -C $Root rev-parse --git-common-dir 2>$null
+    $main = if ($LASTEXITCODE -eq 0 -and $common) { Split-Path ([IO.Path]::GetFullPath($(if ([IO.Path]::IsPathRooted($common)) { $common } else { Join-Path $Root $common }))) -Parent } else { $Root }
+    $dir = Join-Path $main '.specify/manager/stop-nudge'
+    $sid = if ($Session -match '^[\w-]+$') { $Session } else { 'unknown' }
+    $f = Join-Path $dir "$sid.json"
+    if ((Test-Path $f) -and "$((Get-Content $f -Raw | ConvertFrom-Json).step)" -eq $Step) { exit 0 }
+    New-ManagerDir (Join-Path $main '.specify/manager'); New-Item -ItemType Directory -Force $dir | Out-Null
+    @{ step = $Step; at = (Get-Date).ToUniversalTime().ToString('o') } | ConvertTo-Json -Compress | Set-Content $f -Encoding utf8
+    [Console]::Error.WriteLine("Your item has a next step and no recorded wait: $Step. Do it, or record why with wait.ps1.")
+    exit 2
+}
 try {
     $call = [Console]::In.ReadToEnd() | ConvertFrom-Json
     if ($call.stop_hook_active) { exit 0 }
     $root = if ($call.cwd) { "$($call.cwd)" } else { '.' }
     $top = git -C $root rev-parse --show-toplevel 2>$null
     if ($LASTEXITCODE -eq 0 -and $top) { $root = $top }
-    $cur = Join-Path $root '.specify/items/current.json'
-    if (-not (Test-Path $cur)) { exit 0 }
-    $id = "$((Get-Content $cur -Raw | ConvertFrom-Json).number)"
-    if (-not $id) { exit 0 }
     $title = $null
     if ($call.transcript_path -and (Test-Path $call.transcript_path)) {
         $line = Select-String -Path $call.transcript_path -Pattern '"type":"custom-title"' | Select-Object -Last 1
         if ($line) { $title = ($line.Line | ConvertFrom-Json).customTitle }
     }
+    # A manager's session is never treated as a worker's, even in a worker's worktree (#194).
+    if ($title -and $title -match '^\s*MANAGER\b') { $isManager = $true } else { $isManager = $false }
+    $cur = Join-Path $root '.specify/items/current.json'
+    if (-not (Test-Path $cur) -or $isManager) {
+        # The manager's check runs only in the main checkout (not a worktree) of a repo with a workflow.
+        $gd = git -C $root rev-parse --git-dir 2>$null; $gc = git -C $root rev-parse --git-common-dir 2>$null
+        $isMain = $gd -and $gc -and ([IO.Path]::GetFullPath($(if ([IO.Path]::IsPathRooted($gd)) { $gd } else { Join-Path $root $gd })) -eq [IO.Path]::GetFullPath($(if ([IO.Path]::IsPathRooted($gc)) { $gc } else { Join-Path $root $gc })))
+        if (-not $isMain -or -not (Test-Path (Join-Path $root '.specify/memory/workflow.json'))) { exit 0 }
+        Import-Module (Join-Path $PSScriptRoot '..\workflow\Workflow.psm1') -Force
+        $cfg = Get-WorkflowConfig -Root $root
+        $acts = @(Get-StaffingActions $cfg $root (Get-BoardAdapter $cfg $root))
+        if (-not $acts.Count) { exit 0 }
+        Send-Nudge $root "$($call.session_id)" ("the pass lists " + (($acts | ForEach-Object { "$($_.action) #$($_.id) ($($_.why))" }) -join '; '))
+    }
+    $id = "$((Get-Content $cur -Raw | ConvertFrom-Json).number)"
+    if (-not $id) { exit 0 }
     # The worker's number is the item it was created for (its parent, when it holds several items), fixed for its life
     # (the operator, 2026-12-02). It is kept in .specify/items/worker.json; a worker that has none yet keeps the number its
     # chat already carries, else takes its current item's.
@@ -57,9 +86,16 @@ try {
     $id = $wid
     $pre = Get-WorkerPrefix $own.type
     $want = "[$pre#$id][$state] - "
-    if ($title -and $title.StartsWith($want) -and $title -match '^\[[A-Z]+#\d+\]\[[^\]]+\] - \S.* - \S') { exit 0 }
-    $now = if ($title) { '`' + $title + '`' } else { 'unnamed' }
-    [Console]::Error.WriteLine('Rename this chat to `' + $want + '<system> - <topic>`: your item''s type (' + $pre + '), your permanent worker number, its current state (' + $state + '), the system it touches and a few words on what it is for. It is now: ' + $now + '.')
-    exit 2
+    if (-not ($title -and $title.StartsWith($want) -and $title -match '^\[[A-Z]+#\d+\]\[[^\]]+\] - \S.* - \S')) {
+        $now = if ($title) { '`' + $title + '`' } else { 'unnamed' }
+        [Console]::Error.WriteLine('Rename this chat to `' + $want + '<system> - <topic>`: your item''s type (' + $pre + '), your permanent worker number, its current state (' + $state + '), the system it touches and a few words on what it is for. It is now: ' + $now + '.')
+        exit 2
+    }
+    # The name is right: does the worker's current item have a next step and no recorded wait?
+    $citem = & $get "$((Get-Content $cur -Raw | ConvertFrom-Json).number)"
+    if (-not $citem) { exit 0 }
+    $n = & (Get-Module Workflow) { param($c, $i, $a, $r) $script:StoreRoot = $r; Get-NextStep $c $i $a $r } $cfg $citem $ad $root
+    if ($n.kind -ne 'step') { exit 0 }
+    Send-Nudge $root "$($call.session_id)" $n.text
 }
 catch { exit 0 }  # The name check never stops work on its own error.

@@ -24,7 +24,7 @@ $fullRoot = (Resolve-Path $Root).Path
 $questions = @{}
 @($all | Where-Object { $_.id -in $rowIds }) | ForEach-Object -ThrottleLimit 8 -Parallel {
     Import-Module $using:modulePath -Force
-    $q = & (Get-Module Workflow) { param($i, $r) $script:StoreRoot = $r; @(Get-OpenQuestions (Get-ItemEvidence $i $r) | ForEach-Object { $_.id }) } $_ $using:fullRoot
+    $q = & (Get-Module Workflow) { param($i, $r) $script:StoreRoot = $r; @(Get-OperatorQuestions (Get-ItemEvidence $i $r) $i | ForEach-Object { $_.id }) } $_ $using:fullRoot
     [pscustomobject]@{ id = "$($_.id)"; q = @($q) }
 } | ForEach-Object { $questions[$_.id] = @($_.q) }
 # The item helpers are the module's own (not exported): the rows are gathered inside it.

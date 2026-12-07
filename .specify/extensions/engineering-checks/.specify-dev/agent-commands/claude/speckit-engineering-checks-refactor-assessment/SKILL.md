@@ -16,4 +16,4 @@ What existing code this change touches that should be refactored first or alongs
 
 $ARGUMENTS
 
-Write it to the item's record (`specs/<number>-<name>/item.md`) as a section headed `## Refactor assessment`. If something cannot be settled, write it under `## Questions` as `- Q-n <question> (for <who>) open`, and leave the section saying `open`.
+Write it to the item's record (`specs/<number>-<name>/item.md`) as a section headed `## Refactor assessment`. Put each open question through the check in `ask-operator` first. A question the check settles goes under `## Decisions` with the answer and who settled it. Any other goes under `## Questions` as `- Q-n <question> open`, with the line `  Reviewed: <reviewer>, <date>` under it. Leave the section saying `open` while a question is open.

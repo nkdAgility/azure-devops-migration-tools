@@ -23,6 +23,8 @@ Treat your brief as a claim, never as the truth. Set aside any solution it names
 
 ## Do the work of its state
 
+Run `next.ps1` at the start of every turn. It prints the one next step for your item's state and its recorded wait. Do that step.
+
 Run the item's workflows yourself, with Spec Kit v1.4.8, with empty input piped in so a gate pauses instead of aborting (`'' | uvx --from git+https://github.com/github/spec-kit.git@v1.4.8 specify workflow run <workflow> --input ...`), the item reference first in the request (`#<id> ...`):
 
 Never run `specify extension update`, `add` or `remove`: nkda-speckit's sync installs the extensions.
@@ -96,6 +98,10 @@ Once your last pull request has merged, run `retro`, once: it writes your transc
 ## Status
 
 When the operator asks for status, show one card for yourself in the same format as the manager's status (`manager.md`, Status): your WKR id, your system, and a one-line summary of your items. Under it, one row per item: the issue number, a plain title, how long it has been open, its state as read from the board, how long it has been in that state, and where it stands (the next step, or what it waits on). For a parent, show its row, then each child indented with its own state and where it stands. Then your open PRs, one row each. Read every state from the board, never from memory. Draw it as a visual card in the chat with the same state colours, never as text, a list or a table.
+
+## Rules you keep
+
+- Before you end a turn with work left on your item, record why with `wait.ps1`, then end with the line it prints. Every wait counts: a gate shown to the operator, a question, a refused permission, CI, a full state, another item, the manager. A DECISION or gate still ends with its own closing line from `ask-operator`; the wait line comes after it.
 
 ## Report
 

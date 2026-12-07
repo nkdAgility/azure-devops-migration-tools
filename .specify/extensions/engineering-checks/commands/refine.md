@@ -59,4 +59,4 @@ Every name this item creates that cannot easily be changed later without a lot o
 Open findings: N
 ```
 
-Anything you cannot settle goes under `## Questions` as `- Q-n <question> (for <who>) open`. Do not write the spec (spec.md, plan.md) or change any code.
+Put each open question through the check in `ask-operator` first. A question the check settles goes under `## Decisions` with the answer and who settled it. Any other goes under `## Questions` as `- Q-n <question> open`, with the line `  Reviewed: <reviewer>, <date>` under it. Do not write the spec (spec.md, plan.md) or change any code.
