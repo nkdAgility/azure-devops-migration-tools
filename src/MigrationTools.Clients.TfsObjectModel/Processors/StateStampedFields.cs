@@ -98,6 +98,17 @@ namespace MigrationTools.Processors
         }
 
         /// <summary>
+        /// The differences between the object model's copy of a saved revision and the source, to log. They never fail a
+        /// work item: the copy can read a stored value as empty in some states; <see cref="NotStoredMessage"/> decides (#3403).
+        /// </summary>
+        public static IReadOnlyList<string> CopyDifferences(IEnumerable<(string Field, object Expected, object Copy, IdentityMatch Match)> compared)
+        {
+            return compared.Where(c => c.Match == IdentityMatch.Different)
+                .Select(c => $"{c.Field} reads '{c.Copy}' but the source is '{c.Expected}'")
+                .ToList();
+        }
+
+        /// <summary>
         /// The failure for one saved revision as Azure DevOps stored it, or null when every value it holds is the source's
         /// or cannot be proven otherwise. Only this server read fails a work item; the object model's copy after a save
         /// can read a stored value as empty (#3403).

@@ -75,6 +75,25 @@ namespace MigrationTools.Tests.Processors
         }
 
         [TestMethod, TestCategory("L0")]
+        public void CopyDifferenceAlone_DoesNotFail_ServerDifferenceDoes()
+        {
+            // The object model's copy after the save reads ResolvedDate as empty in Committed.
+            var copy = StateStampedFields.CopyDifferences(new (string, object, object, IdentityMatch)[]
+            {
+                ("Microsoft.VSTS.Common.ResolvedDate", "2026-12-07T10:00:00Z", null, IdentityMatch.Different),
+            });
+            Assert.AreEqual(1, copy.Count, "the copy's difference is reported for the log");
+
+            // Azure DevOps stored the value: no failure.
+            Assert.IsNull(StateStampedFields.NotStoredMessage(3, 2, StateStampedSave.Replay, "Bug", "Committed", "p",
+                new (string, object, object, IdentityMatch)[] { ("Microsoft.VSTS.Common.ResolvedDate", "2026-12-07T10:00:00Z", "2026-12-07T10:00:00Z", IdentityMatch.Same) }));
+
+            // Azure DevOps did not store it: the work item fails.
+            Assert.IsNotNull(StateStampedFields.NotStoredMessage(3, 2, StateStampedSave.Replay, "Bug", "Committed", "p",
+                new (string, object, object, IdentityMatch)[] { ("Microsoft.VSTS.Common.ResolvedDate", "2026-12-07T10:00:00Z", null, IdentityMatch.Different) }));
+        }
+
+        [TestMethod, TestCategory("L0")]
         public void NotStoredMessage_ServerLacksAValue_NamesTheSaveTypeStateAndProcess()
         {
             var message = StateStampedFields.NotStoredMessage(3, 2, StateStampedSave.Replay, "Bug", "Committed", "'Scrum' (system)",

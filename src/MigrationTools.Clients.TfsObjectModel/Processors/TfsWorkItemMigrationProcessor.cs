@@ -2021,9 +2021,7 @@ namespace MigrationTools.Processors
                 Log.LogWarning("Target revision {Revision}: could not confirm that {Field} saved as '{Saved}' is the account '{Expected}', because the account behind the display name could not be read or the name is shared.",
                     revision, e.Field, savedValue(e.Field), e.Expected);
             }
-            var wrong = results.Where(r => r.Match == IdentityMatch.Different)
-                .Select(r => $"{r.e.Field} reads '{savedValue(r.e.Field)}' but the source is '{r.e.Expected}'")
-                .ToList();
+            var wrong = StateStampedFields.CopyDifferences(results.Select(r => (r.e.Field, r.e.Expected, savedValue(r.e.Field), r.Match)));
             if (wrong.Count > 0)
             {
                 // The object model's copy can read a value as empty in some states although Azure DevOps stored it
@@ -2034,10 +2032,10 @@ namespace MigrationTools.Processors
             return new StampedSave(revision, save, savedItem.Type.Name, savedItem.State, expected);
         }
 
-        /// <summary>A saved target revision: the save that made it, the target's type and state then, and the state-stamped values it must hold.</summary>
         /// <summary>Saves of the current work item not yet checked in Azure DevOps; kept across a retry (#3403).</summary>
         private readonly List<StampedSave> _pendingStamps = new List<StampedSave>();
 
+        /// <summary>A saved target revision: the save that made it, the target's type and state then, and the state-stamped values it must hold.</summary>
         private sealed class StampedSave
         {
             public StampedSave(int targetRevision, StateStampedSave save, string targetType, string targetState, List<(string Field, object Expected, bool IsIdentity)> expected)
