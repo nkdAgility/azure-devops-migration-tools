@@ -13,6 +13,23 @@ trap { [Console]::Error.WriteLine("guard: error ($_); blocking."); exit 2 }
 $inputs = $call.tool_input
 $text = @($inputs.command, $inputs.file_path, $inputs.path) -join ' '
 
+# An archive of a session goes through only once archive-check.ps1 has cleared that session in the last 15 minutes:
+# its item finished or handed back, and nothing on a branch, pull request or worktree that is not on main
+# (the operator, 2026-12-07: never archive while work is outstanding; nkda-speckit #178).
+if ("$($call.tool_name)" -match 'archive_session$') {
+    $sid = "$($inputs.session_id)"
+    $base = if ($call.cwd) { "$($call.cwd)" } else { (Get-Location).Path }
+    $common = git -C $base rev-parse --git-common-dir 2>$null
+    $main = if ($LASTEXITCODE -eq 0 -and $common) { Split-Path ([IO.Path]::GetFullPath($(if ([IO.Path]::IsPathRooted($common)) { $common } else { Join-Path $base $common }))) -Parent } else { $base }
+    $ok = Join-Path $main ".specify/manager/archive-ok/$sid.json"
+    $fresh = $sid -match '^[\w-]+$' -and (Test-Path $ok) -and ((Get-Date) - (Get-Item $ok).LastWriteTime).TotalMinutes -le 15
+    if (-not $fresh) {
+        [Console]::Error.WriteLine("guard: archiving session '$sid' is refused: archive-check.ps1 -Id <item> -Session $sid has not cleared it in the last 15 minutes. A session whose item is open or that holds work not on main is never archived, and never offered for archive.")
+        exit 2
+    }
+    Remove-Item $ok -Force
+}
+
 # Each command in a chain is checked on its own; git global options (git -C dir push) may come before push.
 # A push to main is refused unless the repo's .specify/memory/workflow.json sets directToMain, for example
 #   "directToMain": { "allowed": true, "never": ["specs/**"], "kinds": [

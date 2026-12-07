@@ -486,6 +486,49 @@ function Get-DuplicateCandidates([object[]]$Items, [string]$Title, [double]$Thre
     })
 }
 
+# The work an item still holds that is not on main, read from git and GitHub, never from a session's account of it:
+# a pushed topic/<id> branch with commits not on origin/main, an open pull request for the item, and in its worktree
+# uncommitted changes or commits not pushed. Returns one line per thing found; none means nothing is outstanding.
+# An archive or a hand-back is refused while anything is outstanding (the operator, 2026-12-07, nkda-speckit #178).
+function Get-ItemOutstandingWork([string]$Root = '.', $Id, [object[]]$Pulls, [string]$Worktree) {
+    $found = [Collections.Generic.List[string]]::new()
+    git -C $Root fetch -q origin main 2>$null
+    if ($LASTEXITCODE -ne 0) { $found.Add('could not fetch origin/main to compare against'); return @($found) }
+    $heads = @(git -C $Root ls-remote --heads origin "refs/heads/topic/$Id" "refs/heads/topic/$Id-*" 2>$null | ForEach-Object { ($_ -split '\s+')[1] -replace '^refs/heads/', '' } | Where-Object { $_ })
+    foreach ($h in $heads) {
+        git -C $Root fetch -q origin "+refs/heads/${h}:refs/remotes/origin/$h" 2>$null
+        $n = git -C $Root rev-list --count "origin/main..origin/$h" 2>$null
+        if ($LASTEXITCODE -ne 0) { $found.Add("branch $h could not be compared with main") }
+        elseif ([int]$n -gt 0) { $found.Add("branch $h has $n commit(s) not on main") }
+    }
+    if ($null -eq $Pulls) {
+        Push-Location $Root
+        try { $Pulls = @(gh api -X GET 'repos/{owner}/{repo}/pulls' -f state=open -f per_page=100 2>$null | ConvertFrom-Json) } finally { Pop-Location }
+        if ($LASTEXITCODE -ne 0) { $found.Add('could not list the open pull requests'); return @($found) }
+    }
+    foreach ($p in @($Pulls | Where-Object { $_ -and ("$($_.head.ref)" -match "^topic/$Id(-|$)" -or "$($_.body)" -match "(?i)\b(close[sd]?|fix(e[sd])?|resolve[sd]?|refs?)\s*:?\s+#$Id\b") })) {
+        $found.Add("pull request #$($p.number) ($($p.head.ref)) is open")
+    }
+    if ($Worktree -and (Test-Path $Worktree)) {
+        if (git -C $Worktree status --porcelain 2>$null) { $found.Add("worktree $Worktree has uncommitted changes") }
+        $up = git -C $Worktree rev-parse --abbrev-ref --symbolic-full-name '@{u}' 2>$null
+        $base = if ($LASTEXITCODE -eq 0 -and $up) { $up } else { 'origin/main' }
+        $n = git -C $Worktree rev-list --count "$base..HEAD" 2>$null
+        if ($LASTEXITCODE -eq 0 -and [int]$n -gt 0) { $found.Add("worktree $Worktree has $n commit(s) not on $base") }
+    }
+    @($found)
+}
+
+# The state where building starts: Building, or the first In Progress state after Specified if a repo names it otherwise.
+function Get-BuildState($Config) {
+    if (@($Config.order) -contains 'Building') { return 'Building' }
+    @($Config.states | Where-Object { $_.category -eq 'In Progress' } | ForEach-Object { $_.name }) | Select-Object -Last 1
+}
+function Test-BeforeBuilding($Config, [string]$State) {
+    $o = @($Config.order); $i = Get-StateIndex $o $State; $b = Get-StateIndex $o (Get-BuildState $Config)
+    $i -ge 0 -and $b -ge 0 -and $i -lt $b
+}
+
 function Get-TopicBranch([string]$Root = '.', $Id) {
     # The item's branch on the remote: topic/<item folder> (topic/<id>-<short name>). Once the folder is removed
     # (before the pull request is marked ready), the topic/<id>-* branch already pushed, else topic/<id>.
@@ -1002,8 +1045,15 @@ function Get-ShiftKey($Config, [string]$From, [string]$To) {
 
 function Test-Move {
     # Returns @{ ok; shift; failures; skipped } without changing anything.
-    param($Config, $Item, [Parameter(Mandatory)][string]$To, $Adapter, [string]$Root = '.', [object[]]$AllItems, [switch]$SkipScripts, [string]$Reason)
+    param($Config, $Item, [Parameter(Mandatory)][string]$To, $Adapter, [string]$Root = '.', [object[]]$AllItems, [switch]$SkipScripts, [string]$Reason, [switch]$HandBack)
     $from = $Item.state
+    # A hand-back (handback.ps1) returns an item that has not started building to the entry state. handback.ps1 has
+    # already checked that no work is outstanding, so the move has no policy of its own.
+    if ($HandBack) {
+        $ok = $To -eq (Get-EntryState $Config) -and $from -ne $To -and (Test-BeforeBuilding $Config $from)
+        $f = @(if (-not $ok) { "only an item before $(Get-BuildState $Config) can be handed back, to $(Get-EntryState $Config) (it is in $from)" })
+        return @{ ok = $ok; shift = @{ name = 'HandBack'; checks = @() }; failures = $f; skipped = @() }
+    }
     $failures = [Collections.Generic.List[string]]::new()
     $skipped = [Collections.Generic.List[string]]::new()
     $fromDef = Get-StateDef $Config $from
@@ -1059,7 +1109,7 @@ function Test-Move {
 function Move-WorkItem {
     # The only way an item's state changes. Checks the policy, then sets the state and records the move and its reason.
     param($Config, [Parameter(Mandatory)]$Id, [Parameter(Mandatory)][string]$To, [Parameter(Mandatory)][string]$Reason,
-          $Adapter, [string]$Root = '.', [switch]$WhatIf, [switch]$RunScripts)
+          $Adapter, [string]$Root = '.', [switch]$WhatIf, [switch]$RunScripts, [switch]$HandBack)
     if (-not $Adapter) { $Adapter = Get-BoardAdapter $Config $Root }
     $item = & $Adapter.GetItem $Id
     if (-not $item) { throw "Item $Id not found." }
@@ -1075,7 +1125,7 @@ function Move-WorkItem {
     # A -WhatIf only asks whether the item could move: it never starts the policy's scripts (done-checks.ps1 is a full
     # live proof). -RunScripts runs them anyway, for a caller whose answer depends on them (pr-ready.ps1).
     $skip = $WhatIf -and -not $RunScripts
-    $t = Test-Move -Config $Config -Item $item -To $To -Adapter $Adapter -Root $Root -AllItems $all -Reason $Reason -SkipScripts:$skip
+    $t = Test-Move -Config $Config -Item $item -To $To -Adapter $Adapter -Root $Root -AllItems $all -Reason $Reason -SkipScripts:$skip -HandBack:$HandBack
     if ($t.failures.Count -or (-not $skip -and -not $t.ok)) { return @{ ok = $false; moved = $false; from = $item.state; to = $To; failures = $t.failures } }
     if ($WhatIf) { return @{ ok = $true; moved = $false; from = $item.state; to = $To; shift = $t.shift.name; skipped = $t.skipped } }
 
@@ -1396,6 +1446,6 @@ function Test-IsFixedApprovalPhrase([string]$Words) {
     $w -match '^(?:(?:yes|ok|okay|sure)\s)?(?:yes|y|ok|okay|sure|lgtm|go|go ahead|proceed|continue|confirm(?:ed)?|approve[ds]?|accept(?:ed)?|agree[ds]?)(?:\s(?:it|this|that|all|now|the\s)?\s?(?:revised\s)?(?:spec|plan|package|work package|wp|changes?)?(?:\s?as written|\sas is|\sand build)?)?$'
 }
 
-Export-ModuleMember -Function Test-IsFixedApprovalPhrase, Get-WorkerPrefix, Get-RouteMismatch, Get-OtherItemPrs, Get-TitleWords, Get-DuplicateCandidates, Test-IsSyncedPath, Get-SyncedChangeRefusal, New-ManagerDir, Set-StoredApproval, Get-StoredConfidence, Set-StoredConfidence, Get-BuildCommands, Get-EvidenceItem, Get-TopicBranch, Get-SupportedState, Get-AdoptionPlan, Format-AdoptionPlan, Invoke-AdoptionApply, Test-IsParent, Get-ItemOrder, Get-WorkflowConfig, Get-WorkflowConfigProblem, Get-OperatorOnlyMatch, Get-StateIndex, Get-PullOrder, Test-IsExpedited, Get-AssumptionProblem, Get-SharedDriftAt, Get-SliceLayers, Get-SliceProblem, Get-CategoryState, Get-EntryState, Test-StateFlag, Test-IsFinished, Get-StateDef, New-FileBoardAdapter, New-GitHubBoardAdapter, Get-BoardAdapter,
+Export-ModuleMember -Function Get-ItemOutstandingWork, Get-BuildState, Test-BeforeBuilding, Test-IsFixedApprovalPhrase, Get-WorkerPrefix, Get-RouteMismatch, Get-OtherItemPrs, Get-TitleWords, Get-DuplicateCandidates, Test-IsSyncedPath, Get-SyncedChangeRefusal, New-ManagerDir, Set-StoredApproval, Get-StoredConfidence, Set-StoredConfidence, Get-BuildCommands, Get-EvidenceItem, Get-TopicBranch, Get-SupportedState, Get-AdoptionPlan, Format-AdoptionPlan, Invoke-AdoptionApply, Test-IsParent, Get-ItemOrder, Get-WorkflowConfig, Get-WorkflowConfigProblem, Get-OperatorOnlyMatch, Get-StateIndex, Get-PullOrder, Test-IsExpedited, Get-AssumptionProblem, Get-SharedDriftAt, Get-SliceLayers, Get-SliceProblem, Get-CategoryState, Get-EntryState, Test-StateFlag, Test-IsFinished, Get-StateDef, New-FileBoardAdapter, New-GitHubBoardAdapter, Get-BoardAdapter,
     Get-ItemEvidence, Get-Section, Get-ItemMoves, Get-StateSince, Test-Check, Test-Move, Move-WorkItem, Invoke-WorkflowManager, Format-AttentionList, Get-OpenQuestions, Sync-ItemWatch,
     Get-SpecAgreed, Get-SpecApprovalProblem, Get-SpecApproval, Get-StoredSpec, Set-StoredSpecPresented, Set-StoredSpecApproval, Add-StoredSpecFix, Get-CurrentItemId, Get-StoredApproval,Resolve-SpecPath, Get-SharedSource, Get-RetroNote, Get-TextHash, Test-TextHash, Get-ItemFolder, Get-ItemRecordPath, New-ItemFolder, Get-ItemDocsMode, Get-ArtifactName, Get-ItemArtifacts, Get-ItemArtifactText, Get-ItemArtifactVersions, Get-ItemDocFiles, Publish-ItemDocs, Get-ItemDocsDrift, Restore-ItemDocs, Get-ItemDocsRepoArgs, Get-LastActivity, Get-StoredWkr, Get-ItemRoot, Get-StoredWorktree, Set-StoredWorktree, Get-FrontMatter, Get-SkillText, Get-SkillCopies, Resolve-SkillsFolder, Get-SharedDrift
