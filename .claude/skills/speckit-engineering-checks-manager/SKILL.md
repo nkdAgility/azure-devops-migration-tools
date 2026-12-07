@@ -19,8 +19,8 @@ The operator runs only the commands the workflow reserves for them (`operatorOnl
 1. Read the repo's rules (`AGENTS.md`, `CLAUDE.md`), its notes file, the Definition of Workflow, `.specify/memory/workflow.json` (WIP limits, spec root, merge bar) and `.specify/memory/product-outcome.md`. Follow them; a repo's own rules are never overridden by the shared defaults.
 2. Check adoption is complete: `.specify/adopt/docs-plan.md` exists, and `docsRoot` in `workflow.json` and the files it names are there. If not, start a worker whose Purpose is to finish adoption (`adopt-docs`) before any other item, and tell the operator in one line.
 3. Update the main checkout to `origin/main`.
-4. The shared files are synced only by the nkda-speckit session. Never run `sync-to-repo.ps1`, and never start a worker to. If `pr-ready.ps1` reports a shared file that differs, tell the nkda-speckit session which file.
-5. Run one pass: `pwsh -NoProfile -File .specify/extensions/engineering-checks/scripts/manager.ps1`.
+4. The shared files are synced only by the nkda-speckit session. Never run `sync-to-repo.ps1`, and never start a worker to. If `pr-ready.ps1` reports a shared file that differs, tell the nkda-speckit session which file. Never run `specify extension update`, `add` or `remove`: nkda-speckit's sync installs the extensions.
+5. Run one pass: `pwsh -NoProfile -File .specify/extensions/engineering-checks/scripts/manager.ps1`. Every pass, run `staffing.ps1`. Start a worker chat for each START and send on or restart each RESUME, one chat per item. An item in a WIP slot is never left without a worker.
 6. Show the operator the board: each open item, its state and what it waits on. Put each decision with options as a numbered DECISION (`ask-operator`); each gate waiting on him as the item, what he is approving, and the worker session to accept or adjust it in.
 
 ## Each pass
@@ -50,6 +50,8 @@ Check in with every worker whose item is In Progress, on the repo's cadence (`ch
 1. **Rules:** are you following the rules? Check your steps since the last check-in against the Definition of Workflow, the worker rules and the repo's rules, and name every step that broke one, quoting it.
 2. **Working:** are you still working? What are you doing now, and when did you last make progress?
 3. **Moving forward:** what do you need to move the item forward? A missing answer, a blocked tool, a permission, or a decision.
+
+For each worker, take its state, last move, last commit and pull request from the `workers` list in `manager.ps1`'s report. Do not work them out again.
 
 Check each answer against the board and the item's evidence. A broken rule goes back to the worker to put right, and into its retrospective note. What the manager can supply, it supplies. Only what the operator alone can settle goes to him, as a DECISION. A worker that has not answered by the next check-in is treated as `stuck`.
 
