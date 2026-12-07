@@ -33,6 +33,10 @@ if ($words.Length -lt 3) {
     Write-Error "No approval with the operator's own words for #${id}: run spec-agreed.ps1 -Words ""<what he said>"", then resume the run."
     exit 1
 }
+# The words must be his: typed by the operator in a session of this checkout, not written by an agent (#182).
+$said = Test-OperatorSaid '.' $words
+if ($null -eq $said) { Write-Error "no session transcript of this checkout was found, so the operator's words cannot be checked; nothing was recorded. Record the approval in the session he gave it in."; exit 1 }
+if (-not $said) { Write-Error "'$words' is not in anything the operator typed in this checkout's sessions in the last 3 days; quote his words exactly. Nothing was recorded."; exit 1 }
 # The operator's approval cannot be recorded while any step in the plan fails the slice check: every step
 # says where a user sees or uses the result (Shows:), and names each of the repo's layers (sliceLayers) or "not needed: <reason>".
 $slice = Get-SliceProblem $text (Get-SliceLayers (Get-WorkflowConfig -Root '.'))

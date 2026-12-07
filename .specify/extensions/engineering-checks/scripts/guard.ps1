@@ -295,6 +295,14 @@ function Get-ShellWriteTargets([string]$Command) {
     }
     , $x
 }
+# The control files are written only by their scripts (move-state, record-approval, the nkda-speckit sync), never by
+# hand: the workflow's definition, the board's own records, and the agent's permissions (settings.json in the agent's
+# dot folder at the repo root) (#182). A change the operator approved goes to the operator to make, or through the sync.
+$controlFiles = '(^|[\\/])(\.specify[\\/]memory[\\/]workflow\.json|\.specify[\\/]manager[\\/]board-state\.json|\.[A-Za-z]+[\\/]settings(\.local)?\.json)$'
+$hand = if ($call.tool_name -match '^(Write|Edit|MultiEdit|NotebookEdit)$') { @("$($inputs.file_path)$($inputs.notebook_path)") } elseif ($call.tool_name -match '^(Bash|PowerShell)$') { @(Get-ShellWriteTargets "$($inputs.command)") } else { @() }
+$hit = @($hand | Where-Object { "$_" -replace '\\', '/' -match $controlFiles -and "$_" -notmatch '[\\/]\.vscode[\\/]' }) | Select-Object -First 1
+if ($hit) { [Console]::Error.WriteLine("guard: $hit is a control file, written only by its own script (move-state.ps1, record-approval.ps1, the nkda-speckit sync). Give the operator the change to make."); exit 2 }
+
 # Draft until ready: a pull request is marked ready only through pr-ready.ps1, is always opened as a draft,
 # and is marked draft before any edit on its branch. This runs before the scope check below, so an edit that is
 # then approved outside the paths never lands while the pull request is ready.

@@ -24,6 +24,27 @@ $report['archive'] = @(& (Get-Module Workflow) {
         if (-not @(Get-ItemOutstandingWork -Root $Root -Id $i.id -Worktree (Get-StoredWorktree $i.id)).Count) { @{ id = $i.id; wkr = "$w"; state = $i.state } }
     }
 } $cfg $ad $Root)
+# workers: the facts a check-in asks for, read from git, GitHub and board state rather than judged each pass (#184):
+# each worker's item and state, its last move and when, its branch's last commit and when, and its pull request.
+$report['workers'] = @(& (Get-Module Workflow) {
+    param($cfg, $ad, $Root)
+    $script:StoreRoot = $Root
+    $bs = Read-BoardState
+    Push-Location $Root
+    try { $prs = @(gh api -X GET 'repos/{owner}/{repo}/pulls' -f state=open -f per_page=100 2>$null | ConvertFrom-Json) } finally { Pop-Location }
+    git -C $Root fetch -q origin '+refs/heads/topic/*:refs/remotes/origin/topic/*' 2>$null
+    foreach ($i in @(& $ad.GetItems)) {
+        $k = "$($i.id)"; if (-not $bs.ContainsKey($k) -or -not $bs[$k]['wkr']) { continue }
+        $mv = @($bs[$k]['moves']) | Where-Object { $_ } | Select-Object -Last 1
+        $br = @(git -C $Root for-each-ref --format='%(refname:short)' "refs/remotes/origin/topic/$k" "refs/remotes/origin/topic/$k-*" 2>$null) | Select-Object -First 1
+        $last = if ($br) { git -C $Root log -1 --format='%cI %s' $br 2>$null } else { $null }
+        $pr = @($prs | Where-Object { "$($_.head.ref)" -match "^topic/$k(-|$)" }) | Select-Object -First 1
+        [ordered]@{ id = $i.id; wkr = "$($bs[$k]['wkr'])"; state = $i.state
+            lastMove = if ($mv) { "$($mv['from']) -> $($mv['to']) at $($mv['at'])" } else { $null }
+            branch = if ($br) { "$br".Replace('origin/', '') } else { $null }; lastCommit = $last
+            pr = if ($pr) { "#$($pr.number)$(if ($pr.draft) { ' draft' })" } else { $null } }
+    }
+} $cfg $ad $Root)
 Format-AttentionList $report | Set-Content (Join-Path $dir 'attention.md') -Encoding utf8
 $report | ConvertTo-Json -Depth 6
 exit 0
