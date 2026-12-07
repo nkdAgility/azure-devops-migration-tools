@@ -14,6 +14,8 @@
     "categoryStatus": {
       "Proposed": "Backlog",
       "Approved": "Todo",
+      "Refining": "Todo",
+      "Refined": "Todo",
       "In Progress": "In progress",
       "In review": "In review",
       "Completed": "Done",
@@ -488,7 +490,9 @@
     "Validating",
     "Closed"
   ],
-  "backMoves": [],
+  "backMoves": [
+    { "from": "Refining", "to": "Approved" }
+  ],
   "parentOrder": [
     "Proposed",
     "Approved",
