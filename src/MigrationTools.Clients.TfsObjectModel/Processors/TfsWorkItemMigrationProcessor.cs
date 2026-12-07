@@ -1850,10 +1850,6 @@ namespace MigrationTools.Processors
         }
 
         /// <summary>
-        /// Checks the saved revision kept every state-stamped value (#3270). A mismatch means the service stamped its own
-        /// value; the work item fails with the field, the expected and the saved value, rather than carrying on.
-        /// </summary>
-        /// <summary>
         /// The State the configured field maps give source revision <paramref name="sr"/>, as replay wrote it (#3404).
         /// The maps run on an unsaved copy of the target that is never saved, with the review log muted; the source
         /// revision is read again from the server, as replay reads it.
