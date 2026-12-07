@@ -28,6 +28,13 @@ ClosedDate/By, ResolvedDate/By, ActivatedDate/By and StateChangeDate (`StateStam
     revision before it by the same author; #3326), is history only. A warning lists it, and if it is in the latest
     revision the current values are set to the source's in a repair. Saved revisions cannot be changed.
   - Any other difference, or a State that differs, fails the work item with the revision, the field and both values.
+- **A save that does not keep them** fails the work item. The failure names the save (the replay of a source
+  revision, the work item type change, or a re-run's correction of the current values), the target's type and state,
+  and the target process with its kind (inherited, system or XML), read once per run; when the process cannot be
+  read it says `unknown` (`StateStampedFields.NotSavedMessage`, #3403).
+- **A type change** expects the state-stamped fields of the type the work item becomes, not the type it was
+  (`StateStampedFields.FieldsOnType`): a field the new type lacks is not expected, and one only the new type has is.
+  A field the new type has that reads back empty still fails (#3403).
 
 ## Git links left on the source
 

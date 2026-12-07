@@ -1000,7 +1000,7 @@ namespace MigrationTools.Processors
                             if (stampCorrection != null)
                             {
                                 var corrected = targetWorkItem.ToWorkItem();
-                                VerifyStateStampedFieldsSaved(corrected.Rev, f => corrected.Fields[f].Value, stampCorrection);
+                                VerifyStateStampedFieldsSaved(corrected.Rev, StateStampedSave.Correction, corrected, f => corrected.Fields[f].Value, stampCorrection);
                                 VerifyStateStampedValuesStored(targetWorkItem, new List<(int, int, List<(string Field, object Expected, bool IsIdentity)>)> { (corrected.Rev, sourceWorkItem.Rev, stampCorrection) });
                                 Log.LogInformation("Target work item {TargetId}: state-stamped values saved as the source values.", corrected.Id);
                             }
@@ -1455,7 +1455,9 @@ namespace MigrationTools.Processors
                         }
                         );
                         // The type change commits the new state, so it must carry the source's state-stamped values too (#3270).
-                        var typeChangeStamps = GetStateStampedTargetValues(currentRevisionWorkItem.ToWorkItem(), targetWorkItem.ToWorkItem(), sourceStamps);
+                        // The fields of the type it becomes: the old type's would expect a field the new type cannot hold (#3403).
+                        var newType = targetWorkItem.ToWorkItem().Project.WorkItemTypes[destType];
+                        var typeChangeStamps = GetStateStampedTargetValues(currentRevisionWorkItem.ToWorkItem(), targetWorkItem.ToWorkItem(), sourceStamps, newType);
                         foreach (var (field, value, _) in typeChangeStamps)
                         {
                             patchDocument.Add(new JsonPatchOperation()
@@ -1472,7 +1474,7 @@ namespace MigrationTools.Processors
                         // REST qualifies every identity, the object model only display names that several accounts share.
                         var typeChanged = targetWorkItem.ToWorkItem();
                         var committed = typeChanged.Revisions[typeChanged.Revisions.Count - 1];
-                        VerifyStateStampedFieldsSaved(result.Rev ?? typeChanged.Rev,
+                        VerifyStateStampedFieldsSaved(result.Rev ?? typeChanged.Rev, StateStampedSave.TypeChange, typeChanged,
                             f => committed.Fields.Contains(f) ? committed.Fields[f].Value : null, typeChangeStamps);
                         savedStamps.Add((result.Rev ?? typeChanged.Rev, revision.Number, typeChangeStamps));
                     }
@@ -1547,7 +1549,7 @@ namespace MigrationTools.Processors
                         targetWorkItem.SaveToAzureDevOps();
                         var saved = targetWorkItem.ToWorkItem();
                         _reviewLog.SetCurrentItem(targetId: targetWorkItem.Id);
-                        VerifyStateStampedFieldsSaved(saved.Rev, f => saved.Fields[f].Value, stampedFields);
+                        VerifyStateStampedFieldsSaved(saved.Rev, StateStampedSave.Replay, saved, f => saved.Fields[f].Value, stampedFields);
                         savedStamps.Add((saved.Rev, revision.Number, stampedFields));
                         CommonTools.Attachment.CleanUpAfterSave();
                         if (CommonTools.WorkItemLink.HasDeferredLinks)
@@ -1741,28 +1743,30 @@ namespace MigrationTools.Processors
         /// The value each state-stamped field on the target must have after saving <paramref name="source"/>: the source
         /// value (By fields through the user mapping), or empty when the source has none. When the source work item type
         /// has no such field, a value a field map set in this revision is kept; otherwise the field must be empty, so the
-        /// service cannot leave its own stamp there unnoticed (#3270).
+        /// service cannot leave its own stamp there unnoticed (#3270). <paramref name="savedAs"/> is the type the target is
+        /// saved as when that is not its current type (a type change): the fields are that type's (#3403).
         /// </summary>
-        private List<(string Field, object Expected, bool IsIdentity)> GetStateStampedTargetValues(WorkItem source, WorkItem target, SourceStateStampedValues sourceValues)
+        private List<(string Field, object Expected, bool IsIdentity)> GetStateStampedTargetValues(WorkItem source, WorkItem target, SourceStateStampedValues sourceValues, WorkItemType savedAs = null)
         {
-            var targetFields = new List<string>();
-            var closedTarget = GetClosedDateField(target);
-            if (closedTarget != null) targetFields.Add(closedTarget);
-            targetFields.AddRange(StateStampedFields.Fields.Where(f => target.Fields.Contains(f)));
+            Func<string, bool> hasField = savedAs == null ? target.Fields.Contains : savedAs.FieldDefinitions.Contains;
+            var targetFields = StateStampedFields.FieldsOnType(hasField);
+            var closedTarget = StateStampedFields.ResolveClosedDateField(hasField(StateStampedFields.CommonClosedDate), hasField(StateStampedFields.SystemClosedDate));
 
             var values = new List<(string Field, object Expected, bool IsIdentity)>();
             foreach (var targetField in targetFields)
             {
-                var field = target.Fields[targetField];
-                var isIdentity = field.FieldDefinition.IsIdentity;
+                // A field only the new type has holds nothing yet, and no field map has set it.
+                var field = target.Fields.Contains(targetField) ? target.Fields[targetField] : null;
+                var isIdentity = field?.FieldDefinition.IsIdentity ?? savedAs.FieldDefinitions[targetField].IsIdentity;
+                var changedByUser = field != null && field.IsChangedByUser;
                 var sourceField = source.Fields.Contains(targetField) ? targetField
                     : targetField == closedTarget ? GetClosedDateField(source) : null;
                 object value;
                 if (sourceField == null)
                 {
-                    value = field.IsChangedByUser ? field.Value : null;
+                    value = changedByUser ? field.Value : null;
                     Log.LogDebug("State-stamped field {Field} is not on source type {SourceType}; the target keeps {Value} ({Origin}).",
-                        targetField, source.Type.Name, value, field.IsChangedByUser ? "set by a field map" : "empty");
+                        targetField, source.Type.Name, value, changedByUser ? "set by a field map" : "empty");
                 }
                 else
                 {
@@ -1849,10 +1853,6 @@ namespace MigrationTools.Processors
             return expected;
         }
 
-        /// <summary>
-        /// Checks the saved revision kept every state-stamped value (#3270). A mismatch means the service stamped its own
-        /// value; the work item fails with the field, the expected and the saved value, rather than carrying on.
-        /// </summary>
         /// <summary>
         /// On a rerun, compares every target revision with the source revision it replays (#3270): State, and every
         /// state-stamped date and By field (By through the user mapping). A target revision replays the source revision
@@ -1987,7 +1987,12 @@ namespace MigrationTools.Processors
         }
 
 
-        private void VerifyStateStampedFieldsSaved(int revision, Func<string, object> savedValue, List<(string Field, object Expected, bool IsIdentity)> expected)
+        /// <summary>
+        /// Checks the saved revision kept every state-stamped value (#3270). A mismatch means the service stamped its own
+        /// value or dropped the one sent; the work item fails with the field, the expected and the saved value, the save,
+        /// and the target's type, state and process (#3403), rather than carrying on.
+        /// </summary>
+        private void VerifyStateStampedFieldsSaved(int revision, StateStampedSave save, WorkItem savedItem, Func<string, object> savedValue, List<(string Field, object Expected, bool IsIdentity)> expected)
         {
             IdentityMatch Compare((string Field, object Expected, bool IsIdentity) e) => e.IsIdentity
                 ? StateStampedFields.CompareIdentity(e.Expected, savedValue(e.Field), TargetAccountsNamed)
@@ -2003,7 +2008,46 @@ namespace MigrationTools.Processors
                 .ToList();
             if (wrong.Count > 0)
             {
-                throw new InvalidOperationException($"target revision {revision} was not saved with the source's state-stamped values: {string.Join("; ", wrong)}.");
+                throw new InvalidOperationException(StateStampedFields.NotSavedMessage(revision, save, savedItem.Type.Name, savedItem.State, TargetProcess, wrong));
+            }
+        }
+
+        private string _targetProcess;
+        private bool _targetProcessRead;
+
+        /// <summary>
+        /// The target project's process, as '<c>Name</c> (<c>inherited</c>|<c>system</c>|<c>XML</c>)', for the state-stamped
+        /// failure (#3403). Read once per run, only when a failure needs it; null when it cannot be read, so the failure
+        /// says 'unknown' and its own reason stands.
+        /// </summary>
+        private string TargetProcess
+        {
+            get
+            {
+                if (_targetProcessRead) return _targetProcess;
+                _targetProcessRead = true;
+                try
+                {
+                    var connection = new VssConnection(Target.Options.Collection, Target.Options.Authentication.CreateRestCredentials());
+                    var projects = connection.GetClient<Microsoft.TeamFoundation.Core.WebApi.ProjectHttpClient>();
+                    var project = projects.GetProject(Target.Options.Project).Result;
+                    var processIdValue = projects.GetProjectPropertiesAsync(project.Id, new[] { "System.ProcessTemplateType" }).Result.FirstOrDefault()?.Value?.ToString();
+                    if (!Guid.TryParse(processIdValue, out var processId)) return null;
+                    var process = connection.GetClient<Microsoft.TeamFoundation.WorkItemTracking.Process.WebApi.WorkItemTrackingProcessHttpClient>()
+                        .GetProcessByItsIdAsync(processId).Result;
+                    var kind = process.CustomizationType switch
+                    {
+                        Microsoft.TeamFoundation.WorkItemTracking.Process.WebApi.Models.CustomizationType.Inherited => "inherited",
+                        Microsoft.TeamFoundation.WorkItemTracking.Process.WebApi.Models.CustomizationType.System => "system",
+                        _ => "XML",
+                    };
+                    _targetProcess = $"'{process.Name}' ({kind})";
+                }
+                catch (Exception ex)
+                {
+                    Log.LogDebug(ex, "Could not read the target process for the state-stamped failure; it is reported as unknown.");
+                }
+                return _targetProcess;
             }
         }
 
