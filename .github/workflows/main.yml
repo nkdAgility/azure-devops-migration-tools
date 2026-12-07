@@ -355,8 +355,8 @@ jobs:
     name: "Build, Test, Sonar Cloud Analysis, & Package"
     runs-on: windows-latest
     needs: Setup
-    # Build app only when src has changed
-    if: ${{ success() && (needs.Setup.outputs.HasChanged_src == 'true'  || needs.Setup.outputs.HasChanged_automation == 'true') }}
+    # A release always builds what it releases, so a forced release builds even when the path filters see no change.
+    if: ${{ success() && (needs.Setup.outputs.HasChanged_src == 'true'  || needs.Setup.outputs.HasChanged_automation == 'true' || needs.Setup.outputs.nkdAgility_RunRelease == 'true') }}
 
     env:
       solution: "**/*.sln"
@@ -671,7 +671,8 @@ jobs:
     # Deploy docs only when the build succeeded, and on release runs only after GitHubRelease succeeded.
     # Never on failure or cancellation, never for merge queue validation runs.
     # A skipped build is accepted only because the build job skips when nothing under src or automation
-    # changed (docs-only changes). Any change to the build job's condition must revisit this job.
+    # changed and the run is not a release (docs-only changes). Any change to the build job's condition must
+    # revisit this job.
     # Only a RunRelease of 'false' means "not a release"; any other value needs GitHubRelease to succeed.
     if: >-
       ${{ !cancelled()
