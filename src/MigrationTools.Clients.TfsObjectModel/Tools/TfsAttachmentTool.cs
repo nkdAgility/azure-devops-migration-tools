@@ -2,7 +2,6 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
-using System.Text.RegularExpressions;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
@@ -174,31 +173,15 @@ namespace MigrationTools.Tools
 
         private void ImportAttachment(WorkItem targetWorkItem, Attachment wia, string filepath)
         {
-            const int MaxCommentLength = 255;
-
             var filename = Path.GetFileName(filepath);
             FileInfo fi = new FileInfo(filepath);
             if (Options.MaxAttachmentSize > fi.Length)
             {
-                string originalId = RevisionArtifactDiff.AttachmentOriginalIdMarker(wia.Id);
                 var attachment = FindExistingAttachment(targetWorkItem, wia);
                 if (attachment == null)
                 {
                     Attachment a = new Attachment(filepath);
-                    a.Comment = originalId;
-                    if (wia.Comment != "")
-                    {
-                        string originalComment = wia.Comment;
-                        string regexPatternOriginalId = @"(\[originalId:\d+\])";
-                        MatchCollection matches = Regex.Matches(originalComment, regexPatternOriginalId);
-                        foreach (Match match in matches)
-                        {
-                            originalComment = originalComment.Replace(match.Value, "");
-                        }
-                        originalComment = originalComment.Trim();
-                        string newComment = originalComment + " " + originalId;
-                        a.Comment = newComment.Length > MaxCommentLength ? originalComment : newComment;
-                    }
+                    a.Comment = AttachmentDiff.StoredComment(wia.Comment, wia.Id);
                     targetWorkItem.Attachments.Add(a);
                 }
                 else
@@ -218,16 +201,8 @@ namespace MigrationTools.Tools
 
         private static Attachment FindExistingAttachment(WorkItem targetWorkItem, Attachment wia)
         {
-            string originalId = RevisionArtifactDiff.AttachmentOriginalIdMarker(wia.Id);
-            var attachments = targetWorkItem.Attachments.Cast<Attachment>();
-            var attachment = attachments.Where(a => a.Name == wia.Name && a.Length == wia.Length && a.Comment.Contains(originalId)).FirstOrDefault();
-            if (attachment is null)
-            {
-                attachment = attachments.Where(a => a.Name.Equals(wia.Name, StringComparison.OrdinalIgnoreCase)
-                    && a.Comment.Equals(wia.Comment, StringComparison.OrdinalIgnoreCase))
-                    .FirstOrDefault();
-            }
-            return attachment;
+            return targetWorkItem.Attachments.Cast<Attachment>()
+                .FirstOrDefault(a => AttachmentDiff.IsSameFile(wia.Id, wia.Name, wia.Comment, a.Name, a.Comment));
         }
 
         /// <summary>
@@ -297,7 +272,7 @@ namespace MigrationTools.Tools
 
         public string GetSafeFilename(string filename)
         {
-            return string.Join("_", filename.Split(Path.GetInvalidFileNameChars()));
+            return AttachmentDiff.SafeFileName(filename);
         }
 
         private void SetupWorkItemServer(TfsProcessor processer)
