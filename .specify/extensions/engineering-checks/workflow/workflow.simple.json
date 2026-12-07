@@ -1,0 +1,116 @@
+{
+  "$comment": "The simple workflow (drafts/simple-policies.md revision 2): one policy per state change, each checked here. A repo selects it with \"workflow\": \"simple\" in its .specify/memory/workflow.json; that file's other keys (board, buildCommands, minConfidence, autoApprove, sharedCommit) are kept, and the states, order and policies come from this file.",
+  "workflow": "simple",
+  "docsRoot": "docs",
+  "validatingBeforeMerge": false,
+  "checkInMinutes": 30,
+  "autoApprove": [],
+  "minConfidence": 85,
+  "reasonIsEvidence": true,
+  "slotOnStart": true,
+  "board": {
+    "adapter": "github",
+    "stateField": "NKDA-STATE",
+    "categoryStatus": { "Proposed": "Backlog", "Approved": "Todo", "In Progress": "In progress", "Completed": "Done", "Removed": "Not planned" },
+    "statusNames": { "Closed": "Done", "Removed": "Not planned" },
+    "moveComments": false
+  },
+  "categories": [ "Proposed", "In Progress", "Completed", "Removed" ],
+  "states": [
+    { "name": "Proposed", "category": "Proposed", "kind": "wait-martin", "wipLimit": null, "stuckAfterMinutes": null },
+    { "name": "Approved", "category": "Proposed", "kind": "wait", "wipLimit": null, "stuckAfterMinutes": null },
+    { "name": "Specifying", "category": "In Progress", "kind": "work", "wipLimit": 2, "stuckAfterMinutes": 240 },
+    { "name": "Specified", "category": "In Progress", "kind": "wait-martin", "wipLimit": null, "stuckAfterMinutes": null },
+    { "name": "Building", "editsCode": true, "category": "In Progress", "kind": "work", "wipLimit": 2, "stuckAfterMinutes": 480 },
+    { "name": "Validating", "editsCode": true, "category": "In Progress", "kind": "work", "wipLimit": 2, "stuckAfterMinutes": 240 },
+    { "name": "Accepting", "category": "In Progress", "kind": "wait-martin", "wipLimit": null, "stuckAfterMinutes": null },
+    { "name": "Closed", "category": "Completed", "kind": "end", "wipLimit": null, "stuckAfterMinutes": null },
+    { "name": "Removed", "category": "Removed", "kind": "end", "wipLimit": null, "stuckAfterMinutes": null }
+  ],
+  "orderAfterMerge": [ "Proposed", "Approved", "Specifying", "Specified", "Building", "Validating", "Accepting", "Closed" ],
+  "parentOrder": [ "Proposed", "Approved", "Specifying", "Specified", "Building", "Closed" ],
+  "childSkips": [ "Specifying", "Specified" ],
+  "typeSkips": {
+    "Bug": [ "Specifying", "Specified" ],
+    "Feedback": [ "Specifying", "Specified", "Building", "Validating", "Accepting" ]
+  },
+  "backMoves": [],
+  "extraMoves": [
+    { "from": "Proposed", "to": "Closed" },
+    { "from": "Accepting", "to": "Building" },
+    { "from": "Building", "to": "Specified" },
+    { "from": "Building", "to": "Approved" },
+    { "from": "Validating", "to": "Building" }
+  ],
+  "restoreTo": "Approved",
+  "tags": { "expedite": "Expedite", "blocked": "blocked" },
+  "shifts": {
+    "Proposed>Approved": { "name": "ItemApproved", "checks": [
+      { "type": "approved", "name": "Item", "message": "the operator's words approving the item are not recorded (record-approval.ps1 -Name Item)" }
+    ] },
+    "Proposed>Closed": { "name": "AlreadyDone", "records": "finished", "checks": [
+      { "type": "pattern", "pattern": "(?m)^Done by:[ \\t]*\\S", "message": "no 'Done by:' line naming the commit or pull request that already did it" },
+      { "type": "approved", "name": "Done", "message": "the operator's words saying it is already done are not recorded (record-approval.ps1 -Name Done)" }
+    ] },
+    "*>Removed": { "name": "Removed", "records": "finished", "checks": [
+      { "type": "pattern", "pattern": "(?m)^Removed because:\\s*\\S", "message": "no 'Removed because:' line giving the reason" },
+      { "type": "approved", "name": "Removed", "message": "the operator's words removing it are not recorded (record-approval.ps1 -Name Removed)" },
+      { "type": "script", "fromStates": [ "Specifying", "Specified", "Building", "Validating", "Accepting" ], "run": "pwsh -NoProfile -File .specify/extensions/engineering-checks/scripts/removed-clean.ps1 -Id {id}", "message": "something is left on a branch, pull request or worktree" }
+    ] },
+    "Approved>Specifying": { "name": "SpecStarted", "records": "started", "checks": [] },
+    "Specifying>Specified": { "name": "SpecReady", "checks": [
+      { "type": "slice", "source": "wkr", "name": "Vertical slice", "message": "a step in 'Vertical slice' is not a vertical slice: <step>: <the layer missing or empty>" },
+      { "type": "pattern", "source": "wkr", "pattern": "(?m)^Permanent names:[ \\t]*\\S", "message": "no 'Permanent names:' line (the names, or None)" },
+      { "type": "script", "run": "pwsh -NoProfile -File .specify/extensions/engineering-checks/scripts/findings-check.ps1 -Id {id} -Kind spec", "message": "the architecture reviewer's findings file for this spec's hash is missing or has an open finding" }
+    ] },
+    "Specified>Building": { "name": "SpecAccepted", "checks": [
+      { "type": "specAgreed", "source": "wkr", "message": "the operator's acceptance of this spec's hash is not recorded (spec-agreed.ps1)" },
+      { "type": "namesApproved", "source": "wkr", "message": "a permanent name has no recorded approval from the operator (record-approval.ps1 -Name Names)" }
+    ] },
+    "Approved>Building": { "name": "BuildStarted", "records": "started", "checks": [
+      { "type": "parentInState", "only": "child", "state": "Building", "message": "the item's parent is not in Building" },
+      { "type": "pattern", "only": "top", "types": [ "Bug" ], "source": "wkr", "pattern": "(?m)^Cause:[ \\t]*\\S", "message": "no 'Cause:' line" },
+      { "type": "pattern", "only": "top", "types": [ "Bug" ], "source": "wkr", "pattern": "(?m)^Fix:[ \\t]*\\S", "message": "no 'Fix:' line" },
+      { "type": "namesApproved", "only": "top", "types": [ "Bug" ], "source": "wkr", "message": "a permanent name has no recorded approval from the operator (record-approval.ps1 -Name Names)" },
+      { "type": "script", "only": "top", "types": [ "Bug" ], "run": "pwsh -NoProfile -File .specify/extensions/engineering-checks/scripts/repro-check.ps1 -Id {id}", "message": "the 'Repro test:' command does not fail on main" }
+    ] },
+    "Building>Validating": { "name": "Built", "checks": [
+      { "type": "frontMatter", "source": "wkr", "field": "paths", "message": "no paths: the item record's front matter needs 'paths:'" },
+      { "type": "script", "run": "pwsh -NoProfile -File .specify/extensions/engineering-checks/scripts/done-checks.ps1", "message": "the build or the tests do not pass" },
+      { "type": "script", "run": "pwsh -NoProfile -File .specify/extensions/engineering-checks/scripts/docs-check.ps1", "message": "the docs are not reconciled" },
+      { "type": "script", "run": "pwsh -NoProfile -File .specify/extensions/engineering-checks/scripts/pr-check.ps1 -Id {id}", "message": "the pull request is not open with CI passing and no open review thread" },
+      { "type": "script", "run": "pwsh -NoProfile -File .specify/extensions/engineering-checks/scripts/findings-check.ps1 -Id {id} -Kind diff", "message": "the blind reviewer's findings file for this diff's hash is missing or has an open defect" }
+    ] },
+    "Validating>Accepting": { "name": "Proven", "checks": [
+      { "type": "section", "name": "E2E proof", "message": "no 'E2E proof' section showing the e2e proof passing on the change" },
+      { "type": "confidence", "name": "E2E proof", "message": "confidence (confidence.ps1) is below the repo's merge bar" },
+      { "type": "prMerged", "message": "the pull request has not merged" }
+    ] },
+    "Accepting>Closed": { "name": "Accepted", "records": "finished", "checks": [
+      { "type": "approved", "name": "Result", "message": "the operator's acceptance of the result is not recorded (record-approval.ps1 -Name Result)" },
+      { "type": "pattern", "pattern": "(?m)^Outcome:[ \\t]*\\S", "message": "no 'Outcome:' line" },
+      { "type": "retroDone", "message": "no retrospective note" }
+    ] },
+    "Accepting>Building": { "name": "Rejected", "checks": [
+      { "type": "pattern", "pattern": "(?m)^Rejected because:[ \\t]*\\S", "message": "no 'Rejected because:' line with the operator's reason" }
+    ] },
+    "Building>Specified": { "name": "Back", "checks": [
+      { "type": "pattern", "types": [ "Bug" ], "pattern": "(?!)", "message": "a Bug goes back to Approved" },
+      { "type": "pattern", "pattern": "(?m)^Back because:[ \\t]*\\S", "message": "no 'Back because:' line saying why" }
+    ] },
+    "Building>Approved": { "name": "Back", "checks": [
+      { "type": "pattern", "types": [ "Product Backlog Item" ], "pattern": "(?!)", "message": "a Product Backlog Item goes back to Specified" },
+      { "type": "pattern", "pattern": "(?m)^Back because:[ \\t]*\\S", "message": "no 'Back because:' line saying why" }
+    ] },
+    "Validating>Building": { "name": "Back", "checks": [
+      { "type": "pattern", "pattern": "(?m)^Back because:[ \\t]*\\S", "message": "no 'Back because:' line saying why" }
+    ] },
+    "Approved>Closed": { "name": "FeedbackDecided", "records": "finished", "checks": [
+      { "type": "pattern", "types": [ "Feedback" ], "source": "wkr", "pattern": "(?m)^Assessment:[ \\t]*\\S", "message": "no 'Assessment:' line from the worker" },
+      { "type": "approved", "types": [ "Feedback" ], "name": "Result", "message": "the operator's decision is not recorded (record-approval.ps1 -Name Result)" }
+    ] },
+    "Building>Closed": { "name": "Delivered", "records": "finished", "checks": [
+      { "type": "childrenDone", "message": "not every child is Closed or Removed" }
+    ] }
+  }
+}

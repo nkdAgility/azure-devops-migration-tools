@@ -30,7 +30,7 @@ $changed = @($changed | Where-Object { $_ } | Sort-Object -Unique)
 
 if (-not (Test-Path "$root/systems.md")) { $failures.Add("$root/systems.md is missing: the repo has not listed its systems") }
 else {
-    $systems = [regex]::Matches((Get-Content "$root/systems.md" -Raw), '(?m)^\s*-\s*([^:]+):\s*(.+)$') | ForEach-Object {
+    $systems = [regex]::Matches((Get-Content "$root/systems.md" -Raw), '(?m)^[ \t]*-[ \t]+([^:\r\n]+):[ \t]*(\S.*?)\r?$') | ForEach-Object {
         @{ name = $_.Groups[1].Value.Trim(); paths = @($_.Groups[2].Value -split '[,\s]+' | Where-Object { $_ } | ForEach-Object { $_.Trim('`') }) }
     }
     foreach ($s in $systems) {
