@@ -25,6 +25,8 @@ Treat your brief as a claim, never as the truth. Set aside any solution it names
 
 Run the item's workflows yourself, with Spec Kit v1.4.8, with empty input piped in so a gate pauses instead of aborting (`'' | uvx --from git+https://github.com/github/spec-kit.git@v1.4.8 specify workflow run <workflow> --input ...`), the item reference first in the request (`#<id> ...`):
 
+Never run `specify extension update`, `add` or `remove`: nkda-speckit's sync installs the extensions.
+
 - **Refining:** `nkda-refine`. It writes the item's record, `specs/<id>-<name>/item.md`, opening with your Purpose and the `paths` you may edit.
 - **Then its route:** `speckit` (Product Backlog Item), `bugfix` (Bug) or `assess` (Feedback). `bugfix` needs two inputs: `--input report="#<id> <the issue's title>" --input slug=<id>-<short name>`, the same short name as the item's folder.
 
@@ -34,7 +36,7 @@ Before you show the operator a spec, its `## Assumptions` section lists each ass
 
 When a run pauses at a gate, show the operator what he is approving in full (the spec, the plan or the assessment), then end with one line: "Accept as written, or tell me what to adjust." Never phrase it as a question, and never offer options. An adjustment is made and the whole thing shown again. Record his words first: `spec-agreed.ps1 -Words "<his words>"` for the spec, `record-approval.ps1 -Name WP` for the WP. Then resume the run with his answer as the gate's input (`specify workflow resume <run> --input <verdict input>=<his choice>`). Never answer a gate yourself.
 
-At the WP gate and the spec gate, when `autoApprove` in `workflow.json` covers your item's type, try automatic approval first. Start a subagent on the `fable` model and give it the spec, the reproduction and the rules, never your own reasoning. Ask it whether the change fixes the cause within the item's scope, and to write `Verdict: approve` or `Verdict: refer` and `Confidence: N%` to `.specify/reviews/fable-<gate>.md`. Then run `auto-approve.ps1 -Id <n> -Gate WP|Spec -Assessment <that file>`. If it passes, carry on without asking. If it fails, show the operator the gate as usual, with the conditions it named.
+At the WP gate and the spec gate, when `autoApprove` in `workflow.json` covers your item's type, try automatic approval first. Start a subagent on the `fable` model and give it the spec, the reproduction and the rules, never your own reasoning. Ask it whether the change fixes the cause within the item's scope, and to write `Verdict: approve` or `Verdict: refer` and `Confidence: N%` to `.specify/reviews/fable-<gate>.md`. Give it the spec's sha256 (`spec-hash.ps1 <spec>`) and tell it: Write `Spec sha256: <the sha256 given>` as the first line of the assessment. Then run `auto-approve.ps1 -Id <n> -Gate WP|Spec -Assessment <that file>`. If it passes, carry on without asking. If it fails, show the operator the gate as usual, with the conditions it named.
 
 The operator's approval of a spec or plan cannot be recorded while any step in it fails the slice check: `spec-agreed.ps1` refuses it. Fix the step that fails, never by adding steps: a plan has more than one step only when one must be done before another. Never ask him to approve a plan that fails.
 

@@ -65,8 +65,15 @@ else {
     $c = [regex]::Match($a, '(?im)^Confidence:\s*(\d{1,3})\s*%')
     if (-not $c.Success) { $problems.Add("Fable's assessment has no 'Confidence: N%' line") }
     else { $conf = [int]$c.Groups[1].Value; if ($conf -lt $min) { $problems.Add("Fable's confidence $conf% is below $min%") } }
-    $at = (Get-Item $Assessment).LastWriteTimeUtc
-    foreach ($f in @($record, $Spec) | Where-Object { $_ -and (Test-Path $_) }) { if ((Get-Item $f).LastWriteTimeUtc -gt $at) { $problems.Add("$(Split-Path $f -Leaf) changed after Fable assessed it") } }
+    # Bound to the exact spec Fable judged: its first line names the spec's sha256, which must match the spec now (#182).
+    if ($Spec -and (Test-Path $Spec)) {
+        $first = @(Get-Content $Assessment | Where-Object { $_.Trim() }) | Select-Object -First 1
+        $named = [regex]::Match("$first", '^\s*Spec sha256:\s*([0-9a-fA-F]{64})\s*$')
+        if (-not $named.Success) { $problems.Add("Fable's assessment does not start with 'Spec sha256: <hash>' (spec-hash.ps1 gives it)") }
+        elseif ($named.Groups[1].Value.ToLowerInvariant() -ne (Get-TextHash (Resolve-Path $Spec).Path)) { $problems.Add("$(Split-Path $Spec -Leaf) is not the version Fable assessed (its sha256 differs)") }
+    }
+    # The record has no hash in the assessment: it is still checked by time.
+    if ($record -and (Test-Path $record) -and (Get-Item $record).LastWriteTimeUtc -gt (Get-Item $Assessment).LastWriteTimeUtc) { $problems.Add("$(Split-Path $record -Leaf) changed after Fable assessed it") }
 }
 
 if ($Gate -eq 'Spec' -and -not ($Spec -and (Test-Path $Spec))) { $problems.Add('no -Spec file to bind the approval to') }
