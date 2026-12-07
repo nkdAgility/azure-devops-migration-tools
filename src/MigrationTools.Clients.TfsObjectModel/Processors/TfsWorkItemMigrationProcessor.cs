@@ -1468,6 +1468,11 @@ namespace MigrationTools.Processors
                                 Value = value is DateTime d ? (object)ObjectModelFieldWriter.ToInternalDate(d) : value ?? ""
                             });
                         }
+                        // Check the revisions saved so far in Azure DevOps while the target is still the old type: a re-run
+                        // compares history with the current type's fields only, so a value lost in a field the new type
+                        // lacks would never be seen again (#3403).
+                        VerifyStateStampedValuesStored(targetWorkItem, savedStamps);
+                        savedStamps.Clear();
                         var result = workItemTrackingClient.UpdateWorkItemAsync(patchDocument, workItemId, bypassRules: true).Result;
                         targetWorkItem = Target.WorkItems.GetWorkItem(workItemId);
                         // Check the committed revision as the object model reads it, the same form as every other check:
@@ -1693,8 +1698,9 @@ namespace MigrationTools.Processors
         /// <summary>
         /// Loads the target work item again from the server after the replay and checks each revision saved in it holds
         /// the state-stamped values it was saved with (#3305). This read, not the object model's copy after each save,
-        /// decides (#3403). Fails the work item with, for each revision, the save, the target's type and state then, the
-        /// target process, the field and both values; a re-run then sets the current values (see <see cref="VerifyMigratedRevisions"/>).
+        /// decides (#3403); it runs before a type change too. Fails the work item with, for the first ten revisions that
+        /// differ, the save, the target's type and state then, the target process, the field and both values, and the
+        /// count of any others; an identity that cannot be proven either way is a warning, not a failure; a re-run then sets the current values (see <see cref="VerifyMigratedRevisions"/>).
         /// </summary>
         private void VerifyStateStampedValuesStored(WorkItemData targetWorkItem, List<StampedSave> saved)
         {
