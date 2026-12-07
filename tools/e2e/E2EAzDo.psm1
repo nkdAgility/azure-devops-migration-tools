@@ -52,6 +52,13 @@ function Reset-E2EToken {
 # The Authorization header value for a request a script sends itself (git, a web page), from this process's own token.
 function Get-E2EAuthHeader { Assert-E2EToken; $script:Headers.Authorization }
 
+# True when an endpoint URL is an Azure DevOps Services organisation, the only kind the pool holds projects in.
+# A collection allowed through -AllowedOrganisation elsewhere (an on-premises server) is run as named (#3434).
+function Test-E2EAzureDevOpsUrl([string]$Url) {
+    $uri = $null
+    if (-not [Uri]::TryCreate($Url, [UriKind]::Absolute, [ref]$uri)) { return $false }
+    $uri.Host -eq 'dev.azure.com' -or $uri.Host.EndsWith('.visualstudio.com')
+}
 function Set-E2EOrg([string]$Org) {    if ($script:AllowedOrgs -notcontains $Org) { throw "Organisation '$Org' is not a test organisation." }
     $script:DefaultOrg = $Org
 }
