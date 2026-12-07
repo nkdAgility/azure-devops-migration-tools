@@ -1750,15 +1750,15 @@ namespace MigrationTools.Processors
         {
             Func<string, bool> hasField = savedAs == null ? target.Fields.Contains : savedAs.FieldDefinitions.Contains;
             var targetFields = StateStampedFields.FieldsOnType(hasField);
-            var closedTarget = StateStampedFields.ResolveClosedDateField(hasField(StateStampedFields.CommonClosedDate), hasField(StateStampedFields.SystemClosedDate));
+            var closedTarget = targetFields.FirstOrDefault(f => f == StateStampedFields.CommonClosedDate || f == StateStampedFields.SystemClosedDate);
 
             var values = new List<(string Field, object Expected, bool IsIdentity)>();
             foreach (var targetField in targetFields)
             {
-                // A field only the new type has holds nothing yet, and no field map has set it.
-                var field = target.Fields.Contains(targetField) ? target.Fields[targetField] : null;
-                var isIdentity = field?.FieldDefinition.IsIdentity ?? savedAs.FieldDefinitions[targetField].IsIdentity;
-                var changedByUser = field != null && field.IsChangedByUser;
+                var onTarget = target.Fields.Contains(targetField);
+                var field = onTarget ? target.Fields[targetField] : null;
+                var isIdentity = onTarget ? field.FieldDefinition.IsIdentity : savedAs.FieldDefinitions[targetField].IsIdentity;
+                var changedByUser = onTarget && field.IsChangedByUser;
                 var sourceField = source.Fields.Contains(targetField) ? targetField
                     : targetField == closedTarget ? GetClosedDateField(source) : null;
                 object value;
@@ -1986,7 +1986,6 @@ namespace MigrationTools.Processors
             return latestNeedsCorrection;
         }
 
-
         /// <summary>
         /// Checks the saved revision kept every state-stamped value (#3270). A mismatch means the service stamped its own
         /// value or dropped the one sent; the work item fails with the field, the expected and the saved value, the save,
@@ -2039,7 +2038,8 @@ namespace MigrationTools.Processors
                     {
                         Microsoft.TeamFoundation.WorkItemTracking.Process.WebApi.Models.CustomizationType.Inherited => "inherited",
                         Microsoft.TeamFoundation.WorkItemTracking.Process.WebApi.Models.CustomizationType.System => "system",
-                        _ => "XML",
+                        Microsoft.TeamFoundation.WorkItemTracking.Process.WebApi.Models.CustomizationType.Custom => "XML",
+                        _ => process.CustomizationType.ToString(),
                     };
                     _targetProcess = $"'{process.Name}' ({kind})";
                 }
