@@ -157,14 +157,20 @@ function New-GitHubBoardAdapter {
         }
     }.GetNewClosure()
     $fields = 'number,title,labels,body,createdAt,comments,state,issueType'
+    # The open items are read once and kept for a minute: a pass or a status report asks for them many times, and each
+    # read lists every open issue (#185). Any state change through SetState drops the copy.
+    $cache = @{ at = $null; items = $null }
     @{
         Name       = 'github'
         GetItems   = {
+            if ($cache.items -and $cache.at -and ((Get-Date) - $cache.at).TotalSeconds -lt 60) { return $cache.items }
             $list = @(gh issue list @r --state open --limit 5000 --json $fields | ConvertFrom-Json)
             if ($LASTEXITCODE -ne 0) { throw 'gh issue list failed' }
             if ($list.Count -ge 5000) { throw 'more than 5000 open issues; the inventory would be incomplete' }
             $st = if ($list) { & $statusOf @($list | ForEach-Object { [int]$_.number }) } else { @{} }
-            $list | ForEach-Object { & $toItem $_ $st[[int]$_.number] }
+            $items = @($list | ForEach-Object { & $toItem $_ $st[[int]$_.number] })
+            $cache.items = $items; $cache.at = Get-Date
+            $items
         }.GetNewClosure()
         GetItem    = {
             param($id)
@@ -180,6 +186,7 @@ function New-GitHubBoardAdapter {
         StatusFor  = { param($state) if (-not $StateField) { & $toStatus $state } elseif ($CategoryStatus.ContainsKey($state)) { $CategoryStatus[$state] } else { $CategoryStatus[$StateCategory[$state]] } }.GetNewClosure()
         SetState   = {
             param($item, $state)
+            $cache.items = $null
             # With a state field, the built-in Status shows the state's category (a state listed by name overrides it).
             $want = if (-not $StateField) { & $toStatus $state } elseif ($CategoryStatus.ContainsKey($state)) { $CategoryStatus[$state] } else { $CategoryStatus[$StateCategory[$state]] }
             $q = gh api graphql -f query="{repository(owner:`"$owner`",name:`"$name`"){issue(number:$($item.id)){id} planningStatuses(first:50){nodes{id name}} issueFields(first:30){nodes{... on IssueFieldSingleSelect{id name options{id name}}}}}}" | ConvertFrom-Json
@@ -523,7 +530,9 @@ function Get-ItemOutstandingWork([string]$Root = '.', $Id, [object[]]$Pulls, [st
 # dot folder under the home directory, projects/<checkout path, mangled>/), written in the last $Days days. Text the
 # agent or another session put in the turn (a cross-session message, a task notice, a system reminder, a tool result)
 # is not his. $null when no transcript is found at all. NKDA_TRANSCRIPT_DIR names the folder directly (tests) (#182).
-function Test-OperatorSaid([string]$Root = '.', [string]$Words, [int]$Days = 3) {
+# -Latest: the words must be the whole of the operator's latest turn in this checkout, as a clicked button is. A short
+# fixed answer ("Accept as written") is then tied to the gate just shown, not to any earlier "yes".
+function Test-OperatorSaid([string]$Root = '.', [string]$Words, [int]$Days = 3, [switch]$Latest) {
     $want = ("$Words" -replace '\s+', ' ').Trim().ToLowerInvariant()
     if (-not $want) { return $false }
     $dirs = if ($env:NKDA_TRANSCRIPT_DIR) { @($env:NKDA_TRANSCRIPT_DIR) } else {
@@ -533,6 +542,7 @@ function Test-OperatorSaid([string]$Root = '.', [string]$Words, [int]$Days = 3) 
     }
     $files = @($dirs | Where-Object { Test-Path $_ } | ForEach-Object { Get-ChildItem $_ -Filter *.jsonl -File } | Where-Object { $_.LastWriteTime -gt (Get-Date).AddDays(-$Days) })
     if (-not $files) { return $null }
+    $last = $null; $lastAt = ''
     foreach ($f in $files) {
         foreach ($l in [IO.File]::ReadLines($f.FullName)) {
             if ($l -notmatch '"type"\s*:\s*"user"') { continue }
@@ -541,9 +551,19 @@ function Test-OperatorSaid([string]$Root = '.', [string]$Words, [int]$Days = 3) 
             $c = $e.message.content
             $text = if ($c -is [string]) { $c } else { (@($c) | Where-Object { $_.type -eq 'text' } | ForEach-Object text) -join "`n" }
             $text = $text -replace '(?s)<(system-reminder|cross-session-message|agent-message|task-notification|command-[a-z-]+|local-command-[a-z-]+)\b.*?</\1>', ' '
-            if ((($text -replace '\s+', ' ').ToLowerInvariant()).Contains($want)) { return $true }
+            # A hook's feedback arrives as a user turn but is not the operator's.
+            if ($text -match '^\s*(Stop|PreToolUse|PostToolUse|UserPromptSubmit|SubagentStop) hook feedback:') { continue }
+            $norm = ($text -replace '\s+', ' ').Trim().ToLowerInvariant()
+            if ($Latest) {
+                if (-not $norm) { continue }
+                $at = if ($e.PSObject.Properties['timestamp']) { "$($e.timestamp)" } else { '' }
+                if ($null -eq $last -or $at -ge $lastAt) { $last = $norm; $lastAt = $at }
+                continue
+            }
+            if ($norm.Contains($want)) { return $true }
         }
     }
+    if ($Latest) { return ($null -ne $last -and $last -eq $want) }
     $false
 }
 
@@ -879,10 +899,18 @@ function Get-Section([string]$Text, [string]$Name) {
 
 # The workflow's own records (each move, which worker owns an item, restarts) are kept in the main checkout's
 # .specify/manager/board-state.json, never on the issue: the item being in its state is the record the operator sees.
+$script:BoardStatePathCache = @{}
 function Get-BoardStatePath {
     # Read safely: a script that never set it (record-approval.ps1, say) gets the current folder.
     $sr = Get-Variable -Scope Script -Name StoreRoot -ValueOnly -ErrorAction Ignore
     $root = if ($sr) { $sr } else { '.' }
+    # Found once per folder: it runs git, and a pass asks for it for every item (#185).
+    $ck = try { (Resolve-Path -LiteralPath $root -ErrorAction Stop).ProviderPath } catch { return Get-BoardStatePathUncached $root }
+    if ($script:BoardStatePathCache.ContainsKey($ck)) { return $script:BoardStatePathCache[$ck] }
+    $script:BoardStatePathCache[$ck] = Get-BoardStatePathUncached $root
+    $script:BoardStatePathCache[$ck]
+}
+function Get-BoardStatePathUncached([string]$root) {
     $common = git -C $root rev-parse --git-common-dir 2>$null
     $main = $root
     if ($LASTEXITCODE -eq 0 -and $common) {
@@ -891,7 +919,17 @@ function Get-BoardStatePath {
     }
     Join-Path $main '.specify/manager/board-state.json'
 }
-function Read-BoardState { $p = Get-BoardStatePath; if (Test-Path $p) { Get-Content $p -Raw | ConvertFrom-Json -AsHashtable } else { @{} } }
+# Read once while the file is unchanged (its time and size): a pass asks for it for every item (#185).
+$script:BoardStateCache = @{}
+function Read-BoardState {
+    $p = Get-BoardStatePath
+    if (-not (Test-Path $p)) { return @{} }
+    $f = Get-Item $p; $key = "$($f.FullName)|$($f.LastWriteTimeUtc.Ticks)|$($f.Length)"
+    if ($script:BoardStateCache.ContainsKey('key') -and $script:BoardStateCache['key'] -eq $key) { return $script:BoardStateCache['state'] }
+    $s = Get-Content $p -Raw | ConvertFrom-Json -AsHashtable
+    $script:BoardStateCache = @{ key = $key; state = $s }
+    $s
+}
 # .specify/manager/ holds runtime state only: it ignores itself, so it never shows as untracked.
 function New-ManagerDir([string]$Dir) { New-Item -ItemType Directory -Force $Dir | Out-Null; $g = Join-Path $Dir '.gitignore'; if (-not (Test-Path $g)) { Set-Content $g '*' -Encoding utf8 } }
 function Write-BoardState($State) { $p = Get-BoardStatePath; New-ManagerDir (Split-Path $p); $State | ConvertTo-Json -Depth 8 | Set-Content $p -Encoding utf8 }
@@ -1170,6 +1208,14 @@ function Move-WorkItem {
     $text = "Moved from **$($item.state)** to **$To** ($($t.shift.name)): $Reason`n`n<!-- $script:MoveMarker $json -->"
     & $Adapter.SetState $item $To
     Add-StoredMove $item.id $record
+    # A move back to a wait state (a back move or a hand-back) ends the item's hand-out: it waits to be pulled again, and
+    # no pass starts or restarts a worker for it until then (ADMT #3447, sent back to Approved, was restarted).
+    $toKind = (Get-StateDef $Config $To).kind
+    if (($t.shift.name -in 'Back', 'HandBack') -or ($toKind -eq 'wait' -and (Get-StateIndex @($Config.order) $To) -lt (Get-StateIndex @($Config.order) $item.state))) {
+        $s = Read-BoardState; $rec = Get-ItemRecord $s $item.id
+        foreach ($k in 'pullTo', 'pullAction') { if ($rec.ContainsKey($k)) { $rec.Remove($k) } }
+        Write-BoardState $s
+    }
     # Moves are never written on the issue unless a repo turns moveComments on.
     if ($Config.board.moveComments -eq $true) { & $Adapter.AddComment $item $text }
     @{ ok = $true; moved = $true; from = $item.state; to = $To; shift = $t.shift.name; records = $record['records'] }
@@ -1434,7 +1480,10 @@ function Invoke-WorkflowManager {
         if ($item.tags -contains $blocked) { $report.attention += @{ kind = 'blocked'; id = $item.id; state = $item.state; waitedHours = $waited } }
         elseif ($def.kind -eq 'wait-martin') { $report.attention += @{ kind = 'decision'; id = $item.id; state = $item.state; waitedHours = $waited } }
         if ($Config.tags.expedite -and @($item.tags) -contains $Config.tags.expedite -and -not (Test-IsFinished $Config $item.state) -and -not (Test-IsExpedited $Config $item)) { $report.attention += @{ kind = 'expedite-unapproved'; id = $item.id; state = $item.state } }
-        foreach ($oq in @(Get-OpenQuestions (Get-ItemEvidence $item $Root))) { $report.attention += @{ kind = 'question'; id = $item.id; question = $oq.id; state = $item.state } }
+        # Open questions are read only for items on the board: past the entry state, or held by a worker. Reading the
+        # evidence of every Proposed issue took most of a pass (#185).
+        $onBoard = $item.state -ne (Get-EntryState $Config) -or (Get-StoredWkr $item.id)
+        if ($onBoard) { foreach ($oq in @(Get-OpenQuestions (Get-ItemEvidence $item $Root))) { $report.attention += @{ kind = 'question'; id = $item.id; question = $oq.id; state = $item.state } } }
         # The options of a one-spec work package have no worker of their own: its worker is watched, not them.
         if ($def.kind -eq 'work' -and $def.stuckAfterMinutes -and $item.tags -notcontains $blocked -and -not $grouped.ContainsKey("$($item.id)")) {
             $idle = ($Now - (Get-LastActivity $item $Root)).TotalMinutes
