@@ -1,5 +1,5 @@
 #Requires -Version 7.0
-# attachdup-3424 assertions (#3424): migrates the seeded Task, then re-runs it.
+# attachdup-3424 assertions (#3424): migrates the seeded Task unless the proof already has, then re-runs it.
 #  1. the first run exits 0 and the target holds each attachment once (notes_v1.txt, plain.txt, long.txt);
 #  2. the re-run exits 0, does not report an attachment missing, and the target still holds each attachment once.
 # -BuildOutput runs another build (for example main's), as Invoke-MigrationE2E.ps1 takes it.
@@ -33,9 +33,12 @@ function Get-Counts {
 function Format-Counts($c) { if (-not $c) { "target not found" } else { ($c.Keys | ForEach-Object { "$_ x$($c[$_])" }) -join ", " } }
 function Test-Once($c) { $c -and @($c.Values | Where-Object { $_ -ne 1 }).Count -eq 0 }
 $r = @()
-$a = Invoke-Run "first"
+# The proof has already run the first migration; run on its own, the assert runs it.
+if (-not (Find-E2ETargetItem $s.Tgt $s.Item)) {
+    $a = Invoke-Run "first"
+    $r += New-E2EResult "first run exits 0" ($a.Exit -eq 0) "exit $($a.Exit); $($a.Summary)"
+}
 $c1 = Get-Counts
-$r += New-E2EResult "first run exits 0" ($a.Exit -eq 0) "exit $($a.Exit); $($a.Summary)"
 $r += New-E2EResult "after the first run the target holds each attachment once" (Test-Once $c1) (Format-Counts $c1)
 $b = Invoke-Run "rerun"
 $c2 = Get-Counts
