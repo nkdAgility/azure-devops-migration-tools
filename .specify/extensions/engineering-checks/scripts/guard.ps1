@@ -517,6 +517,8 @@ if ($scope) {
     $targets = @()
     if ($call.tool_name -match '^(Write|Edit|MultiEdit|NotebookEdit)$') { $targets = @(if ($inputs.file_path) { [string]$inputs.file_path } elseif ($inputs.notebook_path) { [string]$inputs.notebook_path }) }
     elseif ($isShell) { $targets = @(Get-ShellWriteTargets $cmd) }
+    # A commit is checked too: every staged file must be in the paths when it is committed, not only when edited (#167).
+    if ($isShell -and $cmd -match '(?i)\bgit\s+commit\b') { $targets += @(git -C $scopeRoot diff --cached --name-only 2>$null | Where-Object { $_ } | ForEach-Object { Join-Path $scopeRoot $_ }) }
     $rootFull = [IO.Path]::GetFullPath($scopeRoot).TrimEnd('\', '/') + [IO.Path]::DirectorySeparatorChar
     $restore = "#$($scope.id)'s record is kept on its issue and there is no local copy here, so its scope cannot be checked. Run .specify/extensions/engineering-checks/scripts/restore-item-docs.ps1 first."
     # The common build and test commands, and the repo's own (buildCommands in its workflow.json: a list of patterns).

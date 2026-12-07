@@ -100,6 +100,15 @@ if (Test-Path .specify/items/current.json) {
 $temp = @(git ls-files -- .specify/bugs .specify/assessments .specify/reviews .specify/wkr 2>$null)
 if ($temp) { $fail.Add("temporary workflow files are tracked on this branch: $($temp -join ', '). Fold what matters into the item's record or the docs, then remove them (git rm) in this pull request") }
 
+# The blind review has run with no open findings, and the completion report is written, before the PR is ready (#160).
+if ((Test-Path .specify/items/current.json) -and -not $isSource) {
+    $br = '.specify/reviews/blind-review.md'
+    if (-not (Test-Path $br)) { $fail.Add("the blind review has not run ($br is missing)") }
+    else { $last = @(Get-Content $br | Where-Object { $_.Trim() }) | Select-Object -Last 1; $m = [regex]::Match("$last", '^\s*Open findings:\s*(\d+)\s*$')
+        if (-not $m.Success) { $fail.Add("$br does not end with 'Open findings: N'") } elseif ([int]$m.Groups[1].Value -gt 0) { $fail.Add("$br has $($m.Groups[1].Value) open findings") } }
+    if (-not (Test-Path .specify/reviews/completion-report.md)) { $fail.Add('the completion report has not been written (.specify/reviews/completion-report.md is missing)') }
+}
+
 # Ready means the item is in In review, or its move there passes.
 if (-not $fail.Count -and (Test-Path .specify/items/current.json) -and -not (Test-Path 'extensions/engineering-checks/extension.yml')) {
     $rid = (Get-Content .specify/items/current.json -Raw | ConvertFrom-Json).number

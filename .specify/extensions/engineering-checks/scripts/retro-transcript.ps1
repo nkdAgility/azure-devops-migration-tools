@@ -26,7 +26,8 @@ if (-not $Path) {
                     foreach ($l in [IO.File]::ReadLines($f.FullName)) { try { $e = $l | ConvertFrom-Json } catch { continue }; if ($e.type -eq 'user' -and $e.message) { $first = Text $e.message.content; break } }
                     $first = ("$first" -replace '(?s)<system-reminder>.*?</system-reminder>', '').Trim()
                     if ($first -match '^(Follow the instructions in \.specify/|<command-(message|name)>)') { continue }
-                    if ($first -match "(?i)\b(wkr|issue)\s+#$id\b") { $f }
+                    # A manager's brief may name the item anywhere in its first message, not only as "wkr #<id>" (#163).
+                    if ($first -match "(?i)#$id\b") { $f }
                 }
                 if (-not $mine) { Write-Error "No session in this worktree's transcripts was started for #$id; pass -Session or -Path."; exit 1 }
                 ($mine | Sort-Object LastWriteTime | Select-Object -Last 1).FullName
