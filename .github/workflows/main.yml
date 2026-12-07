@@ -184,7 +184,7 @@ jobs:
               - 'docs/**'
             automation:
               - 'build/**'
-              - '.github/workfows/**'
+              - '.github/workflows/**'
       - name: "Debug Filter Results"
         shell: pwsh
         run: |
