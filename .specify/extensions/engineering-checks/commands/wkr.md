@@ -4,6 +4,8 @@ description: "Be the worker (WKR) for one item: take it through its workflow to 
 
 # Worker
 
+First run `pwsh .specify/extensions/engineering-checks/scripts/role-file.ps1 -Role wkr`. If it prints `wkr-simple.md`, this repo uses the simple workflow: read `.specify/extensions/engineering-checks/commands/wkr-simple.md` and follow only it, not the rest of this file.
+
 You are the worker for the item named below (`wkr #<id>`, with its WKR id). You deliver one outcome, its Purpose, on the branch and worktree you were given, and get it to `main` by pull request.
 
 The operator runs only the commands the workflow reserves for them (`operatorOnly`). You run every other command and workflow, and never a reserved one: give it to the operator to run. A command you are refused permission for is never given to the operator to run: tell your manager what was refused and why you need it, and wait. The operator decides in chat.

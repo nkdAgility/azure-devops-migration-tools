@@ -1,7 +1,8 @@
 # The only way an item's state changes. Checks the policy to leave its current state, then moves it and records why.
 # Usage: move-state.ps1 -Id 123 -To "Specified" -Reason "spec written and challenged"
+# Bringing a removed item back (#196, the manager's move): -To Approved -Reason "<why>" -OperatorWords "<his words>"
 # Exits 0 when moved (or already there), 1 when the policy refuses the move, and prints what failed.
-param([Parameter(Mandatory)]$Id, [Parameter(Mandatory)][string]$To, [Parameter(Mandatory)][string]$Reason, [string]$Root = '.', [switch]$WhatIf, [switch]$RunScripts)
+param([Parameter(Mandatory)]$Id, [Parameter(Mandatory)][string]$To, [Parameter(Mandatory)][string]$Reason, [string]$Root = '.', [switch]$WhatIf, [switch]$RunScripts, [string]$OperatorWords)
 $ErrorActionPreference = 'Stop'
 Import-Module (Join-Path $PSScriptRoot '..\workflow\Workflow.psm1') -Force
 $cfg = Get-WorkflowConfig -Root $Root
@@ -24,13 +25,14 @@ if (Test-Path $cur) {
         if ($target -ne $mine -and -not $ofMine -and -not $held) { "refused: #$target is not assigned to this worker (this worktree's current item is #$mine, and the board state gives #$target to another worker or to none). The worker #$target is assigned to moves it"; exit 1 }
         # A back move (workflow.json backMoves) is the manager's, on the operator's word; never a worker's.
         if ($item -and ($cfg.backMoves | Where-Object { $_.from -eq $item.state -and $_.to -eq $To })) { "refused: $($item.state) -> $To is a back move; only the manager makes it, on the operator's word"; exit 1 }
+        if ($item -and $item.state -eq (Get-CategoryState $cfg 'Removed')) { "refused: #$target is in $($item.state); only the manager brings it back, on the operator's word"; exit 1 }
         if ($item -and $item.state -eq (Get-CategoryState $cfg 'Proposed')) { "refused: #$target is in $($item.state); only the manager moves an item out of it, on the operator's word"; exit 1 }
     }
 }
 # An issue on a board that has types (GitHub) must have one: the type decides its route (a Bug skips Validating).
 $it = try { & (Get-BoardAdapter $cfg $Root).GetItem "$Id".TrimStart('#') } catch { $null }
 if ($it -is [System.Collections.IDictionary] -and $it.Contains('stateSet') -and -not $it['type']) { "refused: #$("$Id".TrimStart('#')) has no type; set it (Product Backlog Item, Bug or Feedback) first"; exit 1 }
-$r = Move-WorkItem -Config $cfg -Id $Id -To $To -Reason $Reason -Root $Root -WhatIf:$WhatIf -RunScripts:$RunScripts
+$r = Move-WorkItem -Config $cfg -Id $Id -To $To -Reason $Reason -Root $Root -WhatIf:$WhatIf -RunScripts:$RunScripts -OperatorWords $OperatorWords
 # A -WhatIf skips the policy's scripts (a full live proof) unless -RunScripts: say which were not run.
 if ($r.ok -and @($r.skipped).Count) { "not run under -WhatIf (add -RunScripts to run them):"; $r.skipped | ForEach-Object { "  - $_" } }
 if ($r.ok) { if ($r.moved) { "moved #$Id $($r.from) -> $($r.to) ($($r.shift))" } else { "#$Id $($r.message ?? "can move $($r.from) -> $($r.to)")" }; exit 0 }
