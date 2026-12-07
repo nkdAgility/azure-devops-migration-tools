@@ -5,6 +5,7 @@ compatibility: Requires spec-kit project structure with .specify/ directory
 metadata:
   author: nkdAgility
   source: engineering-checks:commands/mcp-story.md
+  version: 0.1.0
 ---
 
 # MCP story

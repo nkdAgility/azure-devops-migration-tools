@@ -3,6 +3,21 @@
 # Reads the hook payload on stdin. Only a worker's checkout (.specify/items/current.json) is checked; the manager's is not.
 # Asks the worker to rename (exit 2, the reason on stderr) when the title is missing or does not match; otherwise exits 0.
 $ErrorActionPreference = 'Stop'
+# Spec Kit stops a hook at 30 s with exit 2, which keeps the agent going (github/spec-kit issue 5336). The check runs in a
+# child process given 20 s; if it has not finished (a slow board call), the hook lets the stop stand (#181).
+if (-not $env:NKDA_CHAT_NAME_CHILD) {
+    $payload = [Console]::In.ReadToEnd()
+    $psi = [Diagnostics.ProcessStartInfo]::new((Get-Process -Id $PID).Path, "-NoProfile -File `"$PSCommandPath`"")
+    $psi.RedirectStandardInput = $true; $psi.RedirectStandardError = $true; $psi.RedirectStandardOutput = $true; $psi.UseShellExecute = $false
+    $psi.Environment['NKDA_CHAT_NAME_CHILD'] = '1'
+    $p = [Diagnostics.Process]::Start($psi); $p.StandardInput.Write($payload); $p.StandardInput.Close()
+    $errTask = $p.StandardError.ReadToEndAsync(); $outTask = $p.StandardOutput.ReadToEndAsync()
+    if (-not $p.WaitForExit(20000)) { try { $p.Kill($true) } catch { }; exit 0 }
+    $p.WaitForExit()
+    if ($outTask.Result) { [Console]::Out.Write($outTask.Result) }
+    if ($errTask.Result) { [Console]::Error.Write($errTask.Result) }
+    exit $p.ExitCode
+}
 try {
     $call = [Console]::In.ReadToEnd() | ConvertFrom-Json
     if ($call.stop_hook_active) { exit 0 }
