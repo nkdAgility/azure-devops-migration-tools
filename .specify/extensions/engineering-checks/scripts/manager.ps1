@@ -1,16 +1,28 @@
 # One manager pass: pulls work into free slots, reports work whose policy passes (its worker moves it),
 # finds hung work, and writes what is waiting on the operator to .specify/manager/attention.md.
 # Prints the report as JSON. The harness starts or resumes the WKRs the report's actions name.
-param([string]$Root = '.', [switch]$WhatIf)
+# -ReadOnly prints only the staffing actions still to take (start-wkr, resume-wkr), changing nothing: the manager's
+# stop hook reads it.
+param([string]$Root = '.', [switch]$WhatIf, [switch]$ReadOnly)
 $ErrorActionPreference = 'Stop'
 Import-Module (Join-Path $PSScriptRoot '..\workflow\Workflow.psm1') -Force
 $cfg = Get-WorkflowConfig -Root $Root
+if ($ReadOnly) {
+    $ad = Get-BoardAdapter $cfg $Root
+    @{ actions = @(Get-StaffingActions $cfg $Root $ad) } | ConvertTo-Json -Depth 4
+    exit 0
+}
 # Adoption must be complete before any pass: without the docs plan and the systems list, every item fails at In review.
 $docsRoot = if ($cfg.ContainsKey('docsRoot') -and $cfg.docsRoot) { "$($cfg.docsRoot)".TrimEnd('/') } elseif ($cfg.ContainsKey('specRoot') -and $cfg.specRoot) { "$($cfg.specRoot)".TrimEnd('/') } else { 'docs/specs' }
 $missing = @(@('.specify/adopt/docs-plan.md', "$docsRoot/systems.md") | Where-Object { -not (Test-Path (Join-Path $Root $_)) })
 if ($missing) { Write-Error "adoption incomplete: $($missing -join ', ') missing. Start a worker to finish adoption (adopt-docs) before any other item."; exit 1 }
 $report = Invoke-WorkflowManager -Config $cfg -Root $Root -WhatIf:$WhatIf
 $dir = Join-Path $Root '.specify/manager'; New-ManagerDir $dir
+# Staffing is part of the pass: every item in a WIP slot with no live worker is a start-wkr or resume-wkr action,
+# unless it rightly waits (a recorded wait, a blocked tag, a state that waits on the operator).
+$adS = Get-BoardAdapter $cfg $Root
+$have = @($report.actions | ForEach-Object { "$($_.id)" })
+foreach ($a in @(Get-StaffingActions $cfg $Root $adS)) { if ("$($a.id)" -notin $have) { $report.actions += $a } }
 # archive: workers whose item is finished (Closed or Removed) and that hold nothing outstanding: no branch with
 # commits not on main, no open pull request, no worktree changes (#178). Each is still cleared by archive-check.ps1
 # before it is archived; a worker not listed here is never offered for archive.

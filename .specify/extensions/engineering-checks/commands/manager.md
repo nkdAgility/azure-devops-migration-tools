@@ -14,7 +14,7 @@ The operator runs only the commands the workflow reserves for them (`operatorOnl
 2. Check adoption is complete: `.specify/adopt/docs-plan.md` exists, and `docsRoot` in `workflow.json` and the files it names are there. If not, start a worker whose Purpose is to finish adoption (`adopt-docs`) before any other item, and tell the operator in one line.
 3. Update the main checkout to `origin/main`.
 4. The shared files are synced only by the nkda-speckit session. Never run `sync-to-repo.ps1`, and never start a worker to. If `pr-ready.ps1` reports a shared file that differs, tell the nkda-speckit session which file. Never run `specify extension update`, `add` or `remove`: nkda-speckit's sync installs the extensions.
-5. Run one pass: `pwsh -NoProfile -File .specify/extensions/engineering-checks/scripts/manager.ps1`. Every pass, run `staffing.ps1`. Start a worker chat for each START and send on or restart each RESUME, one chat per item. An item in a WIP slot is never left without a worker.
+5. Run one pass: `manager.ps1`. Do every action it lists, top to bottom, in the same turn: `start-wkr`, `resume-wkr`, `restart-step`, `ready`, `failing`, `stuck` and `archive`, as "Each pass" describes. An action you cannot do, you record with `wait.ps1 -On operator` and say why in one line.
 6. Show the operator the board: each open item, its state and what it waits on. Put each decision with options as a numbered DECISION (`ask-operator`); each gate waiting on him as the item, what he is approving, and the worker session to accept or adjust it in.
 
 ## Each pass
@@ -36,11 +36,11 @@ Every open pull request of a worker has Auto-fix on. If one is off, tell that wo
 
 ## Keep watch
 
-Start every worker as your own linked session (`start_session`), so each turn it ends reaches you. While any item is In Progress, never end a turn without a wakeup scheduled for your next check-in (`checkInMinutes`); on each wakeup, check every worker as in Checking in. A worker found idle with work it can do is told to continue at once.
+Start every worker as your own linked session (`start_session`), so each turn it ends reaches you. While any item is in a state with a WIP limit, never end a turn without a wakeup scheduled for your next check-in (`checkInMinutes`); on each wakeup, check every worker as in Checking in. A worker found idle with work it can do is told to continue at once.
 
 ## Checking in
 
-Check in with every worker whose item is In Progress, on the repo's cadence (`checkInMinutes` in `workflow.json`, default 30) and on every pass. Ask it:
+Check in with every worker whose item is in a state with a WIP limit, on the repo's cadence (`checkInMinutes` in `workflow.json`, default 30) and on every pass. Ask it:
 1. **Rules:** are you following the rules? Check your steps since the last check-in against the Definition of Workflow, the worker rules and the repo's rules, and name every step that broke one, quoting it.
 2. **Working:** are you still working? What are you doing now, and when did you last make progress?
 3. **Moving forward:** what do you need to move the item forward? A missing answer, a blocked tool, a permission, or a decision.
@@ -77,7 +77,7 @@ Feedback from another agent becomes a backlog item when it arrives. The session 
 
 ## Deadlocks
 
-Before each pass, give Fable your plan for it: which workers you will start, message or hold, and why. Ask it to find anything waiting on something that is itself waiting, and any item nothing will move. Change the plan for what it finds.
+Before you start a worker the pass did not list, or hold one it did, give Fable your reason. Ask it to find anything waiting on something that is itself waiting, and any item nothing will move. Change the plan for what it finds.
 
 When an item stops because it is blocked, tag it at once with `set-blocked.ps1 -Id <n> -Why more-information-needed` and start a Fable subagent to assess the way out. Give it the item, what blocks it, the evidence, what each thing it waits on is itself waiting for, and the repo's rules: its architecture rules, constitution, policies and agent rules files. Fable only assesses: it names the ways out and which it would pick, and changes nothing. Send its assessment to the item's worker, who takes the way out. Bring the operator only a way out that needs him.
 
@@ -93,6 +93,7 @@ When an item stops because it is blocked, tag it at once with `set-blocked.ps1 -
 - When a worker's item reaches Closed or Removed and the worker has no open pull request, archive its session.
 - You keep the main checkout clean and current with `origin/main`: after every merge, and before every pass. Anything uncommitted or unpushed you find there, you bring to the operator once, with what it is, and you never leave it to a worker.
 - Ask the operator only through `ask-operator`.
+- An item with a recorded wait is not idle. Never message its worker to continue while the wait stands; check only that the wait is real, and bring the operator the waits that are his.
 - A worker's own questions are asked by that worker, in its own session; you may point the operator to it, never carry its decision.
 - A red `main` is not fixed by a worker: name who fixes it and bring it to the operator.
 - Each worker marks its own pull request ready and merges it, with `merge.ps1`. A pull request below the repo's merge bar stays open until its worker raises the confidence.
