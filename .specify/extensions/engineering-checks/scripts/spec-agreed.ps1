@@ -49,7 +49,7 @@ elseif (-not $stored) {
     $m = [regex]::Matches($text, '(?m)^Spec presented:[ \t]*(?<p>\S+)[ \t]+sha256[ \t]+(?<h>[0-9a-f]{64})[ \t]*$') | Select-Object -Last 1
     if ($m) { $shownPath = $m.Groups['p'].Value; $shownHash = $m.Groups['h'].Value }
 }
-if (-not $shownHash) { Write-Error "#$id records no presented spec version, so the approval cannot be bound to what the operator saw."; exit 1 }
+if (-not $shownHash) { Write-Error "#$id records no presented spec version, so the approval cannot be bound to what the operator saw. Record the spec he was shown with present-spec.ps1 -Path <spec file> -Id $id, then run this again."; exit 1 }
 $found = Resolve-SpecPath '.' $shownPath
 if (-not $found) { Write-Error "The working spec $shownPath is missing."; exit 1 }
 $path = [IO.Path]::GetRelativePath((Get-Location), $found).Replace('\', '/')
@@ -67,7 +67,8 @@ if ($prior) {
     if (-not $same) {
         # Bound to another version: only an approval given for a later presentation replaces it.
         if (-not $shownAt -or "$($prior['at'])" -gt $shownAt) { Write-Error "This approval is already bound to another version; it is never rebound. Present the spec again and get a new approval."; exit 1 }
-        if ("$($prior['words'])" -eq $words) { Write-Error "the operator's recorded approval is older than the version presented to him; it needs his approval of the version presented, in his words."; exit 1 }
+        # A fixed button phrase repeats by design; it was already checked as his latest turn, so it is a new approval (#206).
+        if ("$($prior['words'])" -eq $words -and -not (Test-IsFixedApprovalPhrase $words)) { Write-Error "the operator's recorded approval is older than the version presented to him; it needs his approval of the version presented, in his words."; exit 1 }
     }
 }
 if (-not (Test-TextHash $path $shownHash)) { Write-Error "The spec $path changed after it was presented to the operator; present it again and get his approval."; exit 1 }
