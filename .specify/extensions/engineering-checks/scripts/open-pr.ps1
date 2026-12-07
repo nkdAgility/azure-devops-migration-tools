@@ -13,7 +13,8 @@ $topic = Get-TopicBranch '.' $id
 # Only a Bug is finished when its pull request merges. Any other item still has Validating and its Outcome Done ahead,
 # so the PR refers to it without a closing keyword: GitHub must not close its issue at merge.
 $cfg = Get-WorkflowConfig -Root '.'; $ad = Get-BoardAdapter $cfg '.'
-function Get-ItemLink($n) { $it = try { & $ad.GetItem "$n" } catch { $null }; if ($it -and "$($it['type'])" -eq 'Bug') { "Closes #$n" } else { "Refs #$n" } }
+# Never a closing keyword: the merge must not close the item; it closes when it reaches Closed (the operator, #133).
+function Get-ItemLink($n) { "Refs #$n" }
 if ($Wp) {
     $record = Get-Content (Get-ItemRecordPath '.' $id) -Raw -ErrorAction SilentlyContinue
     $section = [regex]::Match("$record" -replace "`r`n", "`n", "(?ms)^###\s*WP$Wp\b[^\n]*\n(.*?)(?=^#{2,3}\s|\z)")

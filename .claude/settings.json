@@ -52,7 +52,8 @@
       "Edit(.specify/assessments/**)",
       "Edit(.specify/reviews/**)",
       "Edit(.specify/items/**)",
-      "Edit(.specify/wkr/**)"
+      "Edit(.specify/wkr/**)",
+      "PowerShell(pwsh *.specify/extensions/engineering-checks/scripts/merge.ps1*)"
     ]
   },
   "enabledPlugins": {

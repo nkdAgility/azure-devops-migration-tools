@@ -898,7 +898,7 @@ function Get-SliceProblem([string]$Text, [string[]]$Layers = @()) {
             if (-not $m.Success) { return "${name}: no $l line" }
             $v = $m.Groups['v'].Value.Trim()
             if (-not $v -or $v -match '^(?i)(tbd|todo|-|n/?a)$') { return "${name}: $l is empty" }
-            if ($v -match '^(?i)not needed\b' -and $v -notmatch '^(?i)not needed:[ \t]*\S{3,}') { return "${name}: $l is 'not needed' with no reason" }
+            if ($v -match '^(?i)not needed\b' -and $v -notmatch '^(?i)not needed:[ \t]*\S{3,}') { return "${name}: $l says 'not needed' but not in the form 'not needed: <reason>' (a colon, then a reason of at least 3 characters): '$v'" }
         }
     }
     $null
