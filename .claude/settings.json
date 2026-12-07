@@ -42,10 +42,6 @@
   },
   "permissions": {
     "allow": [
-      "PowerShell(gh *)",
-      "PowerShell(az *)",
-      "Bash(gh *)",
-      "Bash(az *)",
       "PowerShell(pwsh *.specify/extensions/engineering-checks/scripts/publish-item-docs.ps1*)",
       "Edit(specs/**)",
       "Edit(.specify/bugs/**)",
@@ -53,7 +49,39 @@
       "Edit(.specify/reviews/**)",
       "Edit(.specify/items/**)",
       "Edit(.specify/wkr/**)",
-      "PowerShell(pwsh *.specify/extensions/engineering-checks/scripts/merge.ps1*)"
+      "PowerShell(pwsh *.specify/extensions/engineering-checks/scripts/merge.ps1*)",
+      "PowerShell(gh issue view *)",
+      "Bash(gh issue view *)",
+      "PowerShell(gh issue list *)",
+      "Bash(gh issue list *)",
+      "PowerShell(gh pr view *)",
+      "Bash(gh pr view *)",
+      "PowerShell(gh pr list *)",
+      "Bash(gh pr list *)",
+      "PowerShell(gh pr checks *)",
+      "Bash(gh pr checks *)",
+      "PowerShell(gh pr diff *)",
+      "Bash(gh pr diff *)",
+      "PowerShell(gh run view *)",
+      "Bash(gh run view *)",
+      "PowerShell(gh run list *)",
+      "Bash(gh run list *)",
+      "PowerShell(gh repo view *)",
+      "Bash(gh repo view *)",
+      "PowerShell(gh api -X GET *)",
+      "Bash(gh api -X GET *)",
+      "PowerShell(az * list*)",
+      "Bash(az * list*)",
+      "PowerShell(az * show*)",
+      "Bash(az * show*)"
+    ],
+    "deny": [
+      "PowerShell(gh pr merge *)",
+      "Bash(gh pr merge *)",
+      "PowerShell(gh pr ready *)",
+      "Bash(gh pr ready *)",
+      "PowerShell(gh pr create *)",
+      "Bash(gh pr create *)"
     ]
   },
   "enabledPlugins": {
