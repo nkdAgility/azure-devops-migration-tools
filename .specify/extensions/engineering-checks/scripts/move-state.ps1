@@ -22,6 +22,8 @@ if (Test-Path $cur) {
             ($wa -and $wa -eq $wb) -or ($ta -and ([IO.Path]::GetFullPath($ta).TrimEnd('\', '/') -eq [IO.Path]::GetFullPath($wt).TrimEnd('\', '/')))
         } $target $mine (Resolve-Path $Root).Path
         if ($target -ne $mine -and -not $ofMine -and -not $held) { "refused: #$target is not assigned to this worker (this worktree's current item is #$mine, and the board state gives #$target to another worker or to none). The worker #$target is assigned to moves it"; exit 1 }
+        # A back move (workflow.json backMoves) is the manager's, on the operator's word; never a worker's.
+        if ($item -and ($cfg.backMoves | Where-Object { $_.from -eq $item.state -and $_.to -eq $To })) { "refused: $($item.state) -> $To is a back move; only the manager makes it, on the operator's word"; exit 1 }
         if ($item -and $item.state -eq (Get-CategoryState $cfg 'Proposed')) { "refused: #$target is in $($item.state); only the manager moves an item out of it, on the operator's word"; exit 1 }
     }
 }
