@@ -1854,7 +1854,25 @@ namespace MigrationTools.Processors
         /// value; the work item fails with the field, the expected and the saved value, rather than carrying on.
         /// </summary>
         /// <summary>
-        /// On a rerun, compares every target revision with the source revision it replays (#3270): State, and every
+        /// The State the configured field maps give source revision <paramref name="sr"/>, as replay wrote it (#3404).
+        /// The maps run on an unsaved copy of the target that is never saved, with the review log muted; the source
+        /// revision is read again from the server, as replay reads it.
+        /// </summary>
+        private string MappedState(WorkItemData sourceWorkItem, Revision sr, WorkItem target)
+        {
+            var sourceRevision = sourceWorkItem.GetRevision((int)sr.Fields["System.Rev"].Value);
+            var scratch = target.Copy();
+            scratch.Fields["System.State"].Value = sr.Fields["System.State"].Value;
+            using (_reviewLog?.Mute())
+            {
+                CommonTools.FieldMappingTool.ApplyFieldMappings(sourceRevision, scratch.AsWorkItemData());
+            }
+            return scratch.Fields["System.State"].Value as string;
+        }
+
+        /// <summary>
+        /// On a rerun, compares every target revision with the source revision it replays (#3270): State (the source State
+        /// or, when that differs, the State the configured field maps give it, #3404), and every
         /// state-stamped date and By field (By through the user mapping). A target revision replays the source revision
         /// dated within 10 ms after it (the REST type-change save is dated 3 ms early) or, failing that, the latest source
         /// revision dated at or before it (a fix-up, a catch-up save, or a revision replayed with an adjusted date). A
@@ -1908,10 +1926,13 @@ namespace MigrationTools.Processors
                 }
                 var sourceState = sr.Fields["System.State"].Value as string;
                 var targetState = tr.Fields["System.State"].Value as string;
-                var stateMatches = string.Equals(sourceState, targetState, StringComparison.Ordinal);
+                string mappedState = null;
+                var stateMatches = RevisionState.Matches(sourceState, targetState,
+                    () => mappedState = MappedState(sourceWorkItem, sr, target));
                 if (!stateMatches)
                 {
-                    wrong.Add($"revision {tr.Index + 1} State is '{targetState}' but source revision {sr.Index + 1} is '{sourceState}'");
+                    wrong.Add($"revision {tr.Index + 1} State is '{targetState}' but source revision {sr.Index + 1} is '{sourceState}'"
+                        + (mappedState != null && mappedState != sourceState ? $" (mapped '{mappedState}')" : ""));
                 }
                 var stampedHere = new List<string>();
                 foreach (var field in fields)
@@ -2087,6 +2108,22 @@ namespace MigrationTools.Processors
             }
 
             return false;
+        }
+    }
+
+    /// <summary>
+    /// Whether a target revision's State is the one replay wrote for its source revision (#3404).
+    /// </summary>
+    internal static class RevisionState
+    {
+        /// <summary>
+        /// True when the target State is the source State or, only when it is not, the State the configured field maps
+        /// give the source revision. <paramref name="mappedState"/> reads the source again, so an in-sync item stays fast.
+        /// </summary>
+        public static bool Matches(string sourceState, string targetState, Func<string> mappedState)
+        {
+            if (string.Equals(sourceState, targetState, StringComparison.Ordinal)) return true;
+            return string.Equals(mappedState(), targetState, StringComparison.Ordinal);
         }
     }
 }

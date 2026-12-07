@@ -53,6 +53,18 @@ An attachment already on the target is not added again (#3424). See `platform/sp
   `notes_v1.txt` four times, then five.
 - `-BuildOutput` runs the assert's migrations with another build, as for rerun-3326.
 
+### rerun-3404
+
+A re-run passes a work item whose State a field map changed (#3404). See `platform/specs/tfs-object-model/rerun.md`.
+
+- **Seed**: 5 User Stories, each moved New then Active. `config.json` has a `FieldValueMap` on `System.State` that
+  maps Active to Resolved.
+- **Assert**: migrates the stories if the proof has not. Every target story is Resolved; an unchanged re-run exits 0
+  and fails nothing; after one target story is set to Closed, a State no map gives, a re-run exits non-zero and names
+  "State is 'Closed' but source revision N is 'Active' (mapped 'Resolved')". `main` before #3404 failed every story
+  on the unchanged re-run.
+- `-BuildOutput` runs the assert's migrations with another build, as for rerun-3326.
+
 ## Not poolable
 
 A scenario that cannot run in a pool project is listed here with its reason (at most 3).
