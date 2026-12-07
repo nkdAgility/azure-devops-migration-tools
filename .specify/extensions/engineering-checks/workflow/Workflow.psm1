@@ -481,11 +481,12 @@ function Get-TitleWords([string]$Title) {
     @([regex]::Matches("$Title".ToLowerInvariant(), '[a-z0-9]{3,}') | ForEach-Object { $_.Value } | Where-Object { $_ -notin $stop } | Select-Object -Unique)
 }
 function Get-DuplicateCandidates([object[]]$Items, [string]$Title, [double]$Threshold = 0.6) {
-    $mine = Get-TitleWords $Title
+    # Wrapped: a title with one key word comes back as a plain string, which has no Count under strict mode (Hub, 2026-12-07).
+    $mine = @(Get-TitleWords $Title)
     if (-not $mine.Count) { return @() }
     @(foreach ($i in $Items) {
         if (-not $i) { continue }
-        $theirs = Get-TitleWords "$($i.title)"
+        $theirs = @(Get-TitleWords "$($i.title)")
         if (-not $theirs.Count) { continue }
         $shared = @($mine | Where-Object { $_ -in $theirs }).Count
         # Shared words over the shorter title's words, so a short title inside a longer one still matches.
@@ -550,6 +551,12 @@ function Test-OperatorSaid([string]$Root = '.', [string]$Words, [int]$Days = 3, 
             if ($e.type -ne 'user' -or -not $e.PSObject.Properties['message'] -or -not $e.message -or ($e.PSObject.Properties['isMeta'] -and $e.isMeta)) { continue }
             $c = $e.message.content
             $text = if ($c -is [string]) { $c } else { (@($c) | Where-Object { $_.type -eq 'text' } | ForEach-Object text) -join "`n" }
+            # An answer the operator picked in a question card: the app records it in toolUseResult.answers, which an
+            # agent cannot write (the tool result text around it is the agent's own question, and is not read).
+            $tur = if ($e.PSObject.Properties['toolUseResult']) { $e.toolUseResult } else { $null }
+            if ($tur -and $tur -isnot [string] -and $tur.PSObject.Properties['answers'] -and $tur.answers) {
+                $text = (@($tur.answers.PSObject.Properties | ForEach-Object { "$($_.Value)" })) -join "`n"
+            }
             $text = $text -replace '(?s)<(system-reminder|cross-session-message|agent-message|task-notification|command-[a-z-]+|local-command-[a-z-]+)\b.*?</\1>', ' '
             # A hook's feedback arrives as a user turn but is not the operator's.
             if ($text -match '^\s*(Stop|PreToolUse|PostToolUse|UserPromptSubmit|SubagentStop) hook feedback:') { continue }

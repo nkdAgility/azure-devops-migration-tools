@@ -27,7 +27,8 @@ if ("$($call.tool_name)" -match 'archive_session$') {
         [Console]::Error.WriteLine("guard: archiving session '$sid' is refused: archive-check.ps1 -Id <item> -Session $sid has not cleared it in the last 15 minutes. A session whose item is open or that holds work not on main is never archived, and never offered for archive.")
         exit 2
     }
-    Remove-Item $ok -Force
+    # The clearance stands for its 15 minutes: the app may refuse the archive itself (session on screen or working),
+    # and the retry must not need a new check (nkda-speckit #190).
 }
 
 # Each command in a chain is checked on its own; git global options (git -C dir push) may come before push.
