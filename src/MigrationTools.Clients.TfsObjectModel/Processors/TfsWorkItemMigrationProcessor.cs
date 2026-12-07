@@ -894,6 +894,7 @@ namespace MigrationTools.Processors
                 Log.LogDebug("######################################################################################");
                 Log.LogDebug("ProcessWorkItem: {sourceWorkItemId}", sourceWorkItem.Id);
                 Log.LogDebug("######################################################################################");
+                if (retries == 0) _pendingStamps.Clear();
                 try
                 {
                     if (sourceWorkItem.Type != "Test Plan" && sourceWorkItem.Type != "Test Suite")
@@ -913,6 +914,8 @@ namespace MigrationTools.Processors
                             // A new target has no earlier revisions that could differ from the source.
                             _reviewLog.MarkChecked(WorkItemReviewCategory.RerunMismatch);
                             _rerunCounts.Set(RerunCounts.Outcome.Created);
+                            // No target was saved by an earlier attempt, so there is nothing of it to check.
+                            _pendingStamps.Clear();
                             targetWorkItem = ReplayRevisions(revisionsToMigrate, sourceWorkItem, null);
                             activity?.SetTag("Revisions", revisionsToMigrate.Count);
 
@@ -925,6 +928,13 @@ namespace MigrationTools.Processors
                             var sourceStamps = new Lazy<SourceStateStampedValues>(() => ReadSourceStateStampedValues(sourceWorkItem));
                             bool correctStamps;
                             _reviewLog.SetCurrentItem(targetId: targetWorkItem.Id);
+                            // Saves an attempt made before a network error are checked in Azure DevOps before the re-run
+                            // check, which would take a lost value in an earlier revision for history only (#3403).
+                            if (_pendingStamps.Count > 0)
+                            {
+                                VerifyStateStampedValuesStored(targetWorkItem, _pendingStamps);
+                                _pendingStamps.Clear();
+                            }
                             try
                             {
                                 correctStamps = VerifyMigratedRevisions(sourceWorkItem, targetWorkItem, sourceStamps);
@@ -1375,7 +1385,8 @@ namespace MigrationTools.Processors
                 }
                 var lastRevision = revisionsToMigrate.Last();
                 var sourceStamps = ReadSourceStateStampedValues(sourceWorkItem);
-                var savedStamps = new List<StampedSave>();
+                // Kept across a retry after a network error, so saves not yet checked in Azure DevOps are still checked (#3403).
+                var savedStamps = _pendingStamps;
 
                 foreach (var revision in revisionsToMigrate)
                 {
@@ -1582,6 +1593,7 @@ namespace MigrationTools.Processors
                 // The checks after each save read the object model's copy of the saved revision; this reads what Azure
                 // DevOps stored (#3305).
                 VerifyStateStampedValuesStored(targetWorkItem, savedStamps);
+                savedStamps.Clear();
                 // Attachments, links and the migration comment were saved with the replayed revisions (#3192),
                 // so there is no extra save here with a ChangedBy/ChangedDate later than the source history.
                 CommonTools.Attachment.CleanUpAfterSave();
@@ -2023,6 +2035,9 @@ namespace MigrationTools.Processors
         }
 
         /// <summary>A saved target revision: the save that made it, the target's type and state then, and the state-stamped values it must hold.</summary>
+        /// <summary>Saves of the current work item not yet checked in Azure DevOps; kept across a retry (#3403).</summary>
+        private readonly List<StampedSave> _pendingStamps = new List<StampedSave>();
+
         private sealed class StampedSave
         {
             public StampedSave(int targetRevision, StateStampedSave save, string targetType, string targetState, List<(string Field, object Expected, bool IsIdentity)> expected)
