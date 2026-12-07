@@ -61,6 +61,33 @@ namespace MigrationTools.Tests.Processors
         }
 
         [TestMethod, TestCategory("L0")]
+        public void NotStoredMessage_ServerHoldsTheValues_DoesNotFail()
+        {
+            // The object model's copy read ResolvedDate as empty in Committed, but Azure DevOps stored it (#3403).
+            var message = StateStampedFields.NotStoredMessage(3, 2, StateStampedSave.Replay, "Bug", "Committed", "p",
+                new (string, object, object, IdentityMatch)[]
+                {
+                    ("Microsoft.VSTS.Common.ResolvedDate", "2026-12-07T10:00:00Z", "2026-12-07T10:00:00Z", IdentityMatch.Same),
+                    ("Microsoft.VSTS.Common.ResolvedBy", "Ann", "Ann <ann@x>", IdentityMatch.Unproven),
+                });
+
+            Assert.IsNull(message);
+        }
+
+        [TestMethod, TestCategory("L0")]
+        public void NotStoredMessage_ServerLacksAValue_NamesTheSaveTypeStateAndProcess()
+        {
+            var message = StateStampedFields.NotStoredMessage(3, 2, StateStampedSave.Replay, "Bug", "Committed", "'Scrum' (system)",
+                new (string, object, object, IdentityMatch)[]
+                {
+                    ("Microsoft.VSTS.Common.ResolvedDate", "2026-12-07T10:00:00Z", null, IdentityMatch.Different),
+                    ("Microsoft.VSTS.Common.ResolvedBy", "Ann", "Ann", IdentityMatch.Same),
+                });
+
+            Assert.AreEqual("target revision 3 was not saved with the source's state-stamped values in the replay of a source revision (target type 'Bug', state 'Committed', process 'Scrum' (system)): Microsoft.VSTS.Common.ResolvedDate reads back from the server as '' but source revision 2 has '2026-12-07T10:00:00Z'.", message);
+        }
+
+        [TestMethod, TestCategory("L0")]
         public void NotSavedMessage_EachSave_IsNamed()
         {
             StringAssert.Contains(StateStampedFields.NotSavedMessage(1, StateStampedSave.Replay, "Bug", "Active", "p", new[] { "x" }), "in the replay of a source revision");

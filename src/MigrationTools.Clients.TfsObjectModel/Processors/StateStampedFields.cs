@@ -98,6 +98,20 @@ namespace MigrationTools.Processors
         }
 
         /// <summary>
+        /// The failure for one saved revision as Azure DevOps stored it, or null when every value it holds is the source's
+        /// or cannot be proven otherwise. Only this server read fails a work item; the object model's copy after a save
+        /// can read a stored value as empty (#3403).
+        /// </summary>
+        public static string NotStoredMessage(int revision, int sourceRevision, StateStampedSave save, string targetType, string targetState, string targetProcess,
+            IEnumerable<(string Field, object Expected, object Stored, IdentityMatch Match)> compared)
+        {
+            var differences = compared.Where(c => c.Match == IdentityMatch.Different)
+                .Select(c => $"{c.Field} reads back from the server as '{c.Stored}' but source revision {sourceRevision} has '{c.Expected}'")
+                .ToList();
+            return differences.Count == 0 ? null : NotSavedMessage(revision, save, targetType, targetState, targetProcess, differences);
+        }
+
+        /// <summary>
         /// True when the target value is the source value. Empty (null, DBNull or "") equals empty, so a source revision
         /// without the value requires the target to be empty too. Dates compare as the same instant whatever their kind;
         /// other values compare as ordinal strings.
