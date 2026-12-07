@@ -2,7 +2,10 @@ name: Build and deploy .NET Core application to Function App MigrationToolsTelem
 on:
   push:
     branches:
-    - topic/niggles
+    - main
+    paths:
+    - src/MigrationTools.Telemetery/**
+    - .github/workflows/MigrationToolsTelemetery.yml
 
 env:
   AZURE_FUNCTIONAPP_NAME: MigrationToolsTelemetery
