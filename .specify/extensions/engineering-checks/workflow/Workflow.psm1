@@ -687,7 +687,7 @@ function Get-StoredGate([string]$Root = '.', $Id, [string]$What) {
 # Whether a workflow gate gave the operator's approval: Result -> the 'result' gate accepted, Names -> the 'names' gate
 # approved, each still bound to the hash of the file he was shown.
 function Test-GateVerdict([string]$Root = '.', $Id, [string]$Name) {
-    $map = @{ Result = @('result', 'accept'); Names = @('names', 'approve') }
+    $map = @{ Result = @('result', 'accept'); Names = @('names', 'approve'); WP = @('wp', 'approve') }
     if (-not $map.ContainsKey($Name)) { return $false }
     $g = Get-StoredGate $Root $Id $map[$Name][0]
     if (-not $g -or "$($g['verdict'])" -ne $map[$Name][1]) { return $false }

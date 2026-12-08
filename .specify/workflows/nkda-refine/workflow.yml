@@ -11,15 +11,15 @@ inputs:
   item:
     type: string
     required: true
-    prompt: "You are one step inside a workflow run, not the worker: do only this step, and never rename the chat or run next.ps1 or wait.ps1. Item reference (#123)"
+    prompt: "Item reference (#123)"
   integration:
     type: string
     default: "auto"
-    prompt: "You are one step inside a workflow run, not the worker: do only this step, and never rename the chat or run next.ps1 or wait.ps1. Integration to use ('auto' uses the project's initialized integration)"
+    prompt: "Integration to use ('auto' uses the project's initialized integration)"
   wp_verdict:
     type: string
     default: ""
-    prompt: "You are one step inside a workflow run, not the worker: do only this step, and never rename the chat or run next.ps1 or wait.ps1. the operator's verdict on the WP as written (approve or reject), for a non-interactive resume"
+    prompt: "the operator's verdict on the WP as written (approve or reject), for a non-interactive resume"
 steps:
   - id: intake
     type: shell

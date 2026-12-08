@@ -2,12 +2,12 @@
 # file changed after it was presented, or when nothing was presented. -Close then moves the item to Closed.
 # The verdict must also be his own words in a session of this checkout, "<verdict> #<id>" (typed or a card answer), so an
 # agent passing the verdict to the run cannot stand in for him. The item record must be unchanged since it was shown.
-param([Parameter(Mandatory)]$Id, [Parameter(Mandatory)][ValidateSet('names', 'accept')][string]$Gate,
+param([Parameter(Mandatory)]$Id, [Parameter(Mandatory)][ValidateSet('wp', 'names', 'accept')][string]$Gate,
     [Parameter(Mandatory)][string]$Verdict, [switch]$Close, [string]$Root = '.')
 $ErrorActionPreference = 'Stop'
 Import-Module (Join-Path $PSScriptRoot '..\workflow\Workflow.psm1') -Force
 $Id = "$Id".TrimStart('#')
-$what = if ($Gate -eq 'accept') { 'result' } else { 'names' }
+$what = switch ($Gate) { 'accept' { 'result' } 'wp' { 'wp' } default { 'names' } }
 $shown = Get-StoredGate $Root $Id $what
 if (-not $shown) { Write-Error "#$Id has no presented $what, so the verdict cannot be bound to what the operator saw."; exit 1 }
 $file = Join-Path $Root $shown['path']
