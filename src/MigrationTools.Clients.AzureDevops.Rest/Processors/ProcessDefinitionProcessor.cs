@@ -146,7 +146,11 @@ namespace MigrationTools.Processors
                     }
                 });
 
-                await SourceModel.ProcessDefinitions.Values.ParallelForEachAsync(Math.Max(1,Options.MaxDegreeOfParallelism), SyncProcess);
+                // One process at a time: the work item type, page and group dictionaries of the target model are shared and not thread-safe.
+                foreach (var sourceProc in SourceModel.ProcessDefinitions.Values)
+                {
+                    await SyncProcess(sourceProc);
+                }
 
                 if (Target.FailedSyncWrites > 0)
                 {
