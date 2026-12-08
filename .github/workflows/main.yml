@@ -751,6 +751,8 @@ jobs:
           } finally {
             Remove-Item -Recurse -Force _releasecheck -ErrorAction SilentlyContinue
           }
+          # A skipped deploy is a handled outcome: the runner's pwsh wrapper would otherwise exit with git's last code.
+          exit 0
       - name: Download a single artifact
         uses: actions/download-artifact@v6
         with:
