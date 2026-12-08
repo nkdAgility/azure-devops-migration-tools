@@ -11,7 +11,7 @@ The README's Metrics badges are served by the Azure Function app `MigrationTools
 ## What a badge means
 
 - A value: the query succeeded and found data.
-- "No Data" (HTTP 200): the query succeeded but returned no rows or a zero total. Check that `MigrationTool16` is still linked to a live workspace and that `APP_INSIGHTS_APP_ID` names it.
+- "No Data" (HTTP 200): the query succeeded but returned no rows, a zero total, or (for a badge asked for a version) no row for that version. Check that `MigrationTool16` is still linked to a live workspace and that `APP_INSIGHTS_APP_ID` names it.
 - HTTP 400: a setting is missing or the query failed, for example an invalid API key.
 
 ## Deploying
