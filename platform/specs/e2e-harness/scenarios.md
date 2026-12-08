@@ -58,8 +58,9 @@ An attachment already on the target is not added again (#3424). See `platform/sp
 A re-run passes a work item whose State a field map changed (#3404). See `platform/specs/tfs-object-model/rerun.md`.
 
 - **Seed**: 5 User Stories, each moved New then Active. `config.json` has a `FieldValueMap` on `System.State` that
-  maps Active to Resolved.
-- **Assert**: migrates the stories if the proof has not. Every target story is Resolved; an unchanged re-run exits 0
+  maps Active to Resolved. A second target takes `config-otherfield.json`, whose `FieldValueMap` writes State from
+  another field: Priority 2 to Resolved.
+- **Assert**: runs the checks below once for each config. Migrates the stories if the proof has not. Every target story is Resolved; an unchanged re-run exits 0
   and fails nothing; after one target story is set to Closed, a State no map gives, a re-run exits non-zero and names
   "State is 'Closed' but source revision N is 'Active' (mapped 'Resolved')". `main` before #3404 failed every story
   on the unchanged re-run.
