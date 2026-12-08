@@ -12,7 +12,9 @@ Import-Module (Join-Path $PSScriptRoot "..\..\E2EProcess.psm1") -Force
 $srcOrg = "nkdagility-adomt-source"; $tgtOrg = "nkdagility-adomt-target"; $Process = "amt3454-scratch"
 
 Set-E2EOrg $tgtOrg
-if ((Get-E2EProcessId $Process $tgtOrg) -or (Get-E2EProcessId "amt3454-scratch2" $tgtOrg)) { throw "Process $Process already exists in $tgtOrg; run cleanup.ps1 first." }
+foreach ($leftover in $Process, "amt3454-scratch2", "amt3454-scratch-tgt") {
+    if (Get-E2EProcessId $leftover $tgtOrg) { throw "Process $leftover already exists in $tgtOrg; run cleanup.ps1 first." }
+}
 New-E2EProject -Name "amt3454-tgt" -Process "amte2e-agile" -Org $tgtOrg | Out-Null
 
 Set-E2EOrg $srcOrg
