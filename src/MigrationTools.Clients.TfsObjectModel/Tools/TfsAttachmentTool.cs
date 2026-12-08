@@ -118,7 +118,7 @@ namespace MigrationTools.Tools
                 catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
                 {
                     // Nothing in the old folder is needed, and reusing it could upload a stale or locked file.
-                    string fresh = Path.Combine(folder, Guid.NewGuid().ToString("N").Substring(0, 8));
+                    string fresh = Path.Combine(Options.ExportBasePath, sourceWorkItemId + "-" + Guid.NewGuid().ToString("N").Substring(0, 8));
                     Log.LogWarning(ex, "AttachmentMigrationEnricher: Unable to delete the attachment working folder {Folder}; exporting to {FreshFolder} instead.", folder, fresh);
                     folder = fresh;
                 }
