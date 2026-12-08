@@ -14,3 +14,12 @@ prose is written by hand and changes with the behaviour it describes.
   (#3326).
 
 The behaviour behind these pages is in `platform/specs/tfs-object-model/rerun.md`.
+
+## Process definition processor
+
+- `reference/processors/process-definition-processor/index.md` describes which processes are migrated when
+  `Processes` is left out, empty or `*` (every custom process, system processes skipped) and that a process with no
+  `ProcessMaps` entry keeps its source name (#3454). The option descriptions in `docs/data/` and
+  `docs/static/schema/` come from `ProcessDefinitionProcessorOptions`.
+
+The behaviour behind this page is in `platform/specs/rest-client/process-definition-processor.md`.

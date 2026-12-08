@@ -102,3 +102,17 @@ Re-running Plans and Suites into an existing target plan adds the Test Cases mis
 ### sharedsteps-3256
 
 Seeds a Shared Steps, a Shared Parameter and a Test Case that uses both. `config.json` migrates only the Test Case, and `assert.ps1` (default `-Expect Unresolved`, the shape the done-check proof runs) checks that both references keep their source ids and are reported (two warnings, two `reference-left-on-source` review rows, and the summary count). `config-all.json` then migrates all three, and `assert.ps1 -Expect Resolved` checks that the re-run points both references at the target copies. `run.ps1` does all of it in one go (seed, both runs, both assertions, then deletes the scratch projects) and exits 0 only when both pass. (#3256)
+
+## Manual scenarios
+
+### procdef-defaults
+
+`ProcessDefinitionProcessor` with `Processes` or `ProcessMaps` left out (#3454). Run by hand, not by the proof:
+`seed.ps1`, then `Invoke-MigrationE2E.ps1` with one of its configs, then `cleanup.ps1` in the same session (or with
+`AMTE2E_POOL_OWNER` set to the seed's owner), which releases the pool projects and deletes `amt3454-scratch` and
+`amt3454-scratch-tgt` from both orgs.
+
+- `config.json`: `Processes` names `amt3454-scratch` only, `ProcessMaps` left out. Exits 0, the process created in the target under its own name.
+- `config-processes-omitted.json`: `Processes` left out. Run on `main` only, to show the crash: on a fixed build it
+  would write every custom source process to the shared target.
+- `config-both-set.json`: both set, mapping to `amt3454-scratch-tgt`; exits 0 on `main` and on the fix.
