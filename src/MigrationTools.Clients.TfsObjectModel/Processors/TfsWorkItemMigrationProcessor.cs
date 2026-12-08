@@ -894,6 +894,7 @@ namespace MigrationTools.Processors
                 Log.LogDebug("######################################################################################");
                 Log.LogDebug("ProcessWorkItem: {sourceWorkItemId}", sourceWorkItem.Id);
                 Log.LogDebug("######################################################################################");
+                if (retries == 0) _pendingStamps.Clear();
                 try
                 {
                     if (sourceWorkItem.Type != "Test Plan" && sourceWorkItem.Type != "Test Suite")
@@ -913,6 +914,8 @@ namespace MigrationTools.Processors
                             // A new target has no earlier revisions that could differ from the source.
                             _reviewLog.MarkChecked(WorkItemReviewCategory.RerunMismatch);
                             _rerunCounts.Set(RerunCounts.Outcome.Created);
+                            // No target was saved by an earlier attempt, so there is nothing of it to check.
+                            _pendingStamps.Clear();
                             targetWorkItem = ReplayRevisions(revisionsToMigrate, sourceWorkItem, null);
                             activity?.SetTag("Revisions", revisionsToMigrate.Count);
 
@@ -925,6 +928,13 @@ namespace MigrationTools.Processors
                             var sourceStamps = new Lazy<SourceStateStampedValues>(() => ReadSourceStateStampedValues(sourceWorkItem));
                             bool correctStamps;
                             _reviewLog.SetCurrentItem(targetId: targetWorkItem.Id);
+                            // Saves an attempt made before a network error are checked in Azure DevOps before the re-run
+                            // check, which would take a lost value in an earlier revision for history only (#3403).
+                            if (_pendingStamps.Count > 0)
+                            {
+                                VerifyStateStampedValuesStored(targetWorkItem, _pendingStamps);
+                                _pendingStamps.Clear();
+                            }
                             try
                             {
                                 correctStamps = VerifyMigratedRevisions(sourceWorkItem, targetWorkItem, sourceStamps);
@@ -1000,8 +1010,8 @@ namespace MigrationTools.Processors
                             if (stampCorrection != null)
                             {
                                 var corrected = targetWorkItem.ToWorkItem();
-                                VerifyStateStampedFieldsSaved(corrected.Rev, f => corrected.Fields[f].Value, stampCorrection);
-                                VerifyStateStampedValuesStored(targetWorkItem, new List<(int, int, List<(string Field, object Expected, bool IsIdentity)>)> { (corrected.Rev, sourceWorkItem.Rev, stampCorrection) });
+                                var correction = VerifyStateStampedFieldsSaved(corrected.Rev, StateStampedSave.Correction, corrected, f => corrected.Fields[f].Value, stampCorrection);
+                                VerifyStateStampedValuesStored(targetWorkItem, new List<StampedSave> { correction.Of(sourceWorkItem.Rev) });
                                 Log.LogInformation("Target work item {TargetId}: state-stamped values saved as the source values.", corrected.Id);
                             }
                         }
@@ -1375,7 +1385,8 @@ namespace MigrationTools.Processors
                 }
                 var lastRevision = revisionsToMigrate.Last();
                 var sourceStamps = ReadSourceStateStampedValues(sourceWorkItem);
-                var savedStamps = new List<(int TargetRevision, int SourceRevision, List<(string Field, object Expected, bool IsIdentity)> Expected)>();
+                // Kept across a retry after a network error, so saves not yet checked in Azure DevOps are still checked (#3403).
+                var savedStamps = _pendingStamps;
 
                 foreach (var revision in revisionsToMigrate)
                 {
@@ -1455,7 +1466,9 @@ namespace MigrationTools.Processors
                         }
                         );
                         // The type change commits the new state, so it must carry the source's state-stamped values too (#3270).
-                        var typeChangeStamps = GetStateStampedTargetValues(currentRevisionWorkItem.ToWorkItem(), targetWorkItem.ToWorkItem(), sourceStamps);
+                        // The fields of the type it becomes: the old type's would expect a field the new type cannot hold (#3403).
+                        var newType = targetWorkItem.ToWorkItem().Project.WorkItemTypes[destType];
+                        var typeChangeStamps = GetStateStampedTargetValues(currentRevisionWorkItem.ToWorkItem(), targetWorkItem.ToWorkItem(), sourceStamps, newType);
                         foreach (var (field, value, _) in typeChangeStamps)
                         {
                             patchDocument.Add(new JsonPatchOperation()
@@ -1466,15 +1479,20 @@ namespace MigrationTools.Processors
                                 Value = value is DateTime d ? (object)ObjectModelFieldWriter.ToInternalDate(d) : value ?? ""
                             });
                         }
+                        // Check the revisions saved so far in Azure DevOps while the target is still the old type: a re-run
+                        // compares history with the current type's fields only, so a value lost in a field the new type
+                        // lacks would never be seen again (#3403).
+                        VerifyStateStampedValuesStored(targetWorkItem, savedStamps);
+                        savedStamps.Clear();
                         var result = workItemTrackingClient.UpdateWorkItemAsync(patchDocument, workItemId, bypassRules: true).Result;
                         targetWorkItem = Target.WorkItems.GetWorkItem(workItemId);
                         // Check the committed revision as the object model reads it, the same form as every other check:
                         // REST qualifies every identity, the object model only display names that several accounts share.
                         var typeChanged = targetWorkItem.ToWorkItem();
                         var committed = typeChanged.Revisions[typeChanged.Revisions.Count - 1];
-                        VerifyStateStampedFieldsSaved(result.Rev ?? typeChanged.Rev,
+                        var typeChangeSave = VerifyStateStampedFieldsSaved(result.Rev ?? typeChanged.Rev, StateStampedSave.TypeChange, typeChanged,
                             f => committed.Fields.Contains(f) ? committed.Fields[f].Value : null, typeChangeStamps);
-                        savedStamps.Add((result.Rev ?? typeChanged.Rev, revision.Number, typeChangeStamps));
+                        savedStamps.Add(typeChangeSave.Of(revision.Number));
                     }
                     PopulateWorkItem(currentRevisionWorkItem, targetWorkItem, destType);
 
@@ -1547,8 +1565,8 @@ namespace MigrationTools.Processors
                         targetWorkItem.SaveToAzureDevOps();
                         var saved = targetWorkItem.ToWorkItem();
                         _reviewLog.SetCurrentItem(targetId: targetWorkItem.Id);
-                        VerifyStateStampedFieldsSaved(saved.Rev, f => saved.Fields[f].Value, stampedFields);
-                        savedStamps.Add((saved.Rev, revision.Number, stampedFields));
+                        var replay = VerifyStateStampedFieldsSaved(saved.Rev, StateStampedSave.Replay, saved, f => saved.Fields[f].Value, stampedFields);
+                        savedStamps.Add(replay.Of(revision.Number));
                         CommonTools.Attachment.CleanUpAfterSave();
                         if (CommonTools.WorkItemLink.HasDeferredLinks)
                         {
@@ -1575,6 +1593,7 @@ namespace MigrationTools.Processors
                 // The checks after each save read the object model's copy of the saved revision; this reads what Azure
                 // DevOps stored (#3305).
                 VerifyStateStampedValuesStored(targetWorkItem, savedStamps);
+                savedStamps.Clear();
                 // Attachments, links and the migration comment were saved with the replayed revisions (#3192),
                 // so there is no extra save here with a ChangedBy/ChangedDate later than the source history.
                 CommonTools.Attachment.CleanUpAfterSave();
@@ -1690,32 +1709,33 @@ namespace MigrationTools.Processors
 
         /// <summary>
         /// Loads the target work item again from the server after the replay and checks each revision saved in it holds
-        /// the state-stamped values it was saved with (#3305). The check after each save reads the object model's copy,
-        /// which keeps a value it sent even if Azure DevOps did not store it. Fails the work item with the revision, the
-        /// field and both values; a re-run then sets the current values (see <see cref="VerifyMigratedRevisions"/>).
+        /// the state-stamped values it was saved with (#3305). This read, not the object model's copy after each save,
+        /// decides (#3403); it runs before a type change too. Fails the work item with, for the first ten revisions that
+        /// differ, the save, the target's type and state then, the target process, the field and both values, and the
+        /// count of any others; an identity that cannot be proven either way is a warning, not a failure; a re-run then sets the current values (see <see cref="VerifyMigratedRevisions"/>).
         /// </summary>
-        private void VerifyStateStampedValuesStored(WorkItemData targetWorkItem, List<(int TargetRevision, int SourceRevision, List<(string Field, object Expected, bool IsIdentity)> Expected)> saved)
+        private void VerifyStateStampedValuesStored(WorkItemData targetWorkItem, List<StampedSave> saved)
         {
             if (saved.Count == 0) return;
             var stored = ReadRevisionsAgain(Target.WorkItems, int.Parse(targetWorkItem.Id), "target");
             var wrong = new List<string>();
             var unproven = new List<string>();
-            foreach (var (targetRevision, sourceRevision, expected) in saved)
+            foreach (var s in saved)
             {
-                foreach (var (field, value, isIdentity) in expected)
+                var compared = new List<(string Field, object Expected, object Stored, IdentityMatch Match)>();
+                foreach (var (field, value, isIdentity) in s.Expected)
                 {
-                    var actual = stored.Value(targetRevision, field);
+                    var actual = stored.Value(s.TargetRevision, field);
                     // Identities compare as accounts, as on a re-run (#3290): the same account can read back in another form.
                     var match = SourceStateStampedValues.CompareStored(value, actual, isIdentity, TargetAccountsNamed);
-                    if (match == IdentityMatch.Different)
+                    compared.Add((field, value, actual, match));
+                    if (match == IdentityMatch.Unproven)
                     {
-                        wrong.Add($"revision {targetRevision} (source revision {sourceRevision}) {field} reads back from the server as '{actual}' but the source is '{value}'");
-                    }
-                    else if (match == IdentityMatch.Unproven)
-                    {
-                        unproven.Add($"revision {targetRevision} {field} '{actual}' against '{value}'");
+                        unproven.Add($"revision {s.TargetRevision} {field} '{actual}' against '{value}'");
                     }
                 }
+                var failure = StateStampedFields.NotStoredMessage(s.TargetRevision, s.SourceRevision, s.Save, s.TargetType, s.TargetState, TargetProcess, compared);
+                if (failure != null) wrong.Add(failure);
             }
             if (unproven.Count > 0)
             {
@@ -1725,7 +1745,7 @@ namespace MigrationTools.Processors
             }
             if (wrong.Count > 0)
             {
-                throw new InvalidOperationException($"the target was not stored with the source's state-stamped values: {string.Join("; ", wrong.Take(10))}{(wrong.Count > 10 ? $"; and {wrong.Count - 10} more" : "")}.");
+                throw new InvalidOperationException(string.Join(" ", wrong.Take(10)) + (wrong.Count > 10 ? $" And {wrong.Count - 10} more revisions." : ""));
             }
             Log.LogDebug("Target work item {TargetId}: {Count} saved revisions hold the source's state-stamped values in Azure DevOps.", targetWorkItem.Id, saved.Count);
         }
@@ -1741,28 +1761,30 @@ namespace MigrationTools.Processors
         /// The value each state-stamped field on the target must have after saving <paramref name="source"/>: the source
         /// value (By fields through the user mapping), or empty when the source has none. When the source work item type
         /// has no such field, a value a field map set in this revision is kept; otherwise the field must be empty, so the
-        /// service cannot leave its own stamp there unnoticed (#3270).
+        /// service cannot leave its own stamp there unnoticed (#3270). <paramref name="savedAs"/> is the type the target is
+        /// saved as when that is not its current type (a type change): the fields are that type's (#3403).
         /// </summary>
-        private List<(string Field, object Expected, bool IsIdentity)> GetStateStampedTargetValues(WorkItem source, WorkItem target, SourceStateStampedValues sourceValues)
+        private List<(string Field, object Expected, bool IsIdentity)> GetStateStampedTargetValues(WorkItem source, WorkItem target, SourceStateStampedValues sourceValues, WorkItemType savedAs = null)
         {
-            var targetFields = new List<string>();
-            var closedTarget = GetClosedDateField(target);
-            if (closedTarget != null) targetFields.Add(closedTarget);
-            targetFields.AddRange(StateStampedFields.Fields.Where(f => target.Fields.Contains(f)));
+            Func<string, bool> hasField = savedAs == null ? target.Fields.Contains : savedAs.FieldDefinitions.Contains;
+            var targetFields = StateStampedFields.FieldsOnType(hasField);
+            var closedTarget = targetFields.FirstOrDefault(f => f == StateStampedFields.CommonClosedDate || f == StateStampedFields.SystemClosedDate);
 
             var values = new List<(string Field, object Expected, bool IsIdentity)>();
             foreach (var targetField in targetFields)
             {
-                var field = target.Fields[targetField];
-                var isIdentity = field.FieldDefinition.IsIdentity;
+                var onTarget = target.Fields.Contains(targetField);
+                var field = onTarget ? target.Fields[targetField] : null;
+                var isIdentity = onTarget ? field.FieldDefinition.IsIdentity : savedAs.FieldDefinitions[targetField].IsIdentity;
+                var changedByUser = onTarget && field.IsChangedByUser;
                 var sourceField = source.Fields.Contains(targetField) ? targetField
                     : targetField == closedTarget ? GetClosedDateField(source) : null;
                 object value;
                 if (sourceField == null)
                 {
-                    value = field.IsChangedByUser ? field.Value : null;
+                    value = changedByUser ? field.Value : null;
                     Log.LogDebug("State-stamped field {Field} is not on source type {SourceType}; the target keeps {Value} ({Origin}).",
-                        targetField, source.Type.Name, value, field.IsChangedByUser ? "set by a field map" : "empty");
+                        targetField, source.Type.Name, value, changedByUser ? "set by a field map" : "empty");
                 }
                 else
                 {
@@ -2003,8 +2025,13 @@ namespace MigrationTools.Processors
             return latestNeedsCorrection;
         }
 
-
-        private void VerifyStateStampedFieldsSaved(int revision, Func<string, object> savedValue, List<(string Field, object Expected, bool IsIdentity)> expected)
+        /// <summary>
+        /// Compares the object model's copy of a saved revision with the source's state-stamped values (#3270) and records
+        /// the save, with the target's type and state, for the server re-read. The copy can read a stored value as empty
+        /// in some states, so a difference here is logged only; <see cref="VerifyStateStampedValuesStored"/> fails the
+        /// work item when Azure DevOps does not hold a value (#3403).
+        /// </summary>
+        private StampedSave VerifyStateStampedFieldsSaved(int revision, StateStampedSave save, WorkItem savedItem, Func<string, object> savedValue, List<(string Field, object Expected, bool IsIdentity)> expected)
         {
             IdentityMatch Compare((string Field, object Expected, bool IsIdentity) e) => e.IsIdentity
                 ? StateStampedFields.CompareIdentity(e.Expected, savedValue(e.Field), TargetAccountsNamed)
@@ -2015,12 +2042,73 @@ namespace MigrationTools.Processors
                 Log.LogWarning("Target revision {Revision}: could not confirm that {Field} saved as '{Saved}' is the account '{Expected}', because the account behind the display name could not be read or the name is shared.",
                     revision, e.Field, savedValue(e.Field), e.Expected);
             }
-            var wrong = results.Where(r => r.Match == IdentityMatch.Different)
-                .Select(r => $"{r.e.Field} saved as '{savedValue(r.e.Field)}' but the source is '{r.e.Expected}'")
-                .ToList();
+            var wrong = StateStampedFields.CopyDifferences(results.Select(r => (r.e.Field, r.e.Expected, savedValue(r.e.Field), r.Match)));
             if (wrong.Count > 0)
             {
-                throw new InvalidOperationException($"target revision {revision} was not saved with the source's state-stamped values: {string.Join("; ", wrong)}.");
+                // The object model's copy can read a value as empty in some states although Azure DevOps stored it
+                // (#3403), so the copy never fails the work item: the server re-read (VerifyStateStampedValuesStored) decides.
+                Log.LogDebug("Target revision {Revision}: the object model's copy after {Save} (type '{Type}', state '{State}') differs from the source; Azure DevOps is checked next: {Differences}",
+                    revision, save, savedItem.Type.Name, savedItem.State, string.Join("; ", wrong));
+            }
+            return new StampedSave(revision, save, savedItem.Type.Name, savedItem.State, expected);
+        }
+
+        /// <summary>Saves of the current work item not yet checked in Azure DevOps; kept across a retry (#3403).</summary>
+        private readonly List<StampedSave> _pendingStamps = new List<StampedSave>();
+
+        /// <summary>A saved target revision: the save that made it, the target's type and state then, and the state-stamped values it must hold.</summary>
+        private sealed class StampedSave
+        {
+            public StampedSave(int targetRevision, StateStampedSave save, string targetType, string targetState, List<(string Field, object Expected, bool IsIdentity)> expected)
+            {
+                TargetRevision = targetRevision; Save = save; TargetType = targetType; TargetState = targetState; Expected = expected;
+            }
+            public int TargetRevision { get; }
+            public int SourceRevision { get; private set; }
+            public StateStampedSave Save { get; }
+            public string TargetType { get; }
+            public string TargetState { get; }
+            public List<(string Field, object Expected, bool IsIdentity)> Expected { get; }
+            public StampedSave Of(int sourceRevision) { SourceRevision = sourceRevision; return this; }
+        }
+
+        private string _targetProcess;
+        private bool _targetProcessRead;
+
+        /// <summary>
+        /// The target project's process, as '<c>Name</c> (<c>inherited</c>|<c>system</c>|<c>XML</c>)', for the state-stamped
+        /// failure (#3403). Read once per run, only when a failure needs it; null when it cannot be read, so the failure
+        /// says 'unknown' and its own reason stands.
+        /// </summary>
+        private string TargetProcess
+        {
+            get
+            {
+                if (_targetProcessRead) return _targetProcess;
+                _targetProcessRead = true;
+                try
+                {
+                    var connection = new VssConnection(Target.Options.Collection, Target.Options.Authentication.CreateRestCredentials());
+                    var projects = connection.GetClient<Microsoft.TeamFoundation.Core.WebApi.ProjectHttpClient>();
+                    var project = projects.GetProject(Target.Options.Project).Result;
+                    var processIdValue = projects.GetProjectPropertiesAsync(project.Id, new[] { "System.ProcessTemplateType" }).Result.FirstOrDefault()?.Value?.ToString();
+                    if (!Guid.TryParse(processIdValue, out var processId)) return null;
+                    var process = connection.GetClient<Microsoft.TeamFoundation.WorkItemTracking.Process.WebApi.WorkItemTrackingProcessHttpClient>()
+                        .GetProcessByItsIdAsync(processId).Result;
+                    var kind = process.CustomizationType switch
+                    {
+                        Microsoft.TeamFoundation.WorkItemTracking.Process.WebApi.Models.CustomizationType.Inherited => "inherited",
+                        Microsoft.TeamFoundation.WorkItemTracking.Process.WebApi.Models.CustomizationType.System => "system",
+                        Microsoft.TeamFoundation.WorkItemTracking.Process.WebApi.Models.CustomizationType.Custom => "XML",
+                        _ => process.CustomizationType.ToString(),
+                    };
+                    _targetProcess = $"'{process.Name}' ({kind})";
+                }
+                catch (Exception ex)
+                {
+                    Log.LogDebug(ex, "Could not read the target process for the state-stamped failure; it is reported as unknown.");
+                }
+                return _targetProcess;
             }
         }
 
