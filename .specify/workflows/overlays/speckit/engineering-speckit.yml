@@ -8,19 +8,13 @@ edits:
       id: nkda-intake
       type: shell
       run: "pwsh -NoProfile -File .specify/extensions/engineering-checks/scripts/intake.ps1 -Route speckit -Text \"{{ inputs.spec }}\""
-  - insert_before: specify
-    step:
-      id: nkda-inputs
-      type: shell
-      output_format: json
-      run: "pwsh -NoProfile -File .specify/extensions/engineering-checks/scripts/wf-inputs.ps1"
   - insert_after: specify
     step:
       id: nkda-challenge
       type: prompt
       integration: "{{ inputs.integration }}"
       timeout: 1800
-      prompt: "You are one step inside a workflow run, not the worker: do only this step, and never rename the chat or run next.ps1 or wait.ps1. The item's issue and templates are in .specify/runs/{{ steps.nkda-inputs.output.data.id }}/; read them there, and do not run gh or any script. Follow the instructions in .specify/extensions/engineering-checks/commands/challenge.md exactly. Arguments: "
+      prompt: "You are one step inside a workflow run, not the worker: do only this step, and never rename the chat or run next.ps1 or wait.ps1. Follow the instructions in .specify/extensions/engineering-checks/commands/challenge.md exactly. Arguments: "
   - insert_after: specify
     step:
       id: nkda-challenge-clean
@@ -32,7 +26,7 @@ edits:
       type: prompt
       integration: "{{ inputs.integration }}"
       timeout: 1800
-      prompt: "You are one step inside a workflow run, not the worker: do only this step, and never rename the chat or run next.ps1 or wait.ps1. The item's issue and templates are in .specify/runs/{{ steps.nkda-inputs.output.data.id }}/; read them there, and do not run gh or any script. Follow the instructions in .specify/extensions/engineering-checks/commands/define-e2e-scenarios.md exactly. Arguments: "
+      prompt: "You are one step inside a workflow run, not the worker: do only this step, and never rename the chat or run next.ps1 or wait.ps1. Follow the instructions in .specify/extensions/engineering-checks/commands/define-e2e-scenarios.md exactly. Arguments: "
   - insert_after: plan
     step:
       id: nkda-spec-to-item
@@ -54,22 +48,22 @@ edits:
           type: prompt
           integration: "{{ inputs.integration }}"
           timeout: 1800
-          prompt: "You are one step inside a workflow run, not the worker: do only this step, and never rename the chat or run next.ps1 or wait.ps1. The item's issue and templates are in .specify/runs/{{ steps.nkda-inputs.output.data.id }}/; read them there, and do not run gh or any script. Follow the instructions in .specify/extensions/engineering-checks/commands/api-story.md exactly. Arguments: none"
+          prompt: "You are one step inside a workflow run, not the worker: do only this step, and never rename the chat or run next.ps1 or wait.ps1. Follow the instructions in .specify/extensions/engineering-checks/commands/api-story.md exactly. Arguments: none"
         - id: nkda-mcp-story
           type: prompt
           integration: "{{ inputs.integration }}"
           timeout: 1800
-          prompt: "You are one step inside a workflow run, not the worker: do only this step, and never rename the chat or run next.ps1 or wait.ps1. The item's issue and templates are in .specify/runs/{{ steps.nkda-inputs.output.data.id }}/; read them there, and do not run gh or any script. Follow the instructions in .specify/extensions/engineering-checks/commands/mcp-story.md exactly. Arguments: none"
+          prompt: "You are one step inside a workflow run, not the worker: do only this step, and never rename the chat or run next.ps1 or wait.ps1. Follow the instructions in .specify/extensions/engineering-checks/commands/mcp-story.md exactly. Arguments: none"
         - id: nkda-personas
           type: prompt
           integration: "{{ inputs.integration }}"
           timeout: 1800
-          prompt: "You are one step inside a workflow run, not the worker: do only this step, and never rename the chat or run next.ps1 or wait.ps1. The item's issue and templates are in .specify/runs/{{ steps.nkda-inputs.output.data.id }}/; read them there, and do not run gh or any script. Follow the instructions in .specify/extensions/engineering-checks/commands/personas.md exactly. Arguments: none"
+          prompt: "You are one step inside a workflow run, not the worker: do only this step, and never rename the chat or run next.ps1 or wait.ps1. Follow the instructions in .specify/extensions/engineering-checks/commands/personas.md exactly. Arguments: none"
         - id: nkda-refactor-assessment
           type: prompt
           integration: "{{ inputs.integration }}"
           timeout: 1800
-          prompt: "You are one step inside a workflow run, not the worker: do only this step, and never rename the chat or run next.ps1 or wait.ps1. The item's issue and templates are in .specify/runs/{{ steps.nkda-inputs.output.data.id }}/; read them there, and do not run gh or any script. Follow the instructions in .specify/extensions/engineering-checks/commands/refactor-assessment.md exactly. Arguments: none"
+          prompt: "You are one step inside a workflow run, not the worker: do only this step, and never rename the chat or run next.ps1 or wait.ps1. Follow the instructions in .specify/extensions/engineering-checks/commands/refactor-assessment.md exactly. Arguments: none"
   - insert_after: plan
     step:
       id: nkda-specified
