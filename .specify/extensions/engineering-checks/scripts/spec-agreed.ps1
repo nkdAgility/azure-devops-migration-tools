@@ -40,6 +40,12 @@ $slice = Get-SliceProblem $text (Get-SliceLayers (Get-WorkflowConfig -Root '.'))
 if ($slice) { Write-Error "#$id's plan is not a set of vertical slices ($slice); the approval is not recorded. Re-cut the steps; never ask the operator to approve a plan that fails."; exit 1 }
 # Every permanent name is approved with the pre-build spec: the section must be there, listing them or saying "None".
 if (-not (Get-Section $text 'Permanent names')) { Write-Error "#$id has no 'Permanent names' section (each name that cannot easily be changed later, or 'None'); the approval is not recorded. Add it and present the spec again."; exit 1 }
+# A Bug's cause and fix are approved with the spec, never added after it (#248).
+$type = try { "$((& (Get-BoardAdapter (Get-WorkflowConfig -Root '.') '.').GetItem $id).type)" } catch { Write-Error "#${id}'s type could not be read from the board ($_); nothing was recorded. Try again."; exit 1 }
+if ($type -eq 'Bug') {
+    $missing = @('Cause', 'Fix' | Where-Object { $text -notmatch "(?m)^$($_):[ \t]*\S" })
+    if ($missing.Count) { Write-Error "#$id is a Bug and its record has no $(($missing | ForEach-Object { "'$($_):' line" }) -join ' or '); the approval is not recorded. Add them and present the spec again."; exit 1 }
+}
 # The approval binds only the version that was presented to the operator at the review gate. An approval is bound once: a
 # later change needs a new presentation and a new approval, never a rebind.
 $shownPath = $null; $shownHash = $null; $shownAt = $null
@@ -74,7 +80,7 @@ if ($prior) {
 if (-not (Test-TextHash $path $shownHash)) { Write-Error "The spec $path changed after it was presented to the operator; present it again and get his approval."; exit 1 }
 # "Docs unchanged:" reasons already on the record when he approved count as part of what he approved (docs-check.ps1).
 $waivers = @([regex]::Matches($text, '(?m)^\s*(?:-\s*)?Docs unchanged:\s*(?<s>[^:\r\n]+?)\s*:\s*\S') | ForEach-Object { $_.Groups['s'].Value.Trim() } | Sort-Object -Unique)
-Set-StoredSpecApproval '.' $id $words $path $shownHash @() $waivers
+Set-StoredSpecApproval '.' $id $words $path $shownHash @() $waivers (Get-RecordTermsHash $text)
 # In "artifacts" mode the approved version goes onto the issue now, so its version history holds what the operator approved.
 $pub = @(Publish-ItemDocs '.' $id)
 if (@(Get-ItemDocsDrift '.' $id).Count) { Write-Error "The item's documents could not all be published to #$id; the approval is recorded locally only."; exit 1 }
