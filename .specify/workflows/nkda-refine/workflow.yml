@@ -37,4 +37,4 @@ steps:
     verdict_input: wp_verdict
   - id: refined
     type: shell
-    run: "pwsh -NoProfile -File .specify/extensions/engineering-checks/scripts/advance.ps1 -Reason \"Understood: sources read, scope set\""
+    run: "pwsh -NoProfile -File .specify/extensions/engineering-checks/scripts/advance.ps1 -From Refining -Reason \"Understood: sources read, scope set\""

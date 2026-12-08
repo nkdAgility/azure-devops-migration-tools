@@ -30,7 +30,7 @@ A pull request is a draft while anything it needs is not in it: an uncommitted o
 
 ## Pushing (Martin)
 
-Workers push their own item branch and open its draft pull request without asking. Merging still needs Martin.
+Workers push their own item branch and open its draft pull request without asking. A worker merges its own pull request with `merge.ps1` once it meets the merge bar in `workflow.json`.
 
 ## Azure DevOps scope (Martin)
 

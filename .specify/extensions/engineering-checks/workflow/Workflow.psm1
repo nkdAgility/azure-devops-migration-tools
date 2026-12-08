@@ -703,12 +703,23 @@ function Set-StoredGate([string]$Root = '.', $Id, [string]$What, [hashtable]$Val
 function Set-StoredSpecPresented([string]$Root = '.', $Id, [string]$Path, [string]$Hash) {
     Update-StoredSpec $Root $Id { param($r) $r['specPresented'] = @{ path = $Path; sha256 = $Hash; at = (Get-Date).ToUniversalTime().ToString('o') } }.GetNewClosure()
 }
-function Set-StoredSpecApproval([string]$Root = '.', $Id, [string]$Words, [string]$Path, [string]$Hash, [object[]]$Fixes = @(), [string[]]$RecordWaivers = @()) {
+function Set-StoredSpecApproval([string]$Root = '.', $Id, [string]$Words, [string]$Path, [string]$Hash, [object[]]$Fixes = @(), [string[]]$RecordWaivers = @(), [string]$TermsHash = '') {
     Update-StoredSpec $Root $Id {
         param($r)
         if (-not $r['approvals']) { $r['approvals'] = @{} }
-        $r['approvals']['Spec'] = @{ words = $Words; at = (Get-Date).ToUniversalTime().ToString('o'); path = $Path; sha256 = $Hash; fixes = @($Fixes); recordWaivers = @($RecordWaivers) }
+        $r['approvals']['Spec'] = @{ words = $Words; at = (Get-Date).ToUniversalTime().ToString('o'); path = $Path; sha256 = $Hash; fixes = @($Fixes); recordWaivers = @($RecordWaivers); termsSha256 = $TermsHash }
     }.GetNewClosure()
+}
+# The parts of the item record the operator approves with the spec (#248): its Permanent names section and its Cause:
+# and Fix: lines, as one sha256. A change to any of them after his approval needs his approval again.
+function Get-RecordTermsHash([string]$Text) {
+    $t = "$Text" -replace "`r`n", "`n"
+    $names = "$(Get-Section $t 'Permanent names')".Trim()
+    $inline = [regex]::Match($t, '(?m)^Permanent names:[ \t]*(.*)$')
+    $lines = @([regex]::Matches($t, '(?m)^(Cause|Fix):[ \t]*(.*?)[ \t]*$') | ForEach-Object { "$($_.Groups[1].Value): $($_.Groups[2].Value)" })
+    $joined = (@("names: $names", "inline: $(if ($inline.Success) { $inline.Groups[1].Value.Trim() })") + $lines) -join "`n"
+    $sha = [Security.Cryptography.SHA256]::Create()
+    try { -join ($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($joined)) | ForEach-Object { $_.ToString('x2') }) } finally { $sha.Dispose() }
 }
 function Add-StoredSpecFix([string]$Root = '.', $Id, [string]$Path, [string]$From, [string]$To, [string]$Reason) {
     Update-StoredSpec $Root $Id {
@@ -759,6 +770,9 @@ function Get-SpecApprovalProblem([string]$Text, [string]$Root = '.', $Id) {
         if (-not $file -and $st.presented) { $file = Resolve-SpecPath $Root "$($st.presented['path'])" }
         if (-not $file) { return "the approved spec $($a.path) is missing" }
         if (-not ($a.accepted | Where-Object { Test-TextHash $file $_ })) { return "the spec changed after the operator approved it; record a small fix with spec-fix.ps1, or get his approval again" }
+        # Approvals recorded before #248 carry no terms hash and are not checked.
+        $terms = if ($st.approval) { "$($st.approval['termsSha256'])" } else { '' }
+        if ($terms -and $terms -ne (Get-RecordTermsHash $Text)) { return "the item record's Permanent names, Cause: or Fix: changed after the operator approved the spec; present the spec again and get his approval" }
         return $null
     }
     if (-not (Get-SpecAgreed $Text)) { return "no 'Spec agreed:' line with the operator's own words" }
@@ -990,7 +1004,7 @@ function Set-StoredWorktree($Id, [string]$Path) { $s = Read-BoardState; $r = Get
 # ---------------------------------------------------------------- waits
 # An agent never waits silently: every wait is one record in board state (wait.ps1), read by staffing, the stop
 # hooks and the manager. A wait is cleared by the worker when it resumes, or here once its condition is gone.
-$script:WaitKinds = 'operator', 'ci', 'merge-queue', 'manager', 'slot'
+$script:WaitKinds = 'operator', 'ci', 'merge-queue', 'manager', 'slot', 'self'
 function Set-StoredWait($Id, [string]$On, [string]$What, [string]$State) {
     $s = Read-BoardState; $r = Get-ItemRecord $s $Id
     $r['wait'] = @{ on = $On; what = $What; state = $State; at = (Get-Date).ToUniversalTime().ToString('o') }; Write-BoardState $s
@@ -1055,7 +1069,7 @@ function Test-OperatorActed($Id, [string]$State) {
     $spec = if ($r['spec'] -and $r['spec'] -is [System.Collections.IDictionary] -and $r['spec']['approval']) { @("$($r['spec']['approval']['at'])") } else { @() }
     [bool](@($ap + $spec | Where-Object { $_ -and (-not $entered -or $_ -gt $entered) }).Count)
 }
-function Format-Wait($Wait) { $who = if ("$($Wait['on'])" -eq 'operator') { 'the operator' } else { "$($Wait['on'])" }; "waiting on ${who}: $($Wait['what'])" }
+function Format-Wait($Wait) { $who = if ("$($Wait['on'])" -eq 'operator') { 'the operator' } elseif ("$($Wait['on'])" -eq 'self') { 'its own run' } else { "$($Wait['on'])" }; "waiting on ${who}: $($Wait['what'])" }
 
 # ---------------------------------------------------------------- the worker's next step
 # The one next step for an item, read-only: kind 'step' (something to do now), 'wait' (a recorded wait stands) or
@@ -1804,6 +1818,6 @@ function Test-IsFixedApprovalPhrase([string]$Words) {
     $w -match '^(?:(?:yes|ok|okay|sure)\s)?(?:yes|y|ok|okay|sure|lgtm|go|go ahead|proceed|continue|confirm(?:ed)?|approve[ds]?|accept(?:ed)?|agree[ds]?)(?:\s(?:it|this|that|all|now|the\s)?\s?(?:revised\s)?(?:spec|plan|package|work package|wp|changes?)?(?:\s?as written|\sas is|\sand build)?)?$'
 }
 
-Export-ModuleMember -Function Test-GateVerdict, Get-StoredGate, Set-StoredGate, Test-OperatorActed, Get-OperatorQuestions, Test-QuestionsNeedReview, Set-StoredWait, Clear-StoredWait, Get-StoredWait, Get-WaitGone, Get-ItemWait, Format-Wait, Get-NextStep, Get-ItemWorktrees, Get-StaffingRows, Get-StaffingActions, Test-OperatorSaid, Get-ItemOutstandingWork, Get-BuildState, Test-BeforeBuilding, Test-IsFixedApprovalPhrase, Get-WorkerPrefix, Get-RouteMismatch, Get-OtherItemPrs, Get-TitleWords, Get-DuplicateCandidates, Test-IsSyncedPath, Get-SyncedChangeRefusal, New-ManagerDir, Set-StoredApproval, Get-StoredConfidence, Set-StoredConfidence, Get-BuildCommands, Get-EvidenceItem, Get-TopicBranch, Get-SupportedState, Get-AdoptionPlan, Format-AdoptionPlan, Invoke-AdoptionApply, Test-IsParent, Get-ItemOrder, Get-WorkflowConfig, Get-WorkflowConfigProblem, Get-OperatorOnlyMatch, Get-StateIndex, Get-PullOrder, Test-IsExpedited, Get-AssumptionProblem, Get-SharedDriftAt, Get-SliceLayers, Get-SliceProblem, Get-CategoryState, Get-EntryState, Test-StateFlag, Test-IsFinished, Get-StateDef, New-FileBoardAdapter, New-GitHubBoardAdapter, Get-BoardAdapter,
+Export-ModuleMember -Function Get-RecordTermsHash, Test-GateVerdict, Get-StoredGate, Set-StoredGate, Test-OperatorActed, Get-OperatorQuestions, Test-QuestionsNeedReview, Set-StoredWait, Clear-StoredWait, Get-StoredWait, Get-WaitGone, Get-ItemWait, Format-Wait, Get-NextStep, Get-ItemWorktrees, Get-StaffingRows, Get-StaffingActions, Test-OperatorSaid, Get-ItemOutstandingWork, Get-BuildState, Test-BeforeBuilding, Test-IsFixedApprovalPhrase, Get-WorkerPrefix, Get-RouteMismatch, Get-OtherItemPrs, Get-TitleWords, Get-DuplicateCandidates, Test-IsSyncedPath, Get-SyncedChangeRefusal, New-ManagerDir, Set-StoredApproval, Get-StoredConfidence, Set-StoredConfidence, Get-BuildCommands, Get-EvidenceItem, Get-TopicBranch, Get-SupportedState, Get-AdoptionPlan, Format-AdoptionPlan, Invoke-AdoptionApply, Test-IsParent, Get-ItemOrder, Get-WorkflowConfig, Get-WorkflowConfigProblem, Get-OperatorOnlyMatch, Get-StateIndex, Get-PullOrder, Test-IsExpedited, Get-AssumptionProblem, Get-SharedDriftAt, Get-SliceLayers, Get-SliceProblem, Get-CategoryState, Get-EntryState, Test-StateFlag, Test-IsFinished, Get-StateDef, New-FileBoardAdapter, New-GitHubBoardAdapter, Get-BoardAdapter,
     Get-ItemEvidence, Get-Section, Get-ItemMoves, Get-StateSince, Test-Check, Test-Move, Move-WorkItem, Invoke-WorkflowManager, Format-AttentionList, Get-OpenQuestions, Sync-ItemWatch,
     Get-SpecAgreed, Get-SpecApprovalProblem, Get-SpecApproval, Get-StoredSpec, Set-StoredSpecPresented, Set-StoredSpecApproval, Add-StoredSpecFix, Get-CurrentItemId, Get-StoredApproval,Resolve-SpecPath, Get-SharedSource, Get-RetroNote, Get-TextHash, Test-TextHash, Get-ItemFolder, Get-ItemRecordPath, New-ItemFolder, Get-ItemDocsMode, Get-ArtifactName, Get-ItemArtifacts, Get-ItemArtifactText, Get-ItemArtifactVersions, Get-ItemDocFiles, Publish-ItemDocs, Get-ItemDocsDrift, Restore-ItemDocs, Get-ItemDocsRepoArgs, Get-LastActivity, Get-StoredWkr, Get-ItemRoot, Get-StoredWorktree, Set-StoredWorktree, Get-FrontMatter, Get-SkillText, Get-SkillCopies, Resolve-SkillsFolder, Get-SharedDrift
