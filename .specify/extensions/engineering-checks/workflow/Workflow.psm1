@@ -1754,6 +1754,8 @@ function Invoke-WorkflowManager {
         # its start or resume is reported again on every pass, so its slot is never held with nobody working it.
         foreach ($h in $handed) {
             if ($grouped.ContainsKey("$($h.id)")) { continue }
+            # A recorded wait stops the re-report until its condition is gone (#273).
+            if (Get-ItemWait $Config $h $Adapter $Root -NoWrite) { continue }
             $hr = $bs["$($h.id)"]
             $hw = "$($hr['wkr'])"
             if (-not $hw -and $h.ContainsKey('parent') -and $h.parent) { $hw = "$(Get-StoredWkr $h.parent)" }

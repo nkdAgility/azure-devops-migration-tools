@@ -7,6 +7,12 @@ edits:
       id: nkda-intake
       type: shell
       run: "pwsh -NoProfile -File .specify/extensions/engineering-checks/scripts/intake.ps1 -Route bugfix -Text \"{{ inputs.report }}\""
+  - insert_before: assess
+    step:
+      id: nkda-inputs
+      type: shell
+      output_format: json
+      run: "pwsh -NoProfile -File .specify/extensions/engineering-checks/scripts/wf-inputs.ps1"
   - insert_after: assess
     step:
       id: nkda-bug-to-item
@@ -18,14 +24,14 @@ edits:
       type: prompt
       integration: "{{ inputs.integration }}"
       timeout: 1800
-      prompt: "You are one step inside a workflow run, not the worker: do only this step, and never rename the chat or run next.ps1 or wait.ps1. Follow the instructions in .specify/extensions/engineering-checks/commands/define-e2e-scenarios.md exactly. Arguments: "
+      prompt: "You are one step inside a workflow run, not the worker: do only this step, and never rename the chat or run next.ps1 or wait.ps1. The item's issue and templates are in .specify/runs/{{ steps.nkda-inputs.output.data.id }}/; read them there, and do not run gh or any script. Follow the instructions in .specify/extensions/engineering-checks/commands/define-e2e-scenarios.md exactly. Arguments: "
   - insert_after: assess
     step:
       id: nkda-auto-approve
       type: prompt
       integration: "{{ inputs.integration }}"
       timeout: 1800
-      prompt: "You are one step inside a workflow run, not the worker: do only this step, and never rename the chat or run next.ps1 or wait.ps1. Follow the instructions in .specify/extensions/engineering-checks/commands/auto-approve.md exactly. Arguments: "
+      prompt: "You are one step inside a workflow run, not the worker: do only this step, and never rename the chat or run next.ps1 or wait.ps1. The item's issue and templates are in .specify/runs/{{ steps.nkda-inputs.output.data.id }}/; read them there, and do not run gh or any script. Follow the instructions in .specify/extensions/engineering-checks/commands/auto-approve.md exactly. Arguments: "
   - insert_after: assess
     step:
       id: nkda-specified
