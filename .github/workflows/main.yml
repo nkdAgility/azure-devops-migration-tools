@@ -737,9 +737,16 @@ jobs:
             $last = $null
             foreach ($r in $candidates) {
               git -C _releasecheck merge-base --is-ancestor $r.tagName '${{ github.sha }}' 2>$null
-              if ($LASTEXITCODE -eq 0) { $last = $r.tagName; break }
+              if ($LASTEXITCODE -ne 0) { continue }
+              # The release is visible before its packages upload, so it counts only once all three are uploaded.
+              $assets = gh release view $r.tagName --repo '${{ github.repository }}' --json assets --jq '.assets[] | select(.state == "uploaded") | .name'
+              if ($LASTEXITCODE -ne 0) { throw "gh release view $($r.tagName) exited $LASTEXITCODE" }
+              $missing = @('MigrationTools-*.zip', 'nkdAgility.vsts-sync-migration-*.vsix', 'vsts-sync-migrator.*.nupkg') |
+                Where-Object { $p = $_; -not ($assets | Where-Object { $_ -like $p }) }
+              if ($missing) { Write-Output "$($r.tagName) is missing $($missing -join ', '); it is not a successful release."; continue }
+              $last = $r.tagName; break
             }
-            if (-not $last) { Set-Gate $false "Docs not deployed: no $env:RING release is an ancestor of ${{ github.sha }}."; exit 0 }
+            if (-not $last) { Set-Gate $false "Docs not deployed: no complete $env:RING release is an ancestor of ${{ github.sha }}."; exit 0 }
             git -C _releasecheck diff --quiet $last '${{ github.sha }}' -- src
             switch ($LASTEXITCODE) {
               0 { Set-Gate $true "src/ is unchanged since the last successful $env:RING release, $last." }

@@ -7,7 +7,8 @@ successful release, whichever run publishes them (#3438).
 
 - The last successful release is the newest GitHub Release for the run's ring whose tag is an ancestor of the commit
   being published. Production counts full releases; Preview counts prereleases tagged `v*-Preview.*`. Drafts never
-  count.
+  count, and a release counts only once its three packages (the zip, the vsix and the nupkg) are uploaded:
+  the release is visible before they upload, so a failed upload must not count.
 - A run whose `GitHubRelease` succeeded publishes: it is the release.
 - Any other run publishes only when nothing under `src/` changed between that release's tag and the commit being
   published. So a docs-only push publishes while the releases are current.
