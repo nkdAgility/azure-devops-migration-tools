@@ -115,3 +115,8 @@ Re-running Plans and Suites into an existing target plan adds the Test Cases mis
 ### sharedsteps-3256
 
 Seeds a Shared Steps, a Shared Parameter and a Test Case that uses both. `config.json` migrates only the Test Case, and `assert.ps1` (default `-Expect Unresolved`, the shape the done-check proof runs) checks that both references keep their source ids and are reported (two warnings, two `reference-left-on-source` review rows, and the summary count). `config-all.json` then migrates all three, and `assert.ps1 -Expect Resolved` checks that the re-run points both references at the target copies. `run.ps1` does all of it in one go (seed, both runs, both assertions, then deletes the scratch projects) and exits 0 only when both pass. (#3256)
+
+## Collections outside Azure DevOps Services
+
+A scenario may point an endpoint at a collection that is not on `dev.azure.com` (an on-premises server, or an unreachable address to prove a failure path) when `-AllowedOrganisation` names it. The harness runs such a collection as named, without a pool lookup; pool labels apply only to Azure DevOps Services endpoints, and `E2EAzDo.psm1` still refuses any Azure DevOps org outside the test orgs (#3434).
+

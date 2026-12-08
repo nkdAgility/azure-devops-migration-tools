@@ -70,6 +70,8 @@ configurationSamples:
       "$type": "TfsTeamProjectEndpointOptions",
       "Collection": "https://dev.azure.com/nkdagility-preview/",
       "Project": "migrationSource1",
+      "ConnectRetries": 3,
+      "ConnectRetryDelaySeconds": 5,
       "Authentication": {
         "AuthenticationMode": "AccessToken",
         "NetworkCredentials": {
@@ -109,6 +111,18 @@ options:
   defaultValue: ''
   isRequired: true
   dotNetType: System.Uri, System.Private.Uri, Version=8.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a
+- parameterName: ConnectRetries
+  type: Int32
+  description: How many times the first connection to the collection is retried after a network failure (a timeout, a refused or dropped connection, a name lookup failure, or the server reporting it is unavailable). A 401 or any other failure is never retried. 0 turns the retry off. Default is 3.
+  defaultValue: missing XML code comments
+  isRequired: false
+  dotNetType: System.Int32, System.Private.CoreLib, Version=8.0.0.0, Culture=neutral, PublicKeyToken=7cec85d7bea7798e
+- parameterName: ConnectRetryDelaySeconds
+  type: Int32
+  description: 'Seconds to wait before a connection retry, multiplied by the retry number: with 5, the waits are 5, 10 and 15 seconds. Default is 5.'
+  defaultValue: missing XML code comments
+  isRequired: false
+  dotNetType: System.Int32, System.Private.CoreLib, Version=8.0.0.0, Culture=neutral, PublicKeyToken=7cec85d7bea7798e
 - parameterName: Enabled
   type: Boolean
   description: Will be used if enabled
