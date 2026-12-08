@@ -1,14 +1,18 @@
 # Writes what a Spec Kit gate shows the operator, and records its hash before the gate, so wf-record.ps1 can refuse a
 # verdict on anything that changed after he saw it. The file is .specify/gates/<id>-<what>.md.
+#   -What wp     : the item record as written, for the operator's WP approval
 #   -What names  : the permanent names the fix adds, from the item record
 #   -What result : the merged pull request, the outcome line and the item's cause and fix
-param([Parameter(Mandatory)]$Id, [Parameter(Mandatory)][ValidateSet('names', 'result')][string]$What, [string]$Root = '.', [string]$PullRequest)
+param([Parameter(Mandatory)]$Id, [Parameter(Mandatory)][ValidateSet('wp', 'names', 'result')][string]$What, [string]$Root = '.', [string]$PullRequest)
 $ErrorActionPreference = 'Stop'
 Import-Module (Join-Path $PSScriptRoot '..\workflow\Workflow.psm1') -Force
 $Id = "$Id".TrimStart('#')
 $rec = Get-ItemRecordPath $Root $Id
 $text = if ($rec -and (Test-Path $rec)) { (Get-Content $rec -Raw) -replace "`r`n", "`n" } else { '' }
 $body = switch ($What) {
+    'wp' { if (-not $text) { Write-Error "#$Id has no item record to present."; exit 1 }; "# #$Id work package, as written
+
+$text" }
     'names' { "# #$Id adds permanent names`n`n$(([string](Get-Section $text 'Permanent names')).Trim())`n" }
     'result' {
         $pr = if ($PullRequest) { $PullRequest } else { try { $nwo = gh repo view --json nameWithOwner --jq .nameWithOwner 2>$null; if ($LASTEXITCODE -eq 0 -and $nwo) { gh pr list -R $nwo --state merged --head "topic/$Id-" --json number,title,url,headRefName --jq "[.[] | select(.headRefName | startswith(\"topic/$Id-\"))][0] | \"#\(.number) \(.title) \(.url)\"" 2>$null } } catch { $null } }

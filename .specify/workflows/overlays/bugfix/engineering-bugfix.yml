@@ -73,6 +73,12 @@ edits:
       timeout: 3600
   - insert_after: test
     step:
+      id: nkda-e2e-proof
+      type: shell
+      timeout: 7200
+      run: "pwsh -NoProfile -File .specify/extensions/engineering-checks/scripts/run-proof.ps1"
+  - insert_after: test
+    step:
       id: nkda-open-pr
       type: shell
       run: "pwsh -NoProfile -File .specify/extensions/engineering-checks/scripts/open-pr.ps1"
