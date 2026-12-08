@@ -11,19 +11,19 @@ inputs:
   repo:
     type: string
     default: ""
-    prompt: "GitHub repo (owner/name); empty uses the current one"
+    prompt: "You are one step inside a workflow run, not the worker: do only this step, and never rename the chat or run next.ps1 or wait.ps1. GitHub repo (owner/name); empty uses the current one"
   integration:
     type: string
     default: "auto"
-    prompt: "Integration to use ('auto' uses the project's initialized integration)"
+    prompt: "You are one step inside a workflow run, not the worker: do only this step, and never rename the chat or run next.ps1 or wait.ps1. Integration to use ('auto' uses the project's initialized integration)"
   docs_verdict:
     type: string
     default: ""
-    prompt: "the operator's verdict on the docs plan (approve or reject), for a non-interactive resume"
+    prompt: "You are one step inside a workflow run, not the worker: do only this step, and never rename the chat or run next.ps1 or wait.ps1. the operator's verdict on the docs plan (approve or reject), for a non-interactive resume"
   reconcile_verdict:
     type: string
     default: ""
-    prompt: "the operator's verdict on the reconcile dry run (approve or reject), for a non-interactive resume"
+    prompt: "You are one step inside a workflow run, not the worker: do only this step, and never rename the chat or run next.ps1 or wait.ps1. the operator's verdict on the reconcile dry run (approve or reject), for a non-interactive resume"
 steps:
   - id: board
     type: shell
@@ -33,7 +33,7 @@ steps:
     type: prompt
     integration: "{{ inputs.integration }}"
     timeout: 3600
-    prompt: "Follow the instructions in .specify/extensions/engineering-checks/commands/adopt-docs.md exactly. Arguments: none"
+    prompt: "You are one step inside a workflow run, not the worker: do only this step, and never rename the chat or run next.ps1 or wait.ps1. Follow the instructions in .specify/extensions/engineering-checks/commands/adopt-docs.md exactly. Arguments: none"
   - id: approve-docs
     type: gate
     message: "Read .specify/adopt/docs-plan.md. Approve to run its git mv lines (history is kept); reject to stop."

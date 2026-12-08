@@ -18,14 +18,14 @@ edits:
       type: prompt
       integration: "{{ inputs.integration }}"
       timeout: 1800
-      prompt: "Follow the instructions in .specify/extensions/engineering-checks/commands/define-e2e-scenarios.md exactly. Arguments: "
+      prompt: "You are one step inside a workflow run, not the worker: do only this step, and never rename the chat or run next.ps1 or wait.ps1. Follow the instructions in .specify/extensions/engineering-checks/commands/define-e2e-scenarios.md exactly. Arguments: "
   - insert_after: assess
     step:
       id: nkda-auto-approve
       type: prompt
       integration: "{{ inputs.integration }}"
       timeout: 1800
-      prompt: "Follow the instructions in .specify/extensions/engineering-checks/commands/auto-approve.md exactly. Arguments: "
+      prompt: "You are one step inside a workflow run, not the worker: do only this step, and never rename the chat or run next.ps1 or wait.ps1. Follow the instructions in .specify/extensions/engineering-checks/commands/auto-approve.md exactly. Arguments: "
   - insert_after: assess
     step:
       id: nkda-specified
@@ -52,7 +52,7 @@ edits:
       type: prompt
       integration: "{{ inputs.integration }}"
       timeout: 1800
-      prompt: "Follow the instructions in .specify/extensions/common/commands/blind-review.md exactly. Arguments: "
+      prompt: "You are one step inside a workflow run, not the worker: do only this step, and never rename the chat or run next.ps1 or wait.ps1. Follow the instructions in .specify/extensions/common/commands/blind-review.md exactly. Arguments: "
   - insert_after: test
     step:
       id: nkda-blind-review-clean
@@ -64,7 +64,7 @@ edits:
       type: prompt
       integration: "{{ inputs.integration }}"
       timeout: 1800
-      prompt: "Follow the instructions in .specify/extensions/common/commands/confidence.md exactly. Arguments: "
+      prompt: "You are one step inside a workflow run, not the worker: do only this step, and never rename the chat or run next.ps1 or wait.ps1. Follow the instructions in .specify/extensions/common/commands/confidence.md exactly. Arguments: "
   - insert_after: test
     step:
       id: nkda-output-done

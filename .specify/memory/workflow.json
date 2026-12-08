@@ -1,9 +1,10 @@
 {
   "buildCommands": ["\\bInvoke-MigrationE2E\\.ps1\\b", "\\bproof\\.ps1\\b"],
   "autoApprove": { "Bug": { "minConfidence": 90 } },
-  "sharedCommit": "7276c86377d5a12b8df2b3f89412d223a34c1dc6",
+  "sharedCommit": "371ef1248051df72faa118fbe5cb8fe09da76ca8",
   "itemDocs": "artifacts",
   "mergeMinConfidence": 90,
+  "e2eProof": "pwsh -NoProfile -File .specify/memory/proof.ps1",
   "specRoot": "platform/specs",
   "$comment": "The approved engineering Definition of Workflow (spec/definition-of-workflow-engineering.md) as data. A repo copies this to .specify/memory/workflow.json and changes only the settings marked per repo. WIP limits and stuckAfterMinutes are placeholders until Martin sets them.",
   "validatingBeforeMerge": false,
@@ -389,6 +390,10 @@
           "type": "script",
           "run": "pwsh -NoProfile -File .specify/extensions/engineering-checks/scripts/done-checks.ps1",
           "message": "the build or the tests do not pass"
+        },
+        {
+          "type": "e2eProof",
+          "message": "no end-to-end proof for the head commit: run at least one relevant end-to-end scenario with .specify/memory/proof.ps1"
         }
       ]
     },

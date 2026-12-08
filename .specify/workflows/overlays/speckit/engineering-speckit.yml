@@ -14,7 +14,7 @@ edits:
       type: prompt
       integration: "{{ inputs.integration }}"
       timeout: 1800
-      prompt: "Follow the instructions in .specify/extensions/engineering-checks/commands/challenge.md exactly. Arguments: "
+      prompt: "You are one step inside a workflow run, not the worker: do only this step, and never rename the chat or run next.ps1 or wait.ps1. Follow the instructions in .specify/extensions/engineering-checks/commands/challenge.md exactly. Arguments: "
   - insert_after: specify
     step:
       id: nkda-challenge-clean
@@ -26,7 +26,7 @@ edits:
       type: prompt
       integration: "{{ inputs.integration }}"
       timeout: 1800
-      prompt: "Follow the instructions in .specify/extensions/engineering-checks/commands/define-e2e-scenarios.md exactly. Arguments: "
+      prompt: "You are one step inside a workflow run, not the worker: do only this step, and never rename the chat or run next.ps1 or wait.ps1. Follow the instructions in .specify/extensions/engineering-checks/commands/define-e2e-scenarios.md exactly. Arguments: "
   - insert_after: plan
     step:
       id: nkda-spec-to-item
@@ -48,22 +48,22 @@ edits:
           type: prompt
           integration: "{{ inputs.integration }}"
           timeout: 1800
-          prompt: "Follow the instructions in .specify/extensions/engineering-checks/commands/api-story.md exactly. Arguments: none"
+          prompt: "You are one step inside a workflow run, not the worker: do only this step, and never rename the chat or run next.ps1 or wait.ps1. Follow the instructions in .specify/extensions/engineering-checks/commands/api-story.md exactly. Arguments: none"
         - id: nkda-mcp-story
           type: prompt
           integration: "{{ inputs.integration }}"
           timeout: 1800
-          prompt: "Follow the instructions in .specify/extensions/engineering-checks/commands/mcp-story.md exactly. Arguments: none"
+          prompt: "You are one step inside a workflow run, not the worker: do only this step, and never rename the chat or run next.ps1 or wait.ps1. Follow the instructions in .specify/extensions/engineering-checks/commands/mcp-story.md exactly. Arguments: none"
         - id: nkda-personas
           type: prompt
           integration: "{{ inputs.integration }}"
           timeout: 1800
-          prompt: "Follow the instructions in .specify/extensions/engineering-checks/commands/personas.md exactly. Arguments: none"
+          prompt: "You are one step inside a workflow run, not the worker: do only this step, and never rename the chat or run next.ps1 or wait.ps1. Follow the instructions in .specify/extensions/engineering-checks/commands/personas.md exactly. Arguments: none"
         - id: nkda-refactor-assessment
           type: prompt
           integration: "{{ inputs.integration }}"
           timeout: 1800
-          prompt: "Follow the instructions in .specify/extensions/engineering-checks/commands/refactor-assessment.md exactly. Arguments: none"
+          prompt: "You are one step inside a workflow run, not the worker: do only this step, and never rename the chat or run next.ps1 or wait.ps1. Follow the instructions in .specify/extensions/engineering-checks/commands/refactor-assessment.md exactly. Arguments: none"
   - insert_after: plan
     step:
       id: nkda-specified
@@ -90,7 +90,7 @@ edits:
       type: prompt
       integration: "{{ inputs.integration }}"
       timeout: 1800
-      prompt: "Follow the instructions in .specify/extensions/common/commands/blind-review.md exactly. Arguments: "
+      prompt: "You are one step inside a workflow run, not the worker: do only this step, and never rename the chat or run next.ps1 or wait.ps1. Follow the instructions in .specify/extensions/common/commands/blind-review.md exactly. Arguments: "
   - insert_after: implement
     step:
       id: nkda-blind-review-clean
@@ -102,7 +102,7 @@ edits:
       type: prompt
       integration: "{{ inputs.integration }}"
       timeout: 1800
-      prompt: "Follow the instructions in .specify/extensions/common/commands/confidence.md exactly. Arguments: "
+      prompt: "You are one step inside a workflow run, not the worker: do only this step, and never rename the chat or run next.ps1 or wait.ps1. Follow the instructions in .specify/extensions/common/commands/confidence.md exactly. Arguments: "
   - insert_after: implement
     step:
       id: nkda-output-done
