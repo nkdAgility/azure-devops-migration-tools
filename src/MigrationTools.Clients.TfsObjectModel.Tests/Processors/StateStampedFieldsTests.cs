@@ -22,6 +22,112 @@ namespace MigrationTools.Tests.Processors
         }
 
         [TestMethod, TestCategory("L0")]
+        public void FieldsOnType_NewTypeWithoutResolvedFields_DoesNotExpectThem()
+        {
+            var newType = new[] { StateStampedFields.CommonClosedDate, StateStampedFields.CommonActivatedDate, StateStampedFields.CommonStateChangeDate };
+
+            var fields = StateStampedFields.FieldsOnType(newType.Contains);
+
+            CollectionAssert.AreEquivalent(newType, fields.ToList());
+            CollectionAssert.DoesNotContain(fields.ToList(), StateStampedFields.CommonResolvedDate);
+            CollectionAssert.DoesNotContain(fields.ToList(), StateStampedFields.CommonResolvedBy);
+        }
+
+        [TestMethod, TestCategory("L0")]
+        public void FieldsOnType_NewTypeWithAFieldTheOldTypeLacked_ExpectsIt()
+        {
+            var newType = new[] { StateStampedFields.SystemClosedDate, StateStampedFields.CommonResolvedDate, StateStampedFields.CommonResolvedBy };
+
+            var fields = StateStampedFields.FieldsOnType(newType.Contains);
+
+            CollectionAssert.AreEquivalent(newType, fields.ToList());
+        }
+
+        [TestMethod, TestCategory("L0")]
+        public void FieldsOnType_BothClosedDates_PrefersCommon()
+        {
+            var fields = StateStampedFields.FieldsOnType(new[] { StateStampedFields.CommonClosedDate, StateStampedFields.SystemClosedDate }.Contains);
+
+            CollectionAssert.AreEqual(new[] { StateStampedFields.CommonClosedDate }, fields.ToList());
+        }
+
+        [TestMethod, TestCategory("L0")]
+        public void NotSavedMessage_Correction_NamesTheSaveTypeStateAndProcess()
+        {
+            var message = StateStampedFields.NotSavedMessage(37, StateStampedSave.Correction, "Bug", "Done", "'Scrum' (system)",
+                new[] { "Microsoft.VSTS.Common.ResolvedDate saved as '' but the source is '18.11.2026 09:08:07'" });
+
+            Assert.AreEqual("target revision 37 was not saved with the source's state-stamped values in a re-run's correction of the current values (target type 'Bug', state 'Done', process 'Scrum' (system)): Microsoft.VSTS.Common.ResolvedDate saved as '' but the source is '18.11.2026 09:08:07'.", message);
+        }
+
+        [TestMethod, TestCategory("L0")]
+        public void NotStoredMessage_ServerHoldsTheValues_DoesNotFail()
+        {
+            // The object model's copy read ResolvedDate as empty in Committed, but Azure DevOps stored it (#3403).
+            var message = StateStampedFields.NotStoredMessage(3, 2, StateStampedSave.Replay, "Bug", "Committed", "p",
+                new (string, object, object, IdentityMatch)[]
+                {
+                    ("Microsoft.VSTS.Common.ResolvedDate", "2026-12-07T10:00:00Z", "2026-12-07T10:00:00Z", IdentityMatch.Same),
+                    ("Microsoft.VSTS.Common.ResolvedBy", "Ann", "Ann <ann@x>", IdentityMatch.Unproven),
+                });
+
+            Assert.IsNull(message);
+        }
+
+        [TestMethod, TestCategory("L0")]
+        public void CopyDifferenceAlone_DoesNotFail_ServerDifferenceDoes()
+        {
+            // The object model's copy after the save reads ResolvedDate as empty in Committed.
+            var copy = StateStampedFields.CopyDifferences(new (string, object, object, IdentityMatch)[]
+            {
+                ("Microsoft.VSTS.Common.ResolvedDate", "2026-12-07T10:00:00Z", null, IdentityMatch.Different),
+            });
+            Assert.AreEqual(1, copy.Count, "the copy's difference is reported for the log");
+
+            // Azure DevOps stored the value: no failure.
+            Assert.IsNull(StateStampedFields.NotStoredMessage(3, 2, StateStampedSave.Replay, "Bug", "Committed", "p",
+                new (string, object, object, IdentityMatch)[] { ("Microsoft.VSTS.Common.ResolvedDate", "2026-12-07T10:00:00Z", "2026-12-07T10:00:00Z", IdentityMatch.Same) }));
+
+            // Azure DevOps did not store it: the work item fails.
+            Assert.IsNotNull(StateStampedFields.NotStoredMessage(3, 2, StateStampedSave.Replay, "Bug", "Committed", "p",
+                new (string, object, object, IdentityMatch)[] { ("Microsoft.VSTS.Common.ResolvedDate", "2026-12-07T10:00:00Z", null, IdentityMatch.Different) }));
+        }
+
+        [TestMethod, TestCategory("L0")]
+        public void NotStoredMessage_ServerLacksAValue_NamesTheSaveTypeStateAndProcess()
+        {
+            var message = StateStampedFields.NotStoredMessage(3, 2, StateStampedSave.Replay, "Bug", "Committed", "'Scrum' (system)",
+                new (string, object, object, IdentityMatch)[]
+                {
+                    ("Microsoft.VSTS.Common.ResolvedDate", "2026-12-07T10:00:00Z", null, IdentityMatch.Different),
+                    ("Microsoft.VSTS.Common.ResolvedBy", "Ann", "Ann", IdentityMatch.Same),
+                });
+
+            Assert.AreEqual("target revision 3 was not saved with the source's state-stamped values in the replay of a source revision (target type 'Bug', state 'Committed', process 'Scrum' (system)): Microsoft.VSTS.Common.ResolvedDate reads back from the server as '' but source revision 2 has '2026-12-07T10:00:00Z'.", message);
+        }
+
+        [TestMethod, TestCategory("L0")]
+        public void NotSavedMessage_EachSave_IsNamed()
+        {
+            StringAssert.Contains(StateStampedFields.NotSavedMessage(1, StateStampedSave.Replay, "Bug", "Active", "p", new[] { "x" }), "in the replay of a source revision");
+            StringAssert.Contains(StateStampedFields.NotSavedMessage(1, StateStampedSave.TypeChange, "Bug", "Active", "p", new[] { "x" }), "in the work item type change");
+        }
+
+        [TestMethod, TestCategory("L0")]
+        public void NotSavedMessage_ProcessNotRead_SaysUnknown()
+        {
+            StringAssert.Contains(StateStampedFields.NotSavedMessage(4, StateStampedSave.Replay, "Bug", "Resolved", null, new[] { "x" }), "process unknown");
+        }
+
+        [TestMethod, TestCategory("L0")]
+        public void SameValue_FieldTheNewTypeHasReadBackEmpty_StillDifferent()
+        {
+            // The type-change filter removes only fields the new type lacks; one it has that comes back empty still fails.
+            Assert.IsFalse(StateStampedFields.SameValue(Closed, null));
+            Assert.AreEqual(IdentityMatch.Different, StateStampedFields.CompareIdentity("Person A <a@example.com>", "", _ => null));
+        }
+
+        [TestMethod, TestCategory("L0")]
         public void IsCatchUpSave_SameAuthorOneSecondLater_True()
         {
             Assert.IsTrue(StateStampedFields.IsCatchUpSave(Closed, "Person A", Closed.AddSeconds(1), "Person A", replaysSourceRevision: false));
