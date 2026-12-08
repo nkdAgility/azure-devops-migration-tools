@@ -10,14 +10,16 @@ namespace MigrationTools.Processors
     public class ProcessDefinitionProcessorOptions : ProcessorOptions
     {
         /// <summary>
-        /// Dictionary mapping process names to lists of work item type names to be included in the migration. If null, all work item types will be migrated.
+        /// Dictionary mapping process names to lists of work item type names to be included in the migration. When omitted or empty, or for the key "*", every custom (inherited) process in the source is migrated; system processes are skipped. A work item type list of "*" means every work item type.
         /// </summary>
-        public Dictionary<string, List<string>> Processes { get; set; }
-        
+        /// <default>{}</default>
+        public Dictionary<string, List<string>> Processes { get; set; } = new Dictionary<string, List<string>>();
+
         /// <summary>
-        /// Dictionary mapping source process names to target process names for process template transformations during migration.
+        /// Dictionary mapping source process names to target process names for process template transformations during migration. When omitted or empty, every process keeps its source name.
         /// </summary>
-        public Dictionary<string, string> ProcessMaps { get; set; }
+        /// <default>{}</default>
+        public Dictionary<string, string> ProcessMaps { get; set; } = new Dictionary<string, string>();
 
         /// <summary>
         /// Indicates whether to update existing process details in the target organization or only create new processes.
