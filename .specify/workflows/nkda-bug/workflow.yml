@@ -32,13 +32,17 @@ steps:
   - id: start
     type: shell
     run: "pwsh -NoProfile -File .specify/extensions/engineering-checks/scripts/wf-start.ps1 -Id {{ inputs.issue }} -To Refining -Wkr ENGINE-{{ inputs.issue }}"
+  - id: inputs
+    type: shell
+    output_format: json
+    run: "pwsh -NoProfile -File .specify/extensions/engineering-checks/scripts/wf-inputs.ps1 -Id {{ inputs.issue }}"
 
   # Refining: read the sources, set scope, reproduce on main, write the WP.
   - id: refine
     type: prompt
     integration: "{{ inputs.integration }}"
     timeout: 3600
-    prompt: "You are one step inside a workflow run, not the worker: do only this step, and never rename the chat or run next.ps1 or wait.ps1. Follow the instructions in .specify/extensions/engineering-checks/commands/refine.md exactly. Arguments: #{{ inputs.issue }}"
+    prompt: "You are one step inside a workflow run, not the worker: do only this step, and never rename the chat or run next.ps1 or wait.ps1. The item's issue and templates are in .specify/runs/{{ steps.inputs.output.data.id }}/; read them there, and do not run gh or any script. Follow the instructions in .specify/extensions/engineering-checks/commands/refine.md exactly. Arguments: #{{ inputs.issue }}"
   - id: present-wp
     type: shell
     run: "pwsh -NoProfile -File .specify/extensions/engineering-checks/scripts/wf-present.ps1 -Id {{ inputs.issue }} -What wp"
@@ -72,7 +76,7 @@ steps:
     type: prompt
     integration: "{{ inputs.integration }}"
     timeout: 1800
-    prompt: "You are one step inside a workflow run, not the worker: do only this step, and never rename the chat or run next.ps1 or wait.ps1. Follow the instructions in .specify/extensions/engineering-checks/commands/define-e2e-scenarios.md exactly. Arguments: #{{ inputs.issue }}"
+    prompt: "You are one step inside a workflow run, not the worker: do only this step, and never rename the chat or run next.ps1 or wait.ps1. The item's issue and templates are in .specify/runs/{{ steps.inputs.output.data.id }}/; read them there, and do not run gh or any script. Follow the instructions in .specify/extensions/engineering-checks/commands/define-e2e-scenarios.md exactly. Arguments: #{{ inputs.issue }}"
   - id: specified
     type: shell
     run: "pwsh -NoProfile -File .specify/extensions/engineering-checks/scripts/advance.ps1 -Id {{ inputs.issue }} -From Specifying -Reason \"workflow run: bug assessed, cause, fix and e2e scenarios written\""
