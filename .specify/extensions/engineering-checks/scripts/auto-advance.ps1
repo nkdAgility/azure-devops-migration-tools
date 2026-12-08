@@ -6,6 +6,8 @@
 # is left to the workflow step that runs it. It says nothing unless the item moved.
 # It never blocks: any error is reported and the tool call stands.
 $ErrorActionPreference = 'Stop'
+# In a workflow step (wf-run.ps1) only the workflow's own shell steps move the item.
+if ($env:NKDA_STEP) { exit 0 }
 try {
     $call = [Console]::In.ReadToEnd() | ConvertFrom-Json
     $in = $call.tool_input

@@ -35,6 +35,7 @@ if ($it -is [System.Collections.IDictionary] -and $it.Contains('stateSet') -and 
 $r = Move-WorkItem -Config $cfg -Id $Id -To $To -Reason $Reason -Root $Root -WhatIf:$WhatIf -RunScripts:$RunScripts -OperatorWords $OperatorWords
 # A -WhatIf skips the policy's scripts (a full live proof) unless -RunScripts: say which were not run.
 if ($r.ok -and @($r.skipped).Count) { "not run under -WhatIf (add -RunScripts to run them):"; $r.skipped | ForEach-Object { "  - $_" } }
+if ($r.ok -and $r.children) { $c = $r.children; "items of #$($Id): $(@($c.moved).Count) moved by inheritance, $(@($c.held).Count) held"; @($c.moved) + @($c.held | ForEach-Object { "held $_" }) | ForEach-Object { "  - $_" } }
 if ($r.ok) { if ($r.moved) { "moved #$Id $($r.from) -> $($r.to) ($($r.shift))" } else { "#$Id $($r.message ?? "can move $($r.from) -> $($r.to)")" }; exit 0 }
 "refused: #$Id cannot move $($r.from) -> $($r.to):"; $r.failures | ForEach-Object { "  - $_" }
 # A full state is a wait, never a silent stop (#187): say so, and record it so no one takes the item for idle.

@@ -5,7 +5,8 @@
 #   -Check repro    : the item records cause and fix, and its repro test fails on main (repro-check.ps1)
 #   -Check done     : local build and tests (done-checks.ps1) and docs reconciled (docs-check.ps1)
 #   -Check validate : the pull request is open with CI passing (pr-check.ps1)
-param([Parameter(Mandatory)]$Id, [Parameter(Mandatory)][ValidateSet('repro', 'done', 'validate')][string]$Check,
+#   -Check building : the item is in Building and its record has Cause and Fix, so nkda-bug-rework may start (#240)
+param([Parameter(Mandatory)]$Id, [Parameter(Mandatory)][ValidateSet('repro', 'done', 'validate', 'building')][string]$Check,
     [switch]$Strict, [string]$Root = '.', [string]$Base = 'origin/main')
 $ErrorActionPreference = 'Stop'
 Import-Module (Join-Path $PSScriptRoot '..\workflow\Workflow.psm1') -Force
@@ -35,6 +36,11 @@ switch ($Check) {
         try { & $run 'done-checks.ps1' @('-Base', $Base); & $run 'docs-check.ps1' @() } finally { Pop-Location }
     }
     'validate' { & $run 'pr-check.ps1' @('-Id', $Id, '-Root', $Root) }
+    'building' {
+        $state = "$((& (Get-BoardAdapter (Get-WorkflowConfig $Root) $Root).GetItem $Id).state)"
+        if ($state -ne 'Building') { $failures.Add("#$Id is in $state, not Building: start it with nkda-bug, not a rework run") }
+        foreach ($s in 'Cause', 'Fix') { if ($text -notmatch "(?m)^$($s):[ \t]*\S") { $failures.Add("the item record has no '$($s):' line") } }
+    }
 }
 [ordered]@{ ok = ($failures.Count -eq 0); failures = ($failures -join "`n"); permanentNames = @($names) } | ConvertTo-Json -Compress -Depth 3
 if ($Strict -and $failures.Count) { exit 1 }
