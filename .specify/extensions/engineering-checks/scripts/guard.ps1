@@ -565,7 +565,8 @@ if ($scope) {
         git -C $scopeRoot check-ignore -q -- $rel 2>$null; if ($LASTEXITCODE -eq 0) { continue }
         # The workflow's own files are never outside an item's scope: its record, reviews, bug assessments,
         # idea assessments, working spec folders, and Spec Kit's pointer to the current feature (.specify/feature.json).
-        $own = $rel -match '^/?(\.specify/(wkr|items|reviews|bugs|assessments)/|specs/|\.specify/feature\.json$)'
+        # The folders themselves count too: creating .specify/reviews is not outside the paths.
+        $own = $rel -match '^/?(\.specify/(wkr|items|reviews|bugs|assessments)(/|$)|specs(/|$)|\.specify/feature\.json$)'
         # So are the docs of the systems its paths touch, which it must update.
         if (-not $own -and $scope.missing) { Write-Ask "$rel cannot be checked against the paths. $restore" }
         if (-not $own -and ($scope.docs | Where-Object { $rel -match (ConvertTo-GlobRegex $_) })) { $own = $true }

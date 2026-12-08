@@ -17,6 +17,10 @@ inputs:
     type: string
     required: true
     prompt: "Issue number of the Approved Bug"
+  from:
+    type: string
+    default: "Approved"
+    prompt: "State the Bug is in: Approved, or Specifying to pick up a run that stopped there"
   integration:
     type: string
     default: "auto"
@@ -28,37 +32,45 @@ inputs:
     default: ""
 
 steps:
-  # Approved -> Refining: the run is the worker (recorded as ENGINE-<issue>), so the policy's worker check passes.
+  # The run starts where the item is: Approved (the default) for a new Bug, or Specifying to pick up a Bug whose
+  # earlier run stopped there. The run is the worker (recorded as ENGINE-<issue>), so the policy's worker check passes.
   - id: start
     type: shell
-    run: "pwsh -NoProfile -File .specify/extensions/engineering-checks/scripts/wf-start.ps1 -Id {{ inputs.issue }} -To Refining -Wkr ENGINE-{{ inputs.issue }}"
+    run: "pwsh -NoProfile -File .specify/extensions/engineering-checks/scripts/wf-start.ps1 -Id {{ inputs.issue }} -From {{ inputs.from }} -Wkr ENGINE-{{ inputs.issue }}"
 
-  # Refining: read the sources, set scope, reproduce on main, write the WP.
-  - id: refine
-    type: prompt
-    integration: "{{ inputs.integration }}"
-    timeout: 3600
-    prompt: "You are one step inside a workflow run, not the worker: do only this step, and never rename the chat or run next.ps1 or wait.ps1. Follow the instructions in .specify/extensions/engineering-checks/commands/refine.md exactly. Arguments: #{{ inputs.issue }}"
-  - id: present-wp
-    type: shell
-    run: "pwsh -NoProfile -File .specify/extensions/engineering-checks/scripts/wf-present.ps1 -Id {{ inputs.issue }} -What wp"
-  - id: approve-wp
-    type: gate
-    verdict_input: wp_verdict
-    message: "#{{ inputs.issue }}: approve the WP as written? Say 'approve #{{ inputs.issue }}' in a session of this checkout, then resume with wp_verdict=approve."
-    show_file: ".specify/gates/{{ inputs.issue }}-wp.md"
-    options: [approve, reject]
-    on_reject: abort
-  - id: record-wp
-    type: shell
-    run: "pwsh -NoProfile -File .specify/extensions/engineering-checks/scripts/wf-record.ps1 -Id {{ inputs.issue }} -Gate wp -Verdict {{ steps.approve-wp.output.choice }}"
-  - id: refined
-    type: shell
-    run: "pwsh -NoProfile -File .specify/extensions/engineering-checks/scripts/advance.ps1 -Id {{ inputs.issue }} -From Refining -Reason \"workflow run: WP approved by the operator at the gate\""
-  - id: specifying
-    type: shell
-    run: "pwsh -NoProfile -File .specify/extensions/engineering-checks/scripts/advance.ps1 -Id {{ inputs.issue }} -From Refined -Reason \"workflow run: specifying\""
-
+  # Approved -> Refining, then Refining to Specifying; skipped by a run that starts at Specifying.
+  - id: from-approved
+    type: if
+    condition: "{{ inputs.from == 'Approved' }}"
+    then:
+      - id: refining
+        type: shell
+        run: "pwsh -NoProfile -File .specify/extensions/engineering-checks/scripts/advance.ps1 -Id {{ inputs.issue }} -From Approved -Reason \"started by the workflow run\""
+      # Refining: read the sources, set scope, reproduce on main, write the WP.
+      - id: refine
+        type: prompt
+        integration: "{{ inputs.integration }}"
+        timeout: 3600
+        prompt: "You are one step inside a workflow run, not the worker: do only this step, and never rename the chat or run next.ps1 or wait.ps1. Follow the instructions in .specify/extensions/engineering-checks/commands/refine.md exactly. Arguments: #{{ inputs.issue }}"
+      - id: present-wp
+        type: shell
+        run: "pwsh -NoProfile -File .specify/extensions/engineering-checks/scripts/wf-present.ps1 -Id {{ inputs.issue }} -What wp"
+      - id: approve-wp
+        type: gate
+        verdict_input: wp_verdict
+        message: "#{{ inputs.issue }}: approve the WP as written? Say 'approve #{{ inputs.issue }}' in a session of this checkout, then resume with wp_verdict=approve."
+        show_file: ".specify/gates/{{ inputs.issue }}-wp.md"
+        options: [approve, reject]
+        on_reject: abort
+      - id: record-wp
+        type: shell
+        run: "pwsh -NoProfile -File .specify/extensions/engineering-checks/scripts/wf-record.ps1 -Id {{ inputs.issue }} -Gate wp -Verdict {{ steps.approve-wp.output.choice }}"
+      - id: refined
+        type: shell
+        run: "pwsh -NoProfile -File .specify/extensions/engineering-checks/scripts/advance.ps1 -Id {{ inputs.issue }} -From Refining -Reason \"workflow run: WP approved by the operator at the gate\""
+      - id: specifying
+        type: shell
+        run: "pwsh -NoProfile -File .specify/extensions/engineering-checks/scripts/advance.ps1 -Id {{ inputs.issue }} -From Refined -Reason \"workflow run: specifying\""
   # Specifying: assess, write cause and fix, define the e2e scenarios, then present the spec.
   - id: assess
     command: speckit.bug.assess
@@ -73,18 +85,23 @@ steps:
     integration: "{{ inputs.integration }}"
     timeout: 1800
     prompt: "You are one step inside a workflow run, not the worker: do only this step, and never rename the chat or run next.ps1 or wait.ps1. Follow the instructions in .specify/extensions/engineering-checks/commands/define-e2e-scenarios.md exactly. Arguments: #{{ inputs.issue }}"
-  - id: specified
+  # The move to Specified needs the operator's approval of the spec, so the spec is presented and agreed first.
+  - id: present-spec
     type: shell
-    run: "pwsh -NoProfile -File .specify/extensions/engineering-checks/scripts/advance.ps1 -Id {{ inputs.issue }} -From Specifying -Reason \"workflow run: bug assessed, cause, fix and e2e scenarios written\""
+    run: "pwsh -NoProfile -File .specify/extensions/engineering-checks/scripts/wf-present.ps1 -Id {{ inputs.issue }} -What spec"
   - id: approve-spec
     type: gate
     verdict_input: spec_verdict
     message: "#{{ inputs.issue }}: approve the spec as presented? Say 'approve #{{ inputs.issue }}' in a session of this checkout, then resume with spec_verdict=approve."
+    show_file: ".specify/gates/{{ inputs.issue }}-spec.md"
     options: [approve, reject]
     on_reject: abort
   - id: spec-agreed
     type: shell
     run: "pwsh -NoProfile -File .specify/extensions/engineering-checks/scripts/spec-agreed.ps1 -Words \"{{ steps.approve-spec.output.choice }} #{{ inputs.issue }}\""
+  - id: specified
+    type: shell
+    run: "pwsh -NoProfile -File .specify/extensions/engineering-checks/scripts/advance.ps1 -Id {{ inputs.issue }} -From Specifying -Reason \"workflow run: bug assessed, cause, fix and e2e scenarios written, spec approved by the operator at the gate\""
   - id: building
     type: shell
     run: "pwsh -NoProfile -File .specify/extensions/engineering-checks/scripts/advance.ps1 -Id {{ inputs.issue }} -From Specified -Reason \"workflow run: spec approved by the operator at the gate\""
