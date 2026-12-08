@@ -39,8 +39,13 @@ foreach ($case in @(
     $t = Get-Targets
     $states = @($t | ForEach-Object { (Invoke-E2ERest "_apis/wit/workitems/$($_.id)?fields=System.State" -Org "nkdagility-adomt-target").fields.'System.State' })
     $r += New-E2EResult "${n}: every target story is Resolved" ($t.Count -eq $s.Items.Count -and @($states | Where-Object { $_ -ne 'Resolved' }).Count -eq 0) ($states -join ", ")
+    $revs = { @($t | ForEach-Object { (Invoke-E2ERest "_apis/wit/workitems/$($_.id)?fields=System.Rev" -Org "nkdagility-adomt-target").fields.'System.Rev' }) -join "," }
+    $before = & $revs
     $b = Invoke-Run "rerun"
-    $r += New-E2EResult "${n}: unchanged re-run exits 0 and fails nothing" ($b.Exit -eq 0 -and $b.Summary -match ' 0 failed') "exit $($b.Exit); $($b.Summary)"
+    $after = & $revs
+    $untouched = $b.Summary -match "Work items: $($s.Items.Count) in sync and untouched" -and $b.Summary -match ' 0 failed'
+    $mismatch = @($b.Log | Where-Object { $_ -match 'RerunMismatch' })
+    $r += New-E2EResult "${n}: unchanged re-run exits 0, leaves every target untouched and records no RerunMismatch" ($b.Exit -eq 0 -and $untouched -and $before -eq $after -and $mismatch.Count -eq 0) "exit $($b.Exit); revisions $before -> $after; RerunMismatch lines $($mismatch.Count); $($b.Summary)"
     $null = Set-E2EWorkItem -Id $t[0].id -Fields ([ordered]@{ "System.State" = "Closed" }) -Org "nkdagility-adomt-target"
     $c = Invoke-Run "broken"
     $named = @($c.Log | Where-Object { $_ -match "State is 'Closed' but source revision \d+ is 'Active' \(mapped 'Resolved'\)" })
