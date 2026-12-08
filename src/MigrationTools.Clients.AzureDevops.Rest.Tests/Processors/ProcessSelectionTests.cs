@@ -109,6 +109,16 @@ namespace MigrationTools.Processors.Tests
         }
 
         [TestMethod(), TestCategory("L0")]
+        public void ProcessMaps_KeyCasingDiffersFromServerName_StillMaps()
+        {
+            var maps = ProcessSelection.CaseInsensitive(new Dictionary<string, string> { ["custom agile"] = "Target Agile" });
+
+            var selected = ProcessSelection.Select(new Dictionary<string, List<string>> { ["custom agile"] = new List<string> { "*" } }, SourceProcesses);
+
+            Assert.AreEqual("Target Agile", ProcessDefinitionSync.ResolveTargetProcessName(maps, selected.Single().Process.Name));
+        }
+
+        [TestMethod(), TestCategory("L0")]
         public void WorkItemTypeKey_SameTypeNameInTwoProcesses_KeysDiffer()
         {
             Assert.AreNotEqual(

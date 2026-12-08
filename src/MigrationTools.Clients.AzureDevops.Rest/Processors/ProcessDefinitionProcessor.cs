@@ -110,7 +110,7 @@ namespace MigrationTools.Processors
             }
 
             Options.Processes ??= new Dictionary<string, List<string>>();
-            Options.ProcessMaps ??= new Dictionary<string, string>();
+            Options.ProcessMaps = ProcessSelection.CaseInsensitive(Options.ProcessMaps);
 
             if (Source.Options.Name == Target.Options.Name)
             {
@@ -922,6 +922,19 @@ namespace MigrationTools.Processors
         /// Work item types, pages, groups and controls are keyed per process, because two processes can each have a type of the same name.
         /// </summary>
         public static string WorkItemTypeKey(string processId, string workItemTypeName) => $"{processId}::{workItemTypeName}";
+
+        /// <summary>
+        /// Processes are selected by name ignoring case, so their maps are looked up the same way.
+        /// </summary>
+        public static Dictionary<string, string> CaseInsensitive(IDictionary<string, string> processMaps)
+        {
+            var maps = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var map in processMaps ?? new Dictionary<string, string>())
+            {
+                maps[map.Key] = map.Value;
+            }
+            return maps;
+        }
 
         private static List<string> WorkItemTypesOrAll(List<string> workItemTypes) =>
             workItemTypes ?? new List<string> { All };
