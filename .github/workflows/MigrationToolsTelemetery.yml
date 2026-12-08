@@ -2,7 +2,10 @@ name: Build and deploy .NET Core application to Function App MigrationToolsTelem
 on:
   push:
     branches:
-    - topic/niggles
+    - main
+    paths:
+    - src/MigrationTools.Telemetery/**
+    - .github/workflows/MigrationToolsTelemetery.yml
 
 env:
   AZURE_FUNCTIONAPP_NAME: MigrationToolsTelemetery
@@ -18,11 +21,11 @@ jobs:
     steps:
     - uses: actions/checkout@v4
     - name: Setup .NET SDK
-      uses: actions/setup-dotnet@latest
+      uses: actions/setup-dotnet@v4
       with:
         dotnet-version: ${{ env.DOTNET_CORE_VERSION }}
     - name: Setup .NET Core (for inproc extensions)
-      uses: actions/setup-dotnet@latest
+      uses: actions/setup-dotnet@v4
       with:
         dotnet-version: ${{ env.DOTNET_CORE_VERSION_INPROC }}
     - name: Restore
