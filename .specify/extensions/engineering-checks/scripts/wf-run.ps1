@@ -36,6 +36,8 @@ $allowed = @(
     'PowerShell(git status)'
 )
 $env:SPECKIT_INTEGRATION_CLAUDE_EXTRA_ARGS = '--allowedTools ' + (($allowed | ForEach-Object { '"' + $_ + '"' }) -join ' ')
+# Marks every agent the run starts as a workflow step, so chat-only hooks leave it alone.
+$env:NKDA_STEP = '1'
 $spec = 'git+https://github.com/github/spec-kit.git@v1.4.8'
 $sub = [string[]]@(if ($Resume) { 'resume'; $Resume } else { 'run' })
 $all = [string[]]@($sub + @($Rest | Where-Object { $_ }))

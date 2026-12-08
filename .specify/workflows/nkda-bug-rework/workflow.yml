@@ -1,0 +1,98 @@
+schema_version: "1.0"
+workflow:
+  id: "nkda-bug-rework"
+  name: "nkda Bug: back to Building after a rejected result"
+  version: "0.1.0"
+  author: "nkdAgility"
+  description: >-
+    Starts a new run for a Bug whose nkda-bug run ended after Building began: a failed done check, open blind-review
+    findings or a result the operator rejected. It skips Refining and Specifying, gives the fix the reasons it was sent
+    back, and runs Building to Closed exactly as nkda-bug does (#240).
+
+requires:
+  speckit_version: ">=1.4,<2.0"
+
+inputs:
+  issue:
+    type: string
+    required: true
+    prompt: "Issue number of the Bug in Building"
+  integration:
+    type: string
+    default: "auto"
+  findings:
+    type: string
+    required: true
+    prompt: "Why it was sent back: the operator's reasons, or the findings file to fix"
+
+steps:
+  # The item must still be in Building with an agreed spec; anything else is not a rework.
+  - id: in-building
+    type: shell
+    run: "pwsh -NoProfile -File .specify/extensions/engineering-checks/scripts/wf-check.ps1 -Id {{ inputs.issue }} -Check building -Strict"
+  # Building: fix until build, tests and docs pass (at most three rounds), then test, review and prove end to end.
+  - id: build
+    type: do-while
+    max_iterations: 3
+    condition: "{{ not steps.done-checks.output.data.ok }}"
+    steps:
+      - id: fix
+        command: speckit.bug.fix
+        integration: "{{ inputs.integration }}"
+        input:
+          args: "slug=bug-{{ inputs.issue }} {{ inputs.findings }} {{ steps.done-checks.output.data.failures | default('') }}"
+      - id: done-checks
+        type: shell
+        output_format: json
+        timeout: 1800
+        run: "pwsh -NoProfile -File .specify/extensions/engineering-checks/scripts/wf-check.ps1 -Id {{ inputs.issue }} -Check done"
+  - id: done
+    type: shell
+    run: "pwsh -NoProfile -File .specify/extensions/engineering-checks/scripts/wf-check.ps1 -Id {{ inputs.issue }} -Check done -Strict"
+  - id: test
+    command: speckit.bug.test
+    integration: "{{ inputs.integration }}"
+    input:
+      args: "slug=bug-{{ inputs.issue }}"
+  - id: blind-review
+    type: prompt
+    integration: "{{ inputs.integration }}"
+    timeout: 1800
+    prompt: "You are one step inside a workflow run, not the worker: do only this step, and never rename the chat or run next.ps1 or wait.ps1. Follow the instructions in .specify/extensions/common/commands/blind-review.md exactly. Arguments: "
+  - id: blind-review-clean
+    type: shell
+    run: "pwsh -NoProfile -File .specify/extensions/engineering-checks/scripts/open-findings.ps1 -File .specify/reviews/blind-review.md"
+  - id: confidence
+    type: prompt
+    integration: "{{ inputs.integration }}"
+    timeout: 1800
+    prompt: "You are one step inside a workflow run, not the worker: do only this step, and never rename the chat or run next.ps1 or wait.ps1. Follow the instructions in .specify/extensions/common/commands/confidence.md exactly. Arguments: "
+  - id: output-done
+    type: shell
+    timeout: 3600
+    run: "pwsh -NoProfile -File .specify/extensions/engineering-checks/scripts/gate-done.ps1 -Gate output"
+  - id: e2e-proof
+    type: shell
+    timeout: 7200
+    run: "pwsh -NoProfile -File .specify/extensions/engineering-checks/scripts/run-proof.ps1"
+  - id: open-pr
+    type: shell
+    run: "pwsh -NoProfile -File .specify/extensions/engineering-checks/scripts/open-pr.ps1"
+  - id: merge
+    type: shell
+    timeout: 7200
+    run: "pwsh -NoProfile -File .specify/extensions/engineering-checks/scripts/merge.ps1"
+  - id: merged
+    type: shell
+    timeout: 7500
+    run: "pwsh -NoProfile -File .specify/extensions/engineering-checks/scripts/wf-wait-merged.ps1 -Id {{ inputs.issue }}"
+
+  # Closed: the retro note, then the In review -> Closed policy (merged, retro done).
+  - id: retro
+    command: speckit.engineering-checks.retro
+    integration: "{{ inputs.integration }}"
+    input:
+      args: "#{{ inputs.issue }}"
+  - id: close
+    type: shell
+    run: "pwsh -NoProfile -File .specify/extensions/engineering-checks/scripts/advance.ps1 -Id {{ inputs.issue }} -From \"In review\" -Reason \"workflow run: merged and retro written\""
