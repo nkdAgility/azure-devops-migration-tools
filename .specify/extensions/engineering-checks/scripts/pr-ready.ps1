@@ -125,8 +125,22 @@ if (-not $fail.Count -and (Test-Path .specify/items/current.json) -and -not (Tes
     if ($LASTEXITCODE -ne 0) { $fail.Add("#$rid does not meet the policies for In review yet: $(($chk | Select-Object -Skip 1) -join ' ')") } }
 }
 if (-not $fail.Count -and $pr) {
-    # The PR's own CI must have passed (failing or still running both stop it). The end-to-end scenarios run in the
-    # merge queue, on the combined result, never as a local run (the operator, 2026-12-03).
+    # At least one end-to-end scenario relevant to the change must have run on the PR's head commit, through the
+    # repo's harness (its e2eProof command, recorded by record-proof.ps1); CI does not run them (#266).
+    try {
+        Import-Module (Join-Path $PSScriptRoot '..\workflow\Workflow.psm1') -Force
+        $pj = if (Test-Path .specify/memory/workflow.json) { Get-Content .specify/memory/workflow.json -Raw | ConvertFrom-Json } else { $null }
+        $pcfg = @{ e2eProof = $(if ($pj -and $pj.PSObject.Properties['e2eProof']) { "$($pj.e2eProof)" } else { '' }) }
+        $head = "$(gh pr view $pr.number --json headRefOid --jq .headRefOid 2>$null)".Trim()
+        $pid0 = if (Test-Path .specify/items/current.json) { (Get-Content .specify/items/current.json -Raw | ConvertFrom-Json).number } else { $null }
+        if ($pcfg.e2eProof) {
+            if (-not $head -or -not $pid0) { $fail.Add('the pull request head or the item could not be read, so its end-to-end proof cannot be checked') }
+            elseif ($why = Get-E2EProofProblem $pcfg $pid0 $head) { $fail.Add($why) }
+        }
+    } catch { $fail.Add("the end-to-end proof could not be checked: $_") }
+}
+if (-not $fail.Count -and $pr) {
+    # The PR's own CI must have passed (failing or still running both stop it).
     $ci = gh pr checks $pr.number --required 2>&1
     if ($LASTEXITCODE -ne 0) { $fail.Add("the pull request's required CI checks have not passed: $(($ci | Select-Object -First 5) -join '; ')") }
 }

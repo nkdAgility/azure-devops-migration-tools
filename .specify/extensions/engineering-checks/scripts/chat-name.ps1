@@ -3,6 +3,8 @@
 # Reads the hook payload on stdin. The name is checked only in a worker's checkout (.specify/items/current.json).
 # Asks the worker to rename (exit 2, the reason on stderr) when the title is missing or does not match; otherwise exits 0.
 $ErrorActionPreference = 'Stop'
+# A workflow step (started by wf-run.ps1) has no chat to name (#277).
+if ($env:NKDA_STEP) { exit 0 }
 # Spec Kit stops a hook at 30 s with exit 2, which keeps the agent going (github/spec-kit issue 5336). The check runs in a
 # child process given 20 s; if it has not finished (a slow board call), the hook lets the stop stand (#181).
 if (-not $env:NKDA_CHAT_NAME_CHILD) {

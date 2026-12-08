@@ -1,0 +1,174 @@
+schema_version: "1.0"
+workflow:
+  id: "nkda-bug"
+  name: "nkda Bug: Approved to Closed, engine-hosted"
+  version: "0.2.0"
+  author: "nkdAgility"
+  description: >-
+    One Bug from Approved to Closed on the full workflow, started from a shell. The engine hosts the run: each move
+    is a policy check, each piece of judgement is one agent call, and the operator decides only at the gates, in his
+    own words ("<verdict> #<issue>") bound to what he was shown.
+
+requires:
+  speckit_version: ">=1.4,<2.0"
+
+inputs:
+  issue:
+    type: string
+    required: true
+    prompt: "Issue number of the Approved Bug"
+  from:
+    type: string
+    default: "Approved"
+    prompt: "State the Bug is in: Approved, or Specifying to pick up a run that stopped there"
+  integration:
+    type: string
+    default: "auto"
+  wp_verdict:
+    type: string
+    default: ""
+  spec_verdict:
+    type: string
+    default: ""
+
+steps:
+  # The run starts where the item is: Approved (the default) for a new Bug, or Specifying to pick up a Bug whose
+  # earlier run stopped there. The run is the worker (recorded as ENGINE-<issue>), so the policy's worker check passes.
+  - id: start
+    type: shell
+    run: "pwsh -NoProfile -File .specify/extensions/engineering-checks/scripts/wf-start.ps1 -Id {{ inputs.issue }} -From {{ inputs.from }} -Wkr ENGINE-{{ inputs.issue }}"
+
+  # Approved -> Refining, then Refining to Specifying; skipped by a run that starts at Specifying.
+  - id: from-approved
+    type: if
+    condition: "{{ inputs.from == 'Approved' }}"
+    then:
+      - id: refining
+        type: shell
+        run: "pwsh -NoProfile -File .specify/extensions/engineering-checks/scripts/advance.ps1 -Id {{ inputs.issue }} -From Approved -Reason \"started by the workflow run\""
+      # Refining: read the sources, set scope, reproduce on main, write the WP.
+      - id: refine
+        type: prompt
+        integration: "{{ inputs.integration }}"
+        timeout: 3600
+        prompt: "You are one step inside a workflow run, not the worker: do only this step, and never rename the chat or run next.ps1 or wait.ps1. Follow the instructions in .specify/extensions/engineering-checks/commands/refine.md exactly. Arguments: #{{ inputs.issue }}"
+      - id: present-wp
+        type: shell
+        run: "pwsh -NoProfile -File .specify/extensions/engineering-checks/scripts/wf-present.ps1 -Id {{ inputs.issue }} -What wp"
+      - id: approve-wp
+        type: gate
+        verdict_input: wp_verdict
+        message: "#{{ inputs.issue }}: approve the WP as written? Say 'approve #{{ inputs.issue }}' in a session of this checkout, then resume with wp_verdict=approve."
+        show_file: ".specify/gates/{{ inputs.issue }}-wp.md"
+        options: [approve, reject]
+        on_reject: abort
+      - id: record-wp
+        type: shell
+        run: "pwsh -NoProfile -File .specify/extensions/engineering-checks/scripts/wf-record.ps1 -Id {{ inputs.issue }} -Gate wp -Verdict {{ steps.approve-wp.output.choice }}"
+      - id: refined
+        type: shell
+        run: "pwsh -NoProfile -File .specify/extensions/engineering-checks/scripts/advance.ps1 -Id {{ inputs.issue }} -From Refining -Reason \"workflow run: WP approved by the operator at the gate\""
+      - id: specifying
+        type: shell
+        run: "pwsh -NoProfile -File .specify/extensions/engineering-checks/scripts/advance.ps1 -Id {{ inputs.issue }} -From Refined -Reason \"workflow run: specifying\""
+  # Specifying: assess, write cause and fix, define the e2e scenarios, then present the spec.
+  - id: assess
+    command: speckit.bug.assess
+    integration: "{{ inputs.integration }}"
+    input:
+      args: "#{{ inputs.issue }} slug=bug-{{ inputs.issue }}"
+  - id: bug-to-item
+    type: shell
+    run: "pwsh -NoProfile -File .specify/extensions/engineering-checks/scripts/bug-to-item.ps1"
+  - id: define-e2e
+    type: prompt
+    integration: "{{ inputs.integration }}"
+    timeout: 1800
+    prompt: "You are one step inside a workflow run, not the worker: do only this step, and never rename the chat or run next.ps1 or wait.ps1. Follow the instructions in .specify/extensions/engineering-checks/commands/define-e2e-scenarios.md exactly. Arguments: #{{ inputs.issue }}"
+  # The move to Specified needs the operator's approval of the spec, so the spec is presented and agreed first.
+  - id: present-spec
+    type: shell
+    run: "pwsh -NoProfile -File .specify/extensions/engineering-checks/scripts/wf-present.ps1 -Id {{ inputs.issue }} -What spec"
+  - id: approve-spec
+    type: gate
+    verdict_input: spec_verdict
+    message: "#{{ inputs.issue }}: approve the spec as presented? Say 'approve #{{ inputs.issue }}' in a session of this checkout, then resume with spec_verdict=approve."
+    show_file: ".specify/gates/{{ inputs.issue }}-spec.md"
+    options: [approve, reject]
+    on_reject: abort
+  - id: spec-agreed
+    type: shell
+    run: "pwsh -NoProfile -File .specify/extensions/engineering-checks/scripts/spec-agreed.ps1 -Words \"{{ steps.approve-spec.output.choice }} #{{ inputs.issue }}\""
+  - id: specified
+    type: shell
+    run: "pwsh -NoProfile -File .specify/extensions/engineering-checks/scripts/advance.ps1 -Id {{ inputs.issue }} -From Specifying -Reason \"workflow run: bug assessed, cause, fix and e2e scenarios written, spec approved by the operator at the gate\""
+  - id: building
+    type: shell
+    run: "pwsh -NoProfile -File .specify/extensions/engineering-checks/scripts/advance.ps1 -Id {{ inputs.issue }} -From Specified -Reason \"workflow run: spec approved by the operator at the gate\""
+
+  # Building: fix until build, tests and docs pass (at most three rounds), then test, review and prove end to end.
+  - id: build
+    type: do-while
+    max_iterations: 3
+    condition: "{{ not steps.done-checks.output.data.ok }}"
+    steps:
+      - id: fix
+        command: speckit.bug.fix
+        integration: "{{ inputs.integration }}"
+        input:
+          args: "slug=bug-{{ inputs.issue }} {{ steps.done-checks.output.data.failures | default('') }}"
+      - id: done-checks
+        type: shell
+        output_format: json
+        timeout: 1800
+        run: "pwsh -NoProfile -File .specify/extensions/engineering-checks/scripts/wf-check.ps1 -Id {{ inputs.issue }} -Check done"
+  - id: done
+    type: shell
+    run: "pwsh -NoProfile -File .specify/extensions/engineering-checks/scripts/wf-check.ps1 -Id {{ inputs.issue }} -Check done -Strict"
+  - id: test
+    command: speckit.bug.test
+    integration: "{{ inputs.integration }}"
+    input:
+      args: "slug=bug-{{ inputs.issue }}"
+  - id: blind-review
+    type: prompt
+    integration: "{{ inputs.integration }}"
+    timeout: 1800
+    prompt: "You are one step inside a workflow run, not the worker: do only this step, and never rename the chat or run next.ps1 or wait.ps1. Follow the instructions in .specify/extensions/common/commands/blind-review.md exactly. Arguments: "
+  - id: blind-review-clean
+    type: shell
+    run: "pwsh -NoProfile -File .specify/extensions/engineering-checks/scripts/open-findings.ps1 -File .specify/reviews/blind-review.md"
+  - id: confidence
+    type: prompt
+    integration: "{{ inputs.integration }}"
+    timeout: 1800
+    prompt: "You are one step inside a workflow run, not the worker: do only this step, and never rename the chat or run next.ps1 or wait.ps1. Follow the instructions in .specify/extensions/common/commands/confidence.md exactly. Arguments: "
+  - id: output-done
+    type: shell
+    timeout: 3600
+    run: "pwsh -NoProfile -File .specify/extensions/engineering-checks/scripts/gate-done.ps1 -Gate output"
+  - id: e2e-proof
+    type: shell
+    timeout: 7200
+    run: "pwsh -NoProfile -File .specify/extensions/engineering-checks/scripts/run-proof.ps1"
+  - id: open-pr
+    type: shell
+    run: "pwsh -NoProfile -File .specify/extensions/engineering-checks/scripts/open-pr.ps1"
+  - id: merge
+    type: shell
+    timeout: 7200
+    run: "pwsh -NoProfile -File .specify/extensions/engineering-checks/scripts/merge.ps1"
+  - id: merged
+    type: shell
+    timeout: 7500
+    run: "pwsh -NoProfile -File .specify/extensions/engineering-checks/scripts/wf-wait-merged.ps1 -Id {{ inputs.issue }}"
+
+  # Closed: the retro note, then the In review -> Closed policy (merged, retro done).
+  - id: retro
+    command: speckit.engineering-checks.retro
+    integration: "{{ inputs.integration }}"
+    input:
+      args: "#{{ inputs.issue }}"
+  - id: close
+    type: shell
+    run: "pwsh -NoProfile -File .specify/extensions/engineering-checks/scripts/advance.ps1 -Id {{ inputs.issue }} -From \"In review\" -Reason \"workflow run: merged and retro written\""

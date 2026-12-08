@@ -27,7 +27,12 @@ ClosedDate/By, ResolvedDate/By, ActivatedDate/By and StateChangeDate (`StateStam
     save (`StateStampedFields.IsCatchUpSave`: it replays no source revision, and is dated one second after the
     revision before it by the same author; #3326), is history only. A warning lists it, and if it is in the latest
     revision the current values are set to the source's in a repair. Saved revisions cannot be changed.
-  - Any other difference, or a State that differs, fails the work item with the revision, the field and both values.
+  - State is the source State or, when that differs, the State the configured field maps give the source revision, as
+    replay wrote it (#3404). Only then is the source revision read again and the maps run on an unsaved copy of the
+    target, with the review log muted, so an in-sync re-run stays fast. History written under a State map that has
+    since changed cannot be proven correct, and fails.
+  - Any other difference, or a State that matches neither, fails the work item with the revision, the field and both
+    values.
 - **A save that does not keep them** fails the work item. Azure DevOps decides: before a type change, after the
   replay and after a re-run's correction, the target is read again from the server, and only a value it does not
   hold fails. The read before a type change matters because a re-run compares history with the current type's fields

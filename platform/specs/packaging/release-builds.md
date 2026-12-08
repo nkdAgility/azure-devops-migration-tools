@@ -10,7 +10,8 @@ runs and merge-queue runs are never releases.
 - So a forced release (`ForceRelease` with no change the path filters see) builds the commit and the release jobs
   publish the packages that build made.
 - A run that is not a release and changes nothing the filters see (docs only) skips `build`; `DocsRelease` accepts
-  that skip only when `RunRelease` is `'false'`.
+  that skip only when `RunRelease` is `'false'`, and then publishes only if `src/` matches the last successful
+  release ([docs-release.md](docs-release.md)).
 
 ## Forcing a release of a commit already released
 

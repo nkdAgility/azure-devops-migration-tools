@@ -72,8 +72,8 @@ function Get-StateIndex($Order, [string]$State) { $o = @($Order); for ($k = 0; $
 function Test-IsParent($Item) { $Item.ContainsKey('children') -and @($Item.children).Count -gt 0 }
 
 function Get-ItemOrder($Config, $Item) {
-    # An item of a parent waits in Approved, then goes straight to Building with its WP (the parent's one spec covers it):
-    # the states in childSkips are left out. A parent goes from Building to Closed once all its items are finished.
+    # An item of a parent skips the states in childSkips: the parent's one spec covers it. The states it keeps before Building
+    # (Refined, Specified) it inherits when the parent reaches them (Move-WorkItem). A parent goes from Building to Closed once all its items are finished.
     # A type may skip states (a Bug has no outcome to read, so it skips Validating).
     $skip = if ($Config.ContainsKey('typeSkips') -and $Item.type -and $Config.typeSkips.ContainsKey("$($Item.type)")) { @($Config.typeSkips["$($Item.type)"]) } else { @() }
     if ($Item -is [System.Collections.IDictionary] -and $Item.Contains('parent') -and $Item['parent'] -and $Config.ContainsKey('childSkips')) { @($Config.order | Where-Object { $_ -notin @($Config.childSkips) -and $_ -notin $skip }) }
@@ -687,7 +687,7 @@ function Get-StoredGate([string]$Root = '.', $Id, [string]$What) {
 # Whether a workflow gate gave the operator's approval: Result -> the 'result' gate accepted, Names -> the 'names' gate
 # approved, each still bound to the hash of the file he was shown.
 function Test-GateVerdict([string]$Root = '.', $Id, [string]$Name) {
-    $map = @{ Result = @('result', 'accept'); Names = @('names', 'approve') }
+    $map = @{ Result = @('result', 'accept'); Names = @('names', 'approve'); WP = @('wp', 'approve') }
     if (-not $map.ContainsKey($Name)) { return $false }
     $g = Get-StoredGate $Root $Id $map[$Name][0]
     if (-not $g -or "$($g['verdict'])" -ne $map[$Name][1]) { return $false }
@@ -998,6 +998,21 @@ function Set-StoredConfidence($Id, [string]$Gate, [int]$Value) {
     if (-not $r['confidence']) { $r['confidence'] = @{} }
     $r['confidence'][$Gate] = @{ value = $Value; at = (Get-Date).ToUniversalTime().ToString('o') }; Write-BoardState $s
 }
+# The end-to-end proof (#266): the repo's harness run (its "e2eProof" command, record-proof.ps1 records it), kept against
+# the commit it ran on. A merge needs one for the pull request's head commit, so any later push needs a new run.
+function Set-StoredProof($Id, [string]$Sha, [string]$Summary) {
+    $s = Read-BoardState; $r = Get-ItemRecord $s $Id
+    $r['e2eProof'] = @{ sha = $Sha; summary = $Summary; at = (Get-Date).ToUniversalTime().ToString('o') }; Write-BoardState $s
+}
+function Get-StoredProof($Id) { $s = Read-BoardState; $k = "$Id"; if ($s.ContainsKey($k)) { $s[$k]['e2eProof'] } else { $null } }
+# Why the item has no end-to-end proof for $Sha, or $null when it has one (or the repo names no proof command).
+function Get-E2EProofProblem($Config, $Id, [string]$Sha) {
+    if (-not $Config -or -not $Config.ContainsKey('e2eProof') -or -not "$($Config.e2eProof)") { return $null }
+    $p = Get-StoredProof $Id
+    if (-not $p -or -not "$($p['sha'])") { return "no end-to-end proof is recorded for #${Id}: run at least one relevant end-to-end scenario on the head commit with $($Config.e2eProof)" }
+    if ("$($p['sha'])" -ne $Sha) { return "#$Id's end-to-end proof ran on $("$($p['sha'])".Substring(0, [Math]::Min(8, "$($p['sha'])".Length))), not on the head commit $($Sha.Substring(0, [Math]::Min(8, $Sha.Length))): run $($Config.e2eProof) again" }
+    $null
+}
 function Get-StoredWorktree($Id) { $s = Read-BoardState; $k = "$Id"; if ($s.ContainsKey($k)) { $s[$k]['worktree'] } else { $null } }
 function Set-StoredWorktree($Id, [string]$Path) { $s = Read-BoardState; $r = Get-ItemRecord $s $Id; if ($r['worktree'] -ne $Path) { $r['worktree'] = $Path; Write-BoardState $s } }
 
@@ -1285,6 +1300,11 @@ function Test-Check {
             -not @($names | ForEach-Object { Get-Section $Evidence $_ } | Where-Object { $null -ne $_ -and [regex]::IsMatch($_, '(?i)\bopen\b') }).Count
         }
         'noOpenQuestions' { @(Get-OpenQuestions $Evidence $ev).Count -eq 0 }
+        'e2eProof'        {
+            # A harness proof for the commit the item's branch is on now (#266); passes in a repo with no e2eProof command.
+            $head = try { "$(git -C $Root rev-parse HEAD 2>$null)".Trim() } catch { '' }
+            -not (Get-E2EProofProblem $Config $Item.id $head)
+        }
         'confidence'      {
             $s = Get-Section $Evidence $Check.name
             $min = if ($Check.ContainsKey('min')) { $Check.min } elseif ($Config -and $Config.ContainsKey('minConfidence')) { $Config.minConfidence } else { 85 }
@@ -1301,6 +1321,10 @@ function Test-Check {
                 # Each field on its own line, with a value of its own: a blank field never borrows the next line.
                 [regex]::IsMatch($t, '(?m)^[^\w\n]*Outcome:[^\w\n]*?[^\S\n]*\w[^\n]{2,}$') -and [regex]::IsMatch($t, '(?m)^[^\w\n]*Words:[^\w\n]*?[^\S\n]*\S[^\n]{2,}$')
             }
+        }
+        'parentAtLeast'   {
+            if (-not ($Item -is [System.Collections.IDictionary] -and $Item.Contains('parent') -and $Item['parent'])) { $false }
+            else { $full = @($Config.order); $ps = "$((& $Adapter.GetItem $Item['parent']).state)"; $pi = Get-StateIndex $full $ps; $pi -ge 0 -and $pi -ge (Get-StateIndex $full $Check.state) -and $ps -ne (Get-CategoryState $Config 'Removed') }
         }
         'parentInState'   { $Item -is [System.Collections.IDictionary] -and $Item.Contains('parent') -and $Item['parent'] -and (& $Adapter.GetItem $Item['parent']).state -eq $Check.state }
         'hasChildren'     { @($Item['children']).Count -gt 0 }
@@ -1405,7 +1429,11 @@ function Test-Move {
     }
 
     $key = Get-ShiftKey $Config $routeFrom $To
-    $shift = if ($isBack) { @{ name = 'Back'; checks = @() } } elseif ($Config.shifts.ContainsKey($key)) { $Config.shifts[$key] } else { $null }
+    # An item of a parent moves on its parent's progress: childShifts, where it names the move, stands in for shifts.
+    $isChild = $Item -is [System.Collections.IDictionary] -and $Item.Contains('parent') -and $Item['parent']
+    $shift = if ($isBack) { @{ name = 'Back'; checks = @() } }
+    elseif ($isChild -and $Config.ContainsKey('childShifts') -and $Config.childShifts.ContainsKey($key)) { $Config.childShifts[$key] }
+    elseif ($Config.shifts.ContainsKey($key)) { $Config.shifts[$key] } else { $null }
     if (-not $shift -and $failures.Count -eq 0) { $failures.Add("no policy is defined for $key") }
     if ($shift) {
         $evItem = Get-EvidenceItem $Item $Adapter $Root
@@ -1471,7 +1499,29 @@ function Move-WorkItem {
     }
     # Moves are never written on the issue unless a repo turns moveComments on.
     if ($Config.board.moveComments -eq $true) { & $Adapter.AddComment $item $text }
-    @{ ok = $true; moved = $true; from = $item.state; to = $To; shift = $t.shift.name; records = $record['records'] }
+    $result = @{ ok = $true; moved = $true; from = $item.state; to = $To; shift = $t.shift.name; records = $record['records'] }
+    # Inheritance: a parent's Refined and Specified are its items' too. Each item still behind the parent is moved up
+    # to the parent's state, one policy-checked move at a time (childShifts), with the reason saying it was inherited.
+    # From Building on, each item moves on its own evidence. The parent's move reports what moved and what did not.
+    if (-not $WhatIf -and $Config.ContainsKey('childShifts') -and $item -is [System.Collections.IDictionary] -and @($item['children']).Count) {
+        $full = @($Config.order); $ti = Get-StateIndex $full $To
+        $moved = [Collections.Generic.List[string]]::new(); $held = [Collections.Generic.List[string]]::new()
+        foreach ($cid in @($item['children'])) {
+            for ($n = 0; $n -lt $full.Count; $n++) {
+                $child = & $Adapter.GetItem $cid
+                if (-not $child) { break }
+                $order = Get-ItemOrder $Config $child; $ci = Get-StateIndex $order "$($child.state)"
+                if ($ci -lt 0 -or $ci -ge $order.Count - 1) { break }
+                $next = $order[$ci + 1]
+                if ((Get-StateIndex $full $next) -gt $ti -or -not $Config.childShifts.ContainsKey((Get-ShiftKey $Config "$($child.state)" $next))) { break }
+                $m = Move-WorkItem -Config $Config -Id $cid -To $next -Reason "$next by inheritance from #$($item.id): $Reason" -Adapter $Adapter -Root $Root
+                if (-not $m.ok) { $held.Add("#$cid ($($child.state) -> $next): $(@($m.failures) -join '; ')"); break }
+                $moved.Add("#$cid -> $next")
+            }
+        }
+        $result.children = @{ moved = @($moved); held = @($held) }
+    }
+    $result
 }
 
 # ---------------------------------------------------------------- watching and questions
@@ -1734,6 +1784,8 @@ function Invoke-WorkflowManager {
         # its start or resume is reported again on every pass, so its slot is never held with nobody working it.
         foreach ($h in $handed) {
             if ($grouped.ContainsKey("$($h.id)")) { continue }
+            # A recorded wait stops the re-report until its condition is gone (#273).
+            if (Get-ItemWait $Config $h $Adapter $Root -NoWrite) { continue }
             $hr = $bs["$($h.id)"]
             $hw = "$($hr['wkr'])"
             if (-not $hw -and $h.ContainsKey('parent') -and $h.parent) { $hw = "$(Get-StoredWkr $h.parent)" }
@@ -1818,6 +1870,6 @@ function Test-IsFixedApprovalPhrase([string]$Words) {
     $w -match '^(?:(?:yes|ok|okay|sure)\s)?(?:yes|y|ok|okay|sure|lgtm|go|go ahead|proceed|continue|confirm(?:ed)?|approve[ds]?|accept(?:ed)?|agree[ds]?)(?:\s(?:it|this|that|all|now|the\s)?\s?(?:revised\s)?(?:spec|plan|package|work package|wp|changes?)?(?:\s?as written|\sas is|\sand build)?)?$'
 }
 
-Export-ModuleMember -Function Get-RecordTermsHash, Test-GateVerdict, Get-StoredGate, Set-StoredGate, Test-OperatorActed, Get-OperatorQuestions, Test-QuestionsNeedReview, Set-StoredWait, Clear-StoredWait, Get-StoredWait, Get-WaitGone, Get-ItemWait, Format-Wait, Get-NextStep, Get-ItemWorktrees, Get-StaffingRows, Get-StaffingActions, Test-OperatorSaid, Get-ItemOutstandingWork, Get-BuildState, Test-BeforeBuilding, Test-IsFixedApprovalPhrase, Get-WorkerPrefix, Get-RouteMismatch, Get-OtherItemPrs, Get-TitleWords, Get-DuplicateCandidates, Test-IsSyncedPath, Get-SyncedChangeRefusal, New-ManagerDir, Set-StoredApproval, Get-StoredConfidence, Set-StoredConfidence, Get-BuildCommands, Get-EvidenceItem, Get-TopicBranch, Get-SupportedState, Get-AdoptionPlan, Format-AdoptionPlan, Invoke-AdoptionApply, Test-IsParent, Get-ItemOrder, Get-WorkflowConfig, Get-WorkflowConfigProblem, Get-OperatorOnlyMatch, Get-StateIndex, Get-PullOrder, Test-IsExpedited, Get-AssumptionProblem, Get-SharedDriftAt, Get-SliceLayers, Get-SliceProblem, Get-CategoryState, Get-EntryState, Test-StateFlag, Test-IsFinished, Get-StateDef, New-FileBoardAdapter, New-GitHubBoardAdapter, Get-BoardAdapter,
+Export-ModuleMember -Function Get-E2EProofProblem, Get-StoredProof, Set-StoredProof, Get-RecordTermsHash, Test-GateVerdict, Get-StoredGate, Set-StoredGate, Test-OperatorActed, Get-OperatorQuestions, Test-QuestionsNeedReview, Set-StoredWait, Clear-StoredWait, Get-StoredWait, Get-WaitGone, Get-ItemWait, Format-Wait, Get-NextStep, Get-ItemWorktrees, Get-StaffingRows, Get-StaffingActions, Test-OperatorSaid, Get-ItemOutstandingWork, Get-BuildState, Test-BeforeBuilding, Test-IsFixedApprovalPhrase, Get-WorkerPrefix, Get-RouteMismatch, Get-OtherItemPrs, Get-TitleWords, Get-DuplicateCandidates, Test-IsSyncedPath, Get-SyncedChangeRefusal, New-ManagerDir, Set-StoredApproval, Get-StoredConfidence, Set-StoredConfidence, Get-BuildCommands, Get-EvidenceItem, Get-TopicBranch, Get-SupportedState, Get-AdoptionPlan, Format-AdoptionPlan, Invoke-AdoptionApply, Test-IsParent, Get-ItemOrder, Get-WorkflowConfig, Get-WorkflowConfigProblem, Get-OperatorOnlyMatch, Get-StateIndex, Get-PullOrder, Test-IsExpedited, Get-AssumptionProblem, Get-SharedDriftAt, Get-SliceLayers, Get-SliceProblem, Get-CategoryState, Get-EntryState, Test-StateFlag, Test-IsFinished, Get-StateDef, New-FileBoardAdapter, New-GitHubBoardAdapter, Get-BoardAdapter,
     Get-ItemEvidence, Get-Section, Get-ItemMoves, Get-StateSince, Test-Check, Test-Move, Move-WorkItem, Invoke-WorkflowManager, Format-AttentionList, Get-OpenQuestions, Sync-ItemWatch,
     Get-SpecAgreed, Get-SpecApprovalProblem, Get-SpecApproval, Get-StoredSpec, Set-StoredSpecPresented, Set-StoredSpecApproval, Add-StoredSpecFix, Get-CurrentItemId, Get-StoredApproval,Resolve-SpecPath, Get-SharedSource, Get-RetroNote, Get-TextHash, Test-TextHash, Get-ItemFolder, Get-ItemRecordPath, New-ItemFolder, Get-ItemDocsMode, Get-ArtifactName, Get-ItemArtifacts, Get-ItemArtifactText, Get-ItemArtifactVersions, Get-ItemDocFiles, Publish-ItemDocs, Get-ItemDocsDrift, Restore-ItemDocs, Get-ItemDocsRepoArgs, Get-LastActivity, Get-StoredWkr, Get-ItemRoot, Get-StoredWorktree, Set-StoredWorktree, Get-FrontMatter, Get-SkillText, Get-SkillCopies, Resolve-SkillsFolder, Get-SharedDrift

@@ -13,7 +13,7 @@ edits:
       type: prompt
       integration: "{{ inputs.integration }}"
       timeout: 1800
-      prompt: "Follow the instructions in .specify/extensions/engineering-checks/commands/challenge.md exactly. Arguments: "
+      prompt: "You are one step inside a workflow run, not the worker: do only this step, and never rename the chat or run next.ps1 or wait.ps1. Follow the instructions in .specify/extensions/engineering-checks/commands/challenge.md exactly. Arguments: "
   - insert_after: shape
     step:
       id: nkda-challenge-clean

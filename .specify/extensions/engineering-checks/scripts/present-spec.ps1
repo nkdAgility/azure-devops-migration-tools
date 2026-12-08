@@ -9,8 +9,11 @@ if (-not (Test-Path $Path)) { Write-Error "$Path does not exist."; exit 1 }
 $full = (Resolve-Path $Path).Path
 $rel = [IO.Path]::GetRelativePath((Get-Location), $full).Replace('\', '/')
 $st = Get-StoredSpec '.' $Id
-if ($st -and $st.approval) { Write-Error "#$Id already has a recorded spec approval; a changed spec needs a new presentation through the review gate."; exit 1 }
+# A spec changed after an approval is presented again (#272): the new presentation means the recorded approval no longer
+# stands, and spec-agreed.ps1 needs the operator's approval of this version. Unchanged, the approval stands.
+if ($st -and $st.approval -and (Test-TextHash $full "$($st.approval['sha256'])")) { "#$Id`: $rel is the version already approved; the approval stands."; exit 0 }
+$reapprove = [bool]($st -and $st.approval)
 if ($st -and $st.presented -and (Test-TextHash $full "$($st.presented['sha256'])")) { "#$Id`: $rel is already presented, unchanged."; exit 0 }
 Set-StoredSpecPresented '.' $Id $rel (Get-TextHash $full)
-"#$Id`: presented $rel"
+"#$Id`: presented $rel$(if ($reapprove) { '; the earlier approval no longer stands: the operator must approve this version (spec-agreed.ps1)' })"
 exit 0

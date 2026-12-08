@@ -458,7 +458,29 @@ namespace MigrationTools.Services
         /// </summary>
         public void MarkFieldMapRan(string mapKey)
         {
+            if (_muted.Value) return;
             _current.Value?.Checked.Add(FieldMapCheckPrefix + mapKey);
+        }
+
+        private readonly AsyncLocal<bool> _muted = new AsyncLocal<bool>();
+
+        /// <summary>
+        /// Until disposed, nothing is recorded or marked as checked: for work done only to inspect values, such as
+        /// running the field maps on a copy that is never saved (#3404).
+        /// </summary>
+        public IDisposable Mute()
+        {
+            var before = _muted.Value;
+            _muted.Value = true;
+            return new Unmute(this, before);
+        }
+
+        private sealed class Unmute : IDisposable
+        {
+            private readonly WorkItemReviewLog _log;
+            private readonly bool _before;
+            public Unmute(WorkItemReviewLog log, bool before) { _log = log; _before = before; }
+            public void Dispose() => _log._muted.Value = _before;
         }
 
         private const string FieldMapCheckPrefix = WorkItemReviewCategory.FieldMapFailed + ":";
@@ -577,6 +599,7 @@ namespace MigrationTools.Services
         /// </summary>
         public void Record(string category, bool withoutRevision, string reason, string action, string sourceId = null, string targetId = null, string workItemType = null, int? revision = null)
         {
+            if (_muted.Value) return;
             var entry = NewEntry(category, reason, action, sourceId, targetId, workItemType, revision);
             if (withoutRevision)
             {
