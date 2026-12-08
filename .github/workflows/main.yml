@@ -723,13 +723,14 @@ jobs:
           RELEASED: ${{ needs.GitHubRelease.result == 'success' }}
         run: |
           function Set-Gate([bool]$publish, [string]$reason) {
+            $reason = $reason -replace '\s*[\r\n]+\s*', ' '
             Write-Output $reason
             "publish=$($publish.ToString().ToLower())" >> $env:GITHUB_OUTPUT
             "reason=$reason" >> $env:GITHUB_OUTPUT
           }
           try {
             if ($env:RELEASED -eq 'true') { Set-Gate $true "This run released v${{ needs.Setup.outputs.GitVersion_SemVer }}."; exit 0 }
-            $releases = gh release list --repo '${{ github.repository }}' --exclude-drafts --limit 100 --json tagName,isPrerelease | ConvertFrom-Json
+            $releases = gh release list --repo '${{ github.repository }}' --exclude-drafts --limit 1000 --json tagName,isPrerelease | ConvertFrom-Json
             if ($LASTEXITCODE -ne 0) { throw "gh release list exited $LASTEXITCODE" }
             $candidates = if ($env:RING -eq 'Production') { $releases | Where-Object { -not $_.isPrerelease } }
                           else { $releases | Where-Object { $_.isPrerelease -and $_.tagName -like 'v*-Preview.*' } }
