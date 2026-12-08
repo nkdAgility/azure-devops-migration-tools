@@ -28,6 +28,20 @@ ClosedDate/By, ResolvedDate/By, ActivatedDate/By and StateChangeDate (`StateStam
     revision before it by the same author; #3326), is history only. A warning lists it, and if it is in the latest
     revision the current values are set to the source's in a repair. Saved revisions cannot be changed.
   - Any other difference, or a State that differs, fails the work item with the revision, the field and both values.
+- **A save that does not keep them** fails the work item. Azure DevOps decides: before a type change, after the
+  replay and after a re-run's correction, the target is read again from the server, and only a value it does not
+  hold fails. The read before a type change matters because a re-run compares history with the current type's fields
+  only. The object model's copy right after a save can read a stored value as empty in some states (ResolvedDate/By
+  in a state outside Resolved), so a difference there is only logged at debug level. An identity whose account
+  cannot be read, or whose display name is shared, is a warning, not a failure. The failure names, for the first ten
+  revisions that differ, the save (the replay of a source revision, the work item type change, or a re-run's
+  correction of the current values), the target's type and state at that revision, and the target process with its
+  kind (inherited, system or XML), read once per run, and gives the count of any others; when the process cannot be
+  read it says `unknown` (`StateStampedFields.NotStoredMessage`, #3403).
+- **A type change** expects the state-stamped fields of the type the work item becomes, not the type it was
+  (`StateStampedFields.FieldsOnType`): a field the new type lacks is not expected, and one only the new type has is,
+  except that a type with both ClosedDate fields expects only `Microsoft.VSTS.Common.ClosedDate`.
+  Where the source has a value, a field the new type has that reads back from the server empty still fails (#3403).
 
 ## Git links left on the source
 

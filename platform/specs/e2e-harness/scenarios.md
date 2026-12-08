@@ -42,6 +42,17 @@ Re-run repairs on already migrated items (#3326). See `platform/specs/tfs-object
   then with this branch's. It exits 0 only when `main`'s run fails in rerun-3326 itself (not while giving pool projects
   back) and the branch's run passes. It prints both exit codes.
 
+### attachdup-3424
+
+An attachment already on the target is not added again (#3424). See `platform/specs/tfs-object-model/attachments.md`.
+
+- **Seed**: one Task whose revisions attach `notes?v1.txt` (saved on the target as `notes_v1.txt`), `plain.txt`, and
+  `long.txt` with a 250-character comment, then edit its title.
+- **Assert**: migrates the Task if the proof has not, then re-runs it. Each run exits 0, the re-run reports no
+  attachment missing, and the target holds each attachment once after both runs. `main` before #3424 gave
+  `notes_v1.txt` four times, then five.
+- `-BuildOutput` runs the assert's migrations with another build, as for rerun-3326.
+
 ## Not poolable
 
 A scenario that cannot run in a pool project is listed here with its reason (at most 3).

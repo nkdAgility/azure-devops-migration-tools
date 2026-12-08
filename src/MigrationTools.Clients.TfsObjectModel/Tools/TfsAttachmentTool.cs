@@ -1,8 +1,7 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
-using System.Text.RegularExpressions;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
@@ -64,7 +63,7 @@ namespace MigrationTools.Tools
             _exportWiPath = Path.Combine(Options.ExportBasePath, source.ToWorkItem().Id.ToString());
             if (Directory.Exists(_exportWiPath))
             {
-                Directory.Delete(_exportWiPath, true);
+                Directory.Delete(ToExtendedLengthPath(_exportWiPath), true);
             }
             Directory.CreateDirectory(_exportWiPath);
 
@@ -118,7 +117,7 @@ namespace MigrationTools.Tools
             {
                 try
                 {
-                    Directory.Delete(_exportWiPath, true);
+                    Directory.Delete(ToExtendedLengthPath(_exportWiPath), true);
                     _exportWiPath = null;
                 }
                 catch (Exception)
@@ -133,7 +132,19 @@ namespace MigrationTools.Tools
             string fname = GetSafeFilename(wia.Name);
             Log.LogDebug(fname);
 
-            string fpath = Path.Combine(exportpath, wia.Id.ToString(), fname);
+            string fpath;
+            try
+            {
+                fpath = GetExportFilePath(Path.Combine(exportpath, wia.Id.ToString()), fname);
+            }
+            catch (PathTooLongException ex)
+            {
+                Log.LogError(ex, "Attachment name is too long to export");
+                Services.GetService<WorkItemReviewLog>()?.Record(WorkItemReviewCategory.AttachmentNotMigrated,
+                    $"Attachment '{wia.Name}' could not be exported: {ex.Message}",
+                    "Download the attachment from the source work item, rename it, and attach it to the target work item.");
+                return null;
+            }
 
             if (!File.Exists(fpath))
             {
@@ -162,31 +173,15 @@ namespace MigrationTools.Tools
 
         private void ImportAttachment(WorkItem targetWorkItem, Attachment wia, string filepath)
         {
-            const int MaxCommentLength = 255;
-
             var filename = Path.GetFileName(filepath);
             FileInfo fi = new FileInfo(filepath);
             if (Options.MaxAttachmentSize > fi.Length)
             {
-                string originalId = RevisionArtifactDiff.AttachmentOriginalIdMarker(wia.Id);
                 var attachment = FindExistingAttachment(targetWorkItem, wia);
                 if (attachment == null)
                 {
                     Attachment a = new Attachment(filepath);
-                    a.Comment = originalId;
-                    if (wia.Comment != "")
-                    {
-                        string originalComment = wia.Comment;
-                        string regexPatternOriginalId = @"(\[originalId:\d+\])";
-                        MatchCollection matches = Regex.Matches(originalComment, regexPatternOriginalId);
-                        foreach (Match match in matches)
-                        {
-                            originalComment = originalComment.Replace(match.Value, "");
-                        }
-                        originalComment = originalComment.Trim();
-                        string newComment = originalComment + " " + originalId;
-                        a.Comment = newComment.Length > MaxCommentLength ? originalComment : newComment;
-                    }
+                    a.Comment = AttachmentDiff.StoredComment(wia.Comment, wia.Id);
                     targetWorkItem.Attachments.Add(a);
                 }
                 else
@@ -206,16 +201,8 @@ namespace MigrationTools.Tools
 
         private static Attachment FindExistingAttachment(WorkItem targetWorkItem, Attachment wia)
         {
-            string originalId = RevisionArtifactDiff.AttachmentOriginalIdMarker(wia.Id);
-            var attachments = targetWorkItem.Attachments.Cast<Attachment>();
-            var attachment = attachments.Where(a => a.Name == wia.Name && a.Length == wia.Length && a.Comment.Contains(originalId)).FirstOrDefault();
-            if (attachment is null)
-            {
-                attachment = attachments.Where(a => a.Name.Equals(wia.Name, StringComparison.OrdinalIgnoreCase)
-                    && a.Comment.Equals(wia.Comment, StringComparison.OrdinalIgnoreCase))
-                    .FirstOrDefault();
-            }
-            return attachment;
+            return targetWorkItem.Attachments.Cast<Attachment>()
+                .FirstOrDefault(a => AttachmentDiff.IsSameFile(wia.Id, wia.Name, wia.Comment, a.Name, a.Comment));
         }
 
         /// <summary>
@@ -245,9 +232,47 @@ namespace MigrationTools.Tools
             }
         }
 
+        internal const int MaxPath = 260;
+        internal const int MaxFileNameLength = 255;
+        private const string ExtendedLengthPrefix = @"\\?\";
+
+        /// <summary>
+        /// The path the attachment is exported to. A path of <see cref="MaxPath"/> characters or more is returned in
+        /// extended-length form, so the file keeps its full name and is uploaded under it.
+        /// </summary>
+        /// <exception cref="PathTooLongException">The file name is longer than the file system allows.</exception>
+        internal static string GetExportFilePath(string folder, string fileName)
+        {
+            if (fileName.Length > MaxFileNameLength)
+            {
+                throw new PathTooLongException($"the file name is {fileName.Length} characters; the file system allows {MaxFileNameLength}.");
+            }
+            string path = Path.Combine(Path.GetFullPath(folder), fileName);
+            return path.Length < MaxPath ? path : ToExtendedLengthPath(path);
+        }
+
+        /// <summary>
+        /// The extended-length form of a path, which Windows accepts at any length. Used to delete an export folder
+        /// that holds a file whose path is too long for the normal form.
+        /// </summary>
+        internal static string ToExtendedLengthPath(string path)
+        {
+            if (path.StartsWith(ExtendedLengthPrefix, StringComparison.Ordinal))
+            {
+                return path;
+            }
+            if (!Path.IsPathRooted(path))
+            {
+                path = Path.GetFullPath(path);
+            }
+            return path.StartsWith(@"\\", StringComparison.Ordinal)
+                ? ExtendedLengthPrefix + @"UNC\" + path.Substring(2)
+                : ExtendedLengthPrefix + path;
+        }
+
         public string GetSafeFilename(string filename)
         {
-            return string.Join("_", filename.Split(Path.GetInvalidFileNameChars()));
+            return AttachmentDiff.SafeFileName(filename);
         }
 
         private void SetupWorkItemServer(TfsProcessor processer)

@@ -30,7 +30,7 @@ edits:
     step:
       id: nkda-specified
       type: shell
-      run: "pwsh -NoProfile -File .specify/extensions/engineering-checks/scripts/advance.ps1 -Reason \"bug assessed: reproduction, cause and proposed fix written\""
+      run: "pwsh -NoProfile -File .specify/extensions/engineering-checks/scripts/advance.ps1 -From Specifying -Reason \"bug assessed: reproduction, cause and proposed fix written\""
   - insert_before: fix
     step:
       id: nkda-spec-agreed
@@ -40,7 +40,7 @@ edits:
     step:
       id: nkda-ready
       type: shell
-      run: "pwsh -NoProfile -File .specify/extensions/engineering-checks/scripts/advance.ps1 -Reason \"Agreed: spec agreed by the operator\""
+      run: "pwsh -NoProfile -File .specify/extensions/engineering-checks/scripts/advance.ps1 -From Specified -Reason \"Agreed: spec agreed by the operator\""
   - insert_after: test
     step:
       id: nkda-docs-check
