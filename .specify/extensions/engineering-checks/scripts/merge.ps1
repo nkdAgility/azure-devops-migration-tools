@@ -25,6 +25,13 @@ $id = if (Test-Path .specify/items/current.json) { (Get-Content .specify/items/c
 $stored = if ($id) { Get-StoredConfidence $id 'output' } else { $null }
 if (-not $stored -or $null -eq $stored['value']) { gh pr merge --disable-auto 2>$null; Write-Error "no Output Done confidence is recorded in board state for #${id} (gate-done.ps1 records it); auto-merge is off."; exit 1 }
 if ([int]$stored['value'] -lt $min) { gh pr merge --disable-auto 2>$null; Write-Error "#${id}: Output Done confidence $($stored['value'])% is below this repo's merge threshold of $min%; auto-merge is off."; exit 1 }
+# The end-to-end proof is checked again here, against the head the queue would merge (#266).
+$mcfg = @{ e2eProof = $(if ($c -and $c.PSObject.Properties['e2eProof']) { "$($c.e2eProof)" } else { '' }) }
+if ($mcfg.e2eProof) {
+    $mhead = "$(gh pr view --json headRefOid --jq .headRefOid 2>$null)".Trim()
+    $why = if ($mhead) { Get-E2EProofProblem $mcfg $id $mhead } else { 'the pull request head could not be read' }
+    if ($why) { gh pr merge --disable-auto 2>$null; Write-Error "${why}; auto-merge is off."; exit 1 }
+}
 # Wait for the automated reviewers: a review by a bot after the latest push, or ReviewWaitMinutes since that push.
 $pr = gh pr view --json number,url,commits | ConvertFrom-Json
 $pushed = [datetime](@($pr.commits)[-1].committedDate)
