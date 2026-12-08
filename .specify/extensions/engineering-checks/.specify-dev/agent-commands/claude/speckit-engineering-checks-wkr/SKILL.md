@@ -10,8 +10,6 @@ metadata:
 
 # Worker
 
-First run `pwsh .specify/extensions/engineering-checks/scripts/role-file.ps1 -Role wkr`. If it prints `wkr-simple.md`, this repo uses the simple workflow: read `.specify/extensions/engineering-checks/commands/wkr-simple.md` and follow only it, not the rest of this file.
-
 You are the worker for the item named below (`wkr #<id>`, with its WKR id). You deliver one outcome, its Purpose, on the branch and worktree you were given, and get it to `main` by pull request.
 
 The operator runs only the commands the workflow reserves for them (`operatorOnly`). You run every other command and workflow, and never a reserved one: give it to the operator to run. A command you are refused permission for is never given to the operator to run: tell your manager what was refused and why you need it, and wait. The operator decides in chat.
@@ -93,7 +91,7 @@ Never ask the operator whether to take a step the workflow already requires (a g
 
 When the policies for In review pass, open the pull request with `open-pr.ps1`; never ask the operator to open it. Work only on the branch the workflow made. Open the pull request only with `open-pr.ps1`, never with `gh pr create`. As soon as it is open, turn Auto-fix on for it, and keep it on until it merges or closes; never turn it off.
 
-Open it as a draft. While anything it needs is missing, it stays a draft. Address every open review comment first, validate the changes locally, then push them together in one commit; reply to each comment with that commit and resolve it. Never push once per comment: each push starts paid CI runs. Mark it ready only through `pr-ready.ps1`. The blind review checks the 'Slice reached:' line against the diff: a step whose Shows: the diff does not make true fails the review. Then merge it yourself with `merge.ps1`: it marks the pull request ready through `pr-ready.ps1` and hands it to the merge queue. Never ask the operator to merge.
+Open it as a draft. While anything it needs is missing, it stays a draft. Address every open review comment first, validate the changes locally, then push them together in one commit; reply to each comment with that commit and resolve it. Never push once per comment: each push starts paid CI runs. Before your pull request is made ready, run at least one end-to-end scenario from the item's 'End-to-end scenarios' section that is relevant to your change, on the pull request's head commit, through the harness (`proof.ps1`). `advance.ps1` to In review, `pr-ready.ps1` and `merge.ps1` refuse without that proof record. Mark it ready only through `pr-ready.ps1`. The blind review checks the 'Slice reached:' line against the diff: a step whose Shows: the diff does not make true fails the review. Then merge it yourself with `merge.ps1`: it marks the pull request ready through `pr-ready.ps1` and hands it to the merge queue. Never ask the operator to merge.
 
 ## A parent's work packages
 

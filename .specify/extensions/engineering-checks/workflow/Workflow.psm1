@@ -13,29 +13,10 @@ function Get-WorkflowConfig {
     $repoCfg = Join-Path $Root '.specify/memory/workflow.json'
     $path = if (Test-Path $repoCfg) { $repoCfg } else { Join-Path $PSScriptRoot 'workflow.default.json' }
     $cfg = Get-Content $path -Raw | ConvertFrom-Json -AsHashtable
-    # A repo selects the simple workflow with "workflow": "simple": its states, order and policies come from
-    # workflow.simple.json, and the repo's own keys (board, buildCommands, minConfidence, sharedCommit...) are kept.
-    if ($cfg.ContainsKey('workflow') -and "$($cfg.workflow)" -eq 'simple') { $cfg = Get-SimpleConfig $cfg }
     $cfg['order'] = $cfg.orderAfterMerge  # Validating always follows merge and release: an outcome is read after release.
     $bad = @(Get-WorkflowConfigProblem $cfg)
     if ($bad.Count) { throw "$path is not a valid workflow: $($bad -join '; ')" }
     $cfg
-}
-
-# The simple workflow over a repo's own config: states, order and policies from workflow.simple.json, every other key the repo's.
-function Get-SimpleConfig($RepoConfig) {
-    $base = Get-Content (Join-Path $PSScriptRoot 'workflow.simple.json') -Raw | ConvertFrom-Json -AsHashtable
-    $fixed = 'states', 'orderAfterMerge', 'parentOrder', 'childSkips', 'typeSkips', 'backMoves', 'extraMoves', 'shifts', 'categories', 'restoreTo', 'workflow', 'order'
-    foreach ($k in @($RepoConfig.Keys)) { if ($k -notin $fixed) { $base[$k] = $RepoConfig[$k] } }
-    # The repo keeps its own WIP limits (wipLimits: { "<state>": n }) and its merge bar (mergeMinConfidence) for the e2e proof.
-    if ($RepoConfig.ContainsKey('wipLimits') -and $RepoConfig.wipLimits) {
-        foreach ($s in $base.states) { if ($s.wipLimit -and $RepoConfig.wipLimits.ContainsKey($s.name)) { $s.wipLimit = $RepoConfig.wipLimits[$s.name] } }
-    }
-    if ($RepoConfig.ContainsKey('mergeMinConfidence') -and $RepoConfig.mergeMinConfidence) {
-        foreach ($c in $base.shifts['Validating>Accepting'].checks) { if ($c.type -eq 'confidence') { $c['min'] = $RepoConfig.mergeMinConfidence } }
-    }
-    $base['order'] = $base.orderAfterMerge
-    $base
 }
 
 # The four categories are the core; the states are the repo's own. Every category has at least one state,
@@ -703,18 +684,42 @@ function Get-StoredGate([string]$Root = '.', $Id, [string]$What) {
     try { $s = Read-BoardState; $k = "$Id"; if ($s.ContainsKey($k) -and $s[$k].ContainsKey('gates') -and $s[$k]['gates'].ContainsKey($What)) { $s[$k]['gates'][$What] } else { $null } }
     finally { $script:StoreRoot = $old }
 }
+# Whether a workflow gate gave the operator's approval: Result -> the 'result' gate accepted, Names -> the 'names' gate
+# approved, each still bound to the hash of the file he was shown.
+function Test-GateVerdict([string]$Root = '.', $Id, [string]$Name) {
+    $map = @{ Result = @('result', 'accept'); Names = @('names', 'approve'); WP = @('wp', 'approve') }
+    if (-not $map.ContainsKey($Name)) { return $false }
+    $g = Get-StoredGate $Root $Id $map[$Name][0]
+    if (-not $g -or "$($g['verdict'])" -ne $map[$Name][1]) { return $false }
+    $f = Join-Path $Root "$($g['path'])"
+    if (-not ((Test-Path $f) -and (Test-TextHash $f "$($g['sha256'])"))) { return $false }
+    # The item record the policy reads must be the one he was shown too (a name added after approval does not pass).
+    if ($g['recordSha256']) { $rf = Join-Path $Root "$($g['record'])"; return ((Test-Path $rf) -and (Test-TextHash $rf "$($g['recordSha256'])")) }
+    $true
+}
 function Set-StoredGate([string]$Root = '.', $Id, [string]$What, [hashtable]$Values) {
     Update-StoredSpec $Root $Id { param($r) if (-not $r.ContainsKey('gates')) { $r['gates'] = @{} }; if (-not $r['gates'].ContainsKey($What)) { $r['gates'][$What] = @{} }; foreach ($k in $Values.Keys) { $r['gates'][$What][$k] = $Values[$k] } }.GetNewClosure()
 }
 function Set-StoredSpecPresented([string]$Root = '.', $Id, [string]$Path, [string]$Hash) {
     Update-StoredSpec $Root $Id { param($r) $r['specPresented'] = @{ path = $Path; sha256 = $Hash; at = (Get-Date).ToUniversalTime().ToString('o') } }.GetNewClosure()
 }
-function Set-StoredSpecApproval([string]$Root = '.', $Id, [string]$Words, [string]$Path, [string]$Hash, [object[]]$Fixes = @(), [string[]]$RecordWaivers = @()) {
+function Set-StoredSpecApproval([string]$Root = '.', $Id, [string]$Words, [string]$Path, [string]$Hash, [object[]]$Fixes = @(), [string[]]$RecordWaivers = @(), [string]$TermsHash = '') {
     Update-StoredSpec $Root $Id {
         param($r)
         if (-not $r['approvals']) { $r['approvals'] = @{} }
-        $r['approvals']['Spec'] = @{ words = $Words; at = (Get-Date).ToUniversalTime().ToString('o'); path = $Path; sha256 = $Hash; fixes = @($Fixes); recordWaivers = @($RecordWaivers) }
+        $r['approvals']['Spec'] = @{ words = $Words; at = (Get-Date).ToUniversalTime().ToString('o'); path = $Path; sha256 = $Hash; fixes = @($Fixes); recordWaivers = @($RecordWaivers); termsSha256 = $TermsHash }
     }.GetNewClosure()
+}
+# The parts of the item record the operator approves with the spec (#248): its Permanent names section and its Cause:
+# and Fix: lines, as one sha256. A change to any of them after his approval needs his approval again.
+function Get-RecordTermsHash([string]$Text) {
+    $t = "$Text" -replace "`r`n", "`n"
+    $names = "$(Get-Section $t 'Permanent names')".Trim()
+    $inline = [regex]::Match($t, '(?m)^Permanent names:[ \t]*(.*)$')
+    $lines = @([regex]::Matches($t, '(?m)^(Cause|Fix):[ \t]*(.*?)[ \t]*$') | ForEach-Object { "$($_.Groups[1].Value): $($_.Groups[2].Value)" })
+    $joined = (@("names: $names", "inline: $(if ($inline.Success) { $inline.Groups[1].Value.Trim() })") + $lines) -join "`n"
+    $sha = [Security.Cryptography.SHA256]::Create()
+    try { -join ($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($joined)) | ForEach-Object { $_.ToString('x2') }) } finally { $sha.Dispose() }
 }
 function Add-StoredSpecFix([string]$Root = '.', $Id, [string]$Path, [string]$From, [string]$To, [string]$Reason) {
     Update-StoredSpec $Root $Id {
@@ -765,6 +770,9 @@ function Get-SpecApprovalProblem([string]$Text, [string]$Root = '.', $Id) {
         if (-not $file -and $st.presented) { $file = Resolve-SpecPath $Root "$($st.presented['path'])" }
         if (-not $file) { return "the approved spec $($a.path) is missing" }
         if (-not ($a.accepted | Where-Object { Test-TextHash $file $_ })) { return "the spec changed after the operator approved it; record a small fix with spec-fix.ps1, or get his approval again" }
+        # Approvals recorded before #248 carry no terms hash and are not checked.
+        $terms = if ($st.approval) { "$($st.approval['termsSha256'])" } else { '' }
+        if ($terms -and $terms -ne (Get-RecordTermsHash $Text)) { return "the item record's Permanent names, Cause: or Fix: changed after the operator approved the spec; present the spec again and get his approval" }
         return $null
     }
     if (-not (Get-SpecAgreed $Text)) { return "no 'Spec agreed:' line with the operator's own words" }
@@ -990,13 +998,28 @@ function Set-StoredConfidence($Id, [string]$Gate, [int]$Value) {
     if (-not $r['confidence']) { $r['confidence'] = @{} }
     $r['confidence'][$Gate] = @{ value = $Value; at = (Get-Date).ToUniversalTime().ToString('o') }; Write-BoardState $s
 }
+# The end-to-end proof (#266): the repo's harness run (its "e2eProof" command, record-proof.ps1 records it), kept against
+# the commit it ran on. A merge needs one for the pull request's head commit, so any later push needs a new run.
+function Set-StoredProof($Id, [string]$Sha, [string]$Summary) {
+    $s = Read-BoardState; $r = Get-ItemRecord $s $Id
+    $r['e2eProof'] = @{ sha = $Sha; summary = $Summary; at = (Get-Date).ToUniversalTime().ToString('o') }; Write-BoardState $s
+}
+function Get-StoredProof($Id) { $s = Read-BoardState; $k = "$Id"; if ($s.ContainsKey($k)) { $s[$k]['e2eProof'] } else { $null } }
+# Why the item has no end-to-end proof for $Sha, or $null when it has one (or the repo names no proof command).
+function Get-E2EProofProblem($Config, $Id, [string]$Sha) {
+    if (-not $Config -or -not $Config.ContainsKey('e2eProof') -or -not "$($Config.e2eProof)") { return $null }
+    $p = Get-StoredProof $Id
+    if (-not $p -or -not "$($p['sha'])") { return "no end-to-end proof is recorded for #${Id}: run at least one relevant end-to-end scenario on the head commit with $($Config.e2eProof)" }
+    if ("$($p['sha'])" -ne $Sha) { return "#$Id's end-to-end proof ran on $("$($p['sha'])".Substring(0, [Math]::Min(8, "$($p['sha'])".Length))), not on the head commit $($Sha.Substring(0, [Math]::Min(8, $Sha.Length))): run $($Config.e2eProof) again" }
+    $null
+}
 function Get-StoredWorktree($Id) { $s = Read-BoardState; $k = "$Id"; if ($s.ContainsKey($k)) { $s[$k]['worktree'] } else { $null } }
 function Set-StoredWorktree($Id, [string]$Path) { $s = Read-BoardState; $r = Get-ItemRecord $s $Id; if ($r['worktree'] -ne $Path) { $r['worktree'] = $Path; Write-BoardState $s } }
 
 # ---------------------------------------------------------------- waits
 # An agent never waits silently: every wait is one record in board state (wait.ps1), read by staffing, the stop
 # hooks and the manager. A wait is cleared by the worker when it resumes, or here once its condition is gone.
-$script:WaitKinds = 'operator', 'ci', 'merge-queue', 'manager', 'slot'
+$script:WaitKinds = 'operator', 'ci', 'merge-queue', 'manager', 'slot', 'self'
 function Set-StoredWait($Id, [string]$On, [string]$What, [string]$State) {
     $s = Read-BoardState; $r = Get-ItemRecord $s $Id
     $r['wait'] = @{ on = $On; what = $What; state = $State; at = (Get-Date).ToUniversalTime().ToString('o') }; Write-BoardState $s
@@ -1061,31 +1084,7 @@ function Test-OperatorActed($Id, [string]$State) {
     $spec = if ($r['spec'] -and $r['spec'] -is [System.Collections.IDictionary] -and $r['spec']['approval']) { @("$($r['spec']['approval']['at'])") } else { @() }
     [bool](@($ap + $spec | Where-Object { $_ -and (-not $entered -or $_ -gt $entered) }).Count)
 }
-function Test-SimpleWorkflow($Config) { $Config.ContainsKey('workflow') -and "$($Config.workflow)" -eq 'simple' }
-# The simple workflow's migration table for one open item: its new state, and the approvals carried to new names.
-#   Refining, Refined -> Approved (a PBI with a recorded spec -> Specifying); Specified -> Specified (PBI) or Building
-#   (Bug, its spec approval carried as the item approval); In review -> Validating; Validating, merged -> Accepting.
-# The WP approval is carried as the item approval. $null when the item keeps its state and carries nothing.
-function Get-SimpleMigration($Item, [hashtable]$Approvals = @{}, [bool]$HasSpec = $false, [bool]$Merged = $false) {
-    $isBug = "$($Item.type)" -eq 'Bug'
-    $to = switch ("$($Item.state)") {
-        { $_ -in 'Refining', 'Refined' } { if (-not $isBug -and $HasSpec) { 'Specifying' } else { 'Approved' } }
-        'Specified' { if ($isBug) { 'Building' } else { 'Specified' } }
-        'In review' { 'Validating' }
-        'Validating' { if ($Merged) { 'Accepting' } else { 'Validating' } }
-        default { "$($Item.state)" }
-    }
-    $carry = [ordered]@{}
-    if ($Approvals.ContainsKey('WP') -and -not $Approvals.ContainsKey('Item')) { $carry['Item'] = $Approvals['WP'] }
-    if ($isBug -and "$($Item.state)" -eq 'Specified' -and $Approvals.ContainsKey('Spec') -and -not $Approvals.ContainsKey('Item') -and -not $carry.Contains('Item')) { $carry['Item'] = $Approvals['Spec'] }
-    if ($to -eq "$($Item.state)" -and -not $carry.Count) { return $null }
-    @{ id = $Item.id; from = "$($Item.state)"; to = $to; carry = $carry }
-}
-# The role file a wkr or manager session follows: the short simple-workflow file when the repo selects it, else the full one.
-function Get-RoleFile($Config, [ValidateSet('wkr', 'manager')][string]$Role) {
-    if ($Config.ContainsKey('workflow') -and "$($Config.workflow)" -eq 'simple') { "$Role-simple.md" } else { "$Role.md" }
-}
-function Format-Wait($Wait) { $who = if ("$($Wait['on'])" -eq 'operator') { 'the operator' } else { "$($Wait['on'])" }; "waiting on ${who}: $($Wait['what'])" }
+function Format-Wait($Wait) { $who = if ("$($Wait['on'])" -eq 'operator') { 'the operator' } elseif ("$($Wait['on'])" -eq 'self') { 'its own run' } else { "$($Wait['on'])" }; "waiting on ${who}: $($Wait['what'])" }
 
 # ---------------------------------------------------------------- the worker's next step
 # The one next step for an item, read-only: kind 'step' (something to do now), 'wait' (a recorded wait stands) or
@@ -1105,17 +1104,6 @@ function Get-NextStep($Config, $Item, $Adapter, [string]$Root = '.') {
     $to = if ($i -ge 0 -and $i -lt $order.Count - 1) { $order[$i + 1] } else { $null }
     $entry = Get-EntryState $Config
     switch ($def.kind) {
-        { $_ -eq 'wait-martin' -and $state -ne $entry -and $to -and (Test-SimpleWorkflow $Config) } {
-            # A wait on the operator inside the route (Specified, Accepting): once his acceptance is recorded the worker moves on.
-            $t = Test-Move -Config $Config -Item $Item -To $to -Adapter $Adapter -Root $Root -SkipScripts
-            if ($t.ok -or ($t.failures.Count -eq 0)) { return @{ kind = 'step'; text = "move on: run advance.ps1 -Reason ""<why>"" (#$id $state -> $to)" } }
-            if (Test-OperatorActed $Item.id $state) {
-                $missing = @($t.failures | Where-Object { $_ -notmatch ' is full \(' })
-                if (-not $missing.Count) { return @{ kind = 'step'; text = "$to is full: record $rec -On slot -What ""$to full""" } }
-                return @{ kind = 'step'; text = "#$id in ${state}: do what the move to $to still needs: $($missing[0])" }
-            }
-            return @{ kind = 'step'; text = "#$id is in $state, which waits on the operator: record it with $rec -On operator -What ""<what he decides>"", then end your turn with the line it prints" }
-        }
         'wait-martin' { return @{ kind = 'step'; text = "#$id is in $state, which waits on the operator: record it with $rec -On operator -What ""<what he decides>"", then end your turn with the line it prints" } }
         'wait' {
             # The wait state right after the entry state (Approved) is left by the worker's own move into the next state.
@@ -1203,7 +1191,7 @@ function Get-StaffingActions($Config, [string]$Root = '.', $Adapter, $Items, [in
         if (-not $it) { continue }
         if ($blocked -and @($it.tags) -contains $blocked) { continue }
         # A state that waits on the operator is left alone until he has acted (an approval recorded since it entered).
-        if ((Get-StateDef $Config $it.state).kind -eq 'wait-martin' -and -not ((Test-SimpleWorkflow $Config) -and (Test-OperatorActed $it.id $it.state))) { continue }
+        if ((Get-StateDef $Config $it.state).kind -eq 'wait-martin') { continue }
         if (Get-ItemWait $Config $it $Adapter $Root -NoWrite) { continue }
         @{ action = $(if ($r.action -eq 'start') { 'start-wkr' } else { 'resume-wkr' }); id = $r.id; wkr = $r.wkr; state = $r.state; worktree = $r.worktree; why = $r.why; staffing = $true }
     }
@@ -1294,13 +1282,14 @@ function Test-Check {
         'frontMatter'     { $fm = Get-FrontMatter $Evidence; $null -ne $fm -and $fm.Contains($Check.field) -and @($fm[$Check.field] | Where-Object { "$_".Trim().Length -ge 3 }).Count -gt 0 }
         # Who manages the item and the operator's approvals are the workflow's own records (board state), never the issue.
         'wkrAssigned'     { $script:StoreRoot = $Root; [bool](Get-StoredWkr $Item.id) }
-        'approved'        { $script:StoreRoot = $Root; [bool](Get-StoredApproval $Item.id $Check.name) }
+        # A workflow gate verdict counts as his approval when it is bound to what he was shown (wf-record.ps1).
+        'approved'        { $script:StoreRoot = $Root; [bool](Get-StoredApproval $Item.id $Check.name) -or (Test-GateVerdict $Root $Item.id $Check.name) }
         'specAgreed'      { $null -eq (Get-SpecApprovalProblem $Evidence $Root $ev.id) }
         # Permanent names need the operator's recorded approval: "Permanent names: None" needs none.
         'namesApproved'   {
             $m = [regex]::Match($Evidence, '(?m)^Permanent names:[ \t]*(.*)$')
             $script:StoreRoot = $Root
-            -not $m.Success -or $m.Groups[1].Value.Trim() -match '^(none\.?|)$' -or [bool](Get-StoredApproval $Item.id 'Names')
+            -not $m.Success -or $m.Groups[1].Value.Trim() -match '^(none\.?|)$' -or [bool](Get-StoredApproval $Item.id 'Names') -or (Test-GateVerdict $Root $Item.id 'Names')
         }
         # One retrospective per worker: an item of a parent closes without a note of its own (the parent carries it).
         'retroDone'       { ($Item -is [System.Collections.IDictionary] -and $Item.Contains('parent') -and $Item['parent']) -or [bool](Get-RetroNote $Config $ev $Root) }
@@ -1311,6 +1300,11 @@ function Test-Check {
             -not @($names | ForEach-Object { Get-Section $Evidence $_ } | Where-Object { $null -ne $_ -and [regex]::IsMatch($_, '(?i)\bopen\b') }).Count
         }
         'noOpenQuestions' { @(Get-OpenQuestions $Evidence $ev).Count -eq 0 }
+        'e2eProof'        {
+            # A harness proof for the commit the item's branch is on now (#266); passes in a repo with no e2eProof command.
+            $head = try { "$(git -C $Root rev-parse HEAD 2>$null)".Trim() } catch { '' }
+            -not (Get-E2EProofProblem $Config $Item.id $head)
+        }
         'confidence'      {
             $s = Get-Section $Evidence $Check.name
             $min = if ($Check.ContainsKey('min')) { $Check.min } elseif ($Config -and $Config.ContainsKey('minConfidence')) { $Config.minConfidence } else { 85 }
@@ -1760,6 +1754,8 @@ function Invoke-WorkflowManager {
         # its start or resume is reported again on every pass, so its slot is never held with nobody working it.
         foreach ($h in $handed) {
             if ($grouped.ContainsKey("$($h.id)")) { continue }
+            # A recorded wait stops the re-report until its condition is gone (#273).
+            if (Get-ItemWait $Config $h $Adapter $Root -NoWrite) { continue }
             $hr = $bs["$($h.id)"]
             $hw = "$($hr['wkr'])"
             if (-not $hw -and $h.ContainsKey('parent') -and $h.parent) { $hw = "$(Get-StoredWkr $h.parent)" }
@@ -1844,6 +1840,6 @@ function Test-IsFixedApprovalPhrase([string]$Words) {
     $w -match '^(?:(?:yes|ok|okay|sure)\s)?(?:yes|y|ok|okay|sure|lgtm|go|go ahead|proceed|continue|confirm(?:ed)?|approve[ds]?|accept(?:ed)?|agree[ds]?)(?:\s(?:it|this|that|all|now|the\s)?\s?(?:revised\s)?(?:spec|plan|package|work package|wp|changes?)?(?:\s?as written|\sas is|\sand build)?)?$'
 }
 
-Export-ModuleMember -Function Get-StoredGate, Set-StoredGate, Get-SimpleConfig, Get-SimpleMigration, Test-OperatorActed, Get-RoleFile, Test-SimpleWorkflow, Get-OperatorQuestions, Test-QuestionsNeedReview, Set-StoredWait, Clear-StoredWait, Get-StoredWait, Get-WaitGone, Get-ItemWait, Format-Wait, Get-NextStep, Get-ItemWorktrees, Get-StaffingRows, Get-StaffingActions, Test-OperatorSaid, Get-ItemOutstandingWork, Get-BuildState, Test-BeforeBuilding, Test-IsFixedApprovalPhrase, Get-WorkerPrefix, Get-RouteMismatch, Get-OtherItemPrs, Get-TitleWords, Get-DuplicateCandidates, Test-IsSyncedPath, Get-SyncedChangeRefusal, New-ManagerDir, Set-StoredApproval, Get-StoredConfidence, Set-StoredConfidence, Get-BuildCommands, Get-EvidenceItem, Get-TopicBranch, Get-SupportedState, Get-AdoptionPlan, Format-AdoptionPlan, Invoke-AdoptionApply, Test-IsParent, Get-ItemOrder, Get-WorkflowConfig, Get-WorkflowConfigProblem, Get-OperatorOnlyMatch, Get-StateIndex, Get-PullOrder, Test-IsExpedited, Get-AssumptionProblem, Get-SharedDriftAt, Get-SliceLayers, Get-SliceProblem, Get-CategoryState, Get-EntryState, Test-StateFlag, Test-IsFinished, Get-StateDef, New-FileBoardAdapter, New-GitHubBoardAdapter, Get-BoardAdapter,
+Export-ModuleMember -Function Get-E2EProofProblem, Get-StoredProof, Set-StoredProof, Get-RecordTermsHash, Test-GateVerdict, Get-StoredGate, Set-StoredGate, Test-OperatorActed, Get-OperatorQuestions, Test-QuestionsNeedReview, Set-StoredWait, Clear-StoredWait, Get-StoredWait, Get-WaitGone, Get-ItemWait, Format-Wait, Get-NextStep, Get-ItemWorktrees, Get-StaffingRows, Get-StaffingActions, Test-OperatorSaid, Get-ItemOutstandingWork, Get-BuildState, Test-BeforeBuilding, Test-IsFixedApprovalPhrase, Get-WorkerPrefix, Get-RouteMismatch, Get-OtherItemPrs, Get-TitleWords, Get-DuplicateCandidates, Test-IsSyncedPath, Get-SyncedChangeRefusal, New-ManagerDir, Set-StoredApproval, Get-StoredConfidence, Set-StoredConfidence, Get-BuildCommands, Get-EvidenceItem, Get-TopicBranch, Get-SupportedState, Get-AdoptionPlan, Format-AdoptionPlan, Invoke-AdoptionApply, Test-IsParent, Get-ItemOrder, Get-WorkflowConfig, Get-WorkflowConfigProblem, Get-OperatorOnlyMatch, Get-StateIndex, Get-PullOrder, Test-IsExpedited, Get-AssumptionProblem, Get-SharedDriftAt, Get-SliceLayers, Get-SliceProblem, Get-CategoryState, Get-EntryState, Test-StateFlag, Test-IsFinished, Get-StateDef, New-FileBoardAdapter, New-GitHubBoardAdapter, Get-BoardAdapter,
     Get-ItemEvidence, Get-Section, Get-ItemMoves, Get-StateSince, Test-Check, Test-Move, Move-WorkItem, Invoke-WorkflowManager, Format-AttentionList, Get-OpenQuestions, Sync-ItemWatch,
     Get-SpecAgreed, Get-SpecApprovalProblem, Get-SpecApproval, Get-StoredSpec, Set-StoredSpecPresented, Set-StoredSpecApproval, Add-StoredSpecFix, Get-CurrentItemId, Get-StoredApproval,Resolve-SpecPath, Get-SharedSource, Get-RetroNote, Get-TextHash, Test-TextHash, Get-ItemFolder, Get-ItemRecordPath, New-ItemFolder, Get-ItemDocsMode, Get-ArtifactName, Get-ItemArtifacts, Get-ItemArtifactText, Get-ItemArtifactVersions, Get-ItemDocFiles, Publish-ItemDocs, Get-ItemDocsDrift, Restore-ItemDocs, Get-ItemDocsRepoArgs, Get-LastActivity, Get-StoredWkr, Get-ItemRoot, Get-StoredWorktree, Set-StoredWorktree, Get-FrontMatter, Get-SkillText, Get-SkillCopies, Resolve-SkillsFolder, Get-SharedDrift

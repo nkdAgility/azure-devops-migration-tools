@@ -12,6 +12,17 @@ namespace MigrationTools.Processors
         Unproven
     }
 
+    /// <summary>The save after which the state-stamped values are checked, named in the failure (#3403).</summary>
+    public enum StateStampedSave
+    {
+        /// <summary>A source revision replayed onto the target.</summary>
+        Replay,
+        /// <summary>The REST save that changes the target's work item type.</summary>
+        TypeChange,
+        /// <summary>A re-run's save that corrects the target's current values (#3305, #3326).</summary>
+        Correction
+    }
+
     /// <summary>
     /// The fields Azure DevOps stamps with the server clock and the current identity when a revision changes state
     /// (#3270). Each must carry the source revision's value in the same save that changes the state: there is no way to
@@ -54,6 +65,61 @@ namespace MigrationTools.Processors
             if (hasCommonClosedDate) return CommonClosedDate;
             if (hasSystemClosedDate) return SystemClosedDate;
             return null;
+        }
+
+        /// <summary>
+        /// The state-stamped fields a work item type has, ClosedDate resolved as <see cref="ResolveClosedDateField"/>. A
+        /// type change asks this of the new type, so a field only the old type had is not expected after the save, and a
+        /// field only the new type has is (#3403).
+        /// </summary>
+        public static IReadOnlyList<string> FieldsOnType(Func<string, bool> typeHasField)
+        {
+            var fields = new List<string>();
+            var closed = ResolveClosedDateField(typeHasField(CommonClosedDate), typeHasField(SystemClosedDate));
+            if (closed != null) fields.Add(closed);
+            fields.AddRange(Fields.Where(typeHasField));
+            return fields;
+        }
+
+        /// <summary>
+        /// The failure when a saved revision does not hold the source's state-stamped values. It names the save, the
+        /// target's type and state and the target process, so a report shows where the values were lost (#3403).
+        /// </summary>
+        public static string NotSavedMessage(int revision, StateStampedSave save, string targetType, string targetState, string targetProcess, IEnumerable<string> differences)
+        {
+            var during = save switch
+            {
+                StateStampedSave.TypeChange => "the work item type change",
+                StateStampedSave.Correction => "a re-run's correction of the current values",
+                _ => "the replay of a source revision",
+            };
+            var process = string.IsNullOrWhiteSpace(targetProcess) ? "unknown" : targetProcess;
+            return $"target revision {revision} was not saved with the source's state-stamped values in {during} (target type '{targetType}', state '{targetState}', process {process}): {string.Join("; ", differences)}.";
+        }
+
+        /// <summary>
+        /// The differences between the object model's copy of a saved revision and the source, to log. They never fail a
+        /// work item: the copy can read a stored value as empty in some states; <see cref="NotStoredMessage"/> decides (#3403).
+        /// </summary>
+        public static IReadOnlyList<string> CopyDifferences(IEnumerable<(string Field, object Expected, object Copy, IdentityMatch Match)> compared)
+        {
+            return compared.Where(c => c.Match == IdentityMatch.Different)
+                .Select(c => $"{c.Field} reads '{c.Copy}' but the source is '{c.Expected}'")
+                .ToList();
+        }
+
+        /// <summary>
+        /// The failure for one saved revision as Azure DevOps stored it, or null when every value it holds is the source's
+        /// or cannot be proven otherwise. Only this server read fails a work item; the object model's copy after a save
+        /// can read a stored value as empty (#3403).
+        /// </summary>
+        public static string NotStoredMessage(int revision, int sourceRevision, StateStampedSave save, string targetType, string targetState, string targetProcess,
+            IEnumerable<(string Field, object Expected, object Stored, IdentityMatch Match)> compared)
+        {
+            var differences = compared.Where(c => c.Match == IdentityMatch.Different)
+                .Select(c => $"{c.Field} reads back from the server as '{c.Stored}' but source revision {sourceRevision} has '{c.Expected}'")
+                .ToList();
+            return differences.Count == 0 ? null : NotSavedMessage(revision, save, targetType, targetState, targetProcess, differences);
         }
 
         /// <summary>

@@ -1,8 +1,10 @@
 # Records why an item waits, so no agent waits silently: one line in board state that staffing, the stop hooks and
 # the manager read. A wait clears itself once its condition is gone (the item moves on, the operator's approval is
 # recorded, the state frees a slot, CI finishes, the other item closes); the worker clears it when it resumes.
-#   pwsh .specify/extensions/engineering-checks/scripts/wait.ps1 -Id <n> -On <operator|ci|merge-queue|manager|slot|item #m> -What "<one line>"
+#   pwsh .specify/extensions/engineering-checks/scripts/wait.ps1 -Id <n> -On <operator|ci|merge-queue|manager|slot|self|item #m> -What "<one line>"
 #   pwsh .specify/extensions/engineering-checks/scripts/wait.ps1 -Id <n> -Clear
+# -On self: the worker's own background run (a workflow run, a long test run, a subagent review); it clears when the item
+# moves on or the worker clears it on resuming (#200).
 # Prints the line to end the turn with: "waiting on <who>: <what>".
 param([int]$Id, [string]$On, [string]$What, [switch]$Clear, [string]$Root = '.')
 $ErrorActionPreference = 'Stop'
@@ -19,10 +21,26 @@ if ($Clear) {
     exit 0
 }
 if (-not $On -or -not "$What".Trim()) { Write-Error 'say who the item waits on and what for: wait.ps1 -Id <n> -On <who> -What "<one line>"'; exit 1 }
-if ($On -notin 'operator', 'ci', 'merge-queue', 'manager', 'slot' -and $On -notmatch '^item\s*#?\d+$') { Write-Error "-On is one of operator, ci, merge-queue, manager, slot, or 'item #<n>'; '$On' is none of them"; exit 1 }
+if ($On -notin 'operator', 'ci', 'merge-queue', 'manager', 'slot', 'self' -and $On -notmatch '^item\s*#?\d+$') { Write-Error "-On is one of operator, ci, merge-queue, manager, slot, self, or 'item #<n>'; '$On' is none of them"; exit 1 }
 $cfg = Get-WorkflowConfig -Root $Root
-$item = & (Get-BoardAdapter $cfg $Root).GetItem $Id
-if (-not $item) { Write-Error "#$Id is not an item on the board"; exit 1 }
-& (Get-Module Workflow) { param($r, $i, $o, $w, $s) $script:StoreRoot = $r; Set-StoredWait $i $o $w $s } $full $Id $On $What.Trim() "$($item.state)"
+# When the board cannot be read (a rate limit), the wait is recorded against the state last recorded for the item, and
+# says so, rather than failing or naming a state it did not read (#252).
+$state = $null; $note = ''; $read = $false
+try { $item = & (Get-BoardAdapter $cfg $Root).GetItem $Id; $read = $true } catch { $err = $_ }
+if ($read) {
+    if (-not $item) { Write-Error "#$Id is not an item on the board"; exit 1 }
+    $state = "$($item.state)"
+} else {
+    $state = & (Get-Module Workflow) {
+        param($r, $i) $script:StoreRoot = $r; $s = Read-BoardState; $k = "$i"
+        if (-not $s.ContainsKey($k)) { return $null }
+        $last = @(@($s[$k]['moves']) | Where-Object { $_ }) | Select-Object -Last 1
+        if ($last) { "$($last['to'])" } elseif ($s[$k]['wait']) { "$($s[$k]['wait']['state'])" } else { $null }
+    } $full $Id
+    if (-not $state) { Write-Error "the board could not be read ($err) and no state is recorded for #$Id; nothing was recorded. Try again."; exit 1 }
+    $note = " (board unreadable: recorded against its last recorded state, $state)"
+}
+& (Get-Module Workflow) { param($r, $i, $o, $w, $s) $script:StoreRoot = $r; Set-StoredWait $i $o $w $s } $full $Id $On $What.Trim() $state
+if ($note) { [Console]::Error.WriteLine("#$Id$note") }
 Format-Wait @{ on = $On; what = $What.Trim() }
 exit 0

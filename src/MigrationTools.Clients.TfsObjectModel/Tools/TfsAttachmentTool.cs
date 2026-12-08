@@ -63,7 +63,7 @@ namespace MigrationTools.Tools
             _exportWiPath = Path.Combine(Options.ExportBasePath, source.ToWorkItem().Id.ToString());
             if (Directory.Exists(_exportWiPath))
             {
-                Directory.Delete(_exportWiPath, true);
+                Directory.Delete(ToExtendedLengthPath(_exportWiPath), true);
             }
             Directory.CreateDirectory(_exportWiPath);
 
@@ -117,7 +117,7 @@ namespace MigrationTools.Tools
             {
                 try
                 {
-                    Directory.Delete(_exportWiPath, true);
+                    Directory.Delete(ToExtendedLengthPath(_exportWiPath), true);
                     _exportWiPath = null;
                 }
                 catch (Exception)
@@ -132,7 +132,19 @@ namespace MigrationTools.Tools
             string fname = GetSafeFilename(wia.Name);
             Log.LogDebug(fname);
 
-            string fpath = Path.Combine(exportpath, wia.Id.ToString(), fname);
+            string fpath;
+            try
+            {
+                fpath = GetExportFilePath(Path.Combine(exportpath, wia.Id.ToString()), fname);
+            }
+            catch (PathTooLongException ex)
+            {
+                Log.LogError(ex, "Attachment name is too long to export");
+                Services.GetService<WorkItemReviewLog>()?.Record(WorkItemReviewCategory.AttachmentNotMigrated,
+                    $"Attachment '{wia.Name}' could not be exported: {ex.Message}",
+                    "Download the attachment from the source work item, rename it, and attach it to the target work item.");
+                return null;
+            }
 
             if (!File.Exists(fpath))
             {
@@ -218,6 +230,44 @@ namespace MigrationTools.Tools
                     Log.LogDebug("AttachmentMigrationEnricher: Attachment {AttachmentName} removed in the source was not found on {TargetWorkItemID}", wia.Name, target.Id);
                 }
             }
+        }
+
+        internal const int MaxPath = 260;
+        internal const int MaxFileNameLength = 255;
+        private const string ExtendedLengthPrefix = @"\\?\";
+
+        /// <summary>
+        /// The path the attachment is exported to. A path of <see cref="MaxPath"/> characters or more is returned in
+        /// extended-length form, so the file keeps its full name and is uploaded under it.
+        /// </summary>
+        /// <exception cref="PathTooLongException">The file name is longer than the file system allows.</exception>
+        internal static string GetExportFilePath(string folder, string fileName)
+        {
+            if (fileName.Length > MaxFileNameLength)
+            {
+                throw new PathTooLongException($"the file name is {fileName.Length} characters; the file system allows {MaxFileNameLength}.");
+            }
+            string path = Path.Combine(Path.GetFullPath(folder), fileName);
+            return path.Length < MaxPath ? path : ToExtendedLengthPath(path);
+        }
+
+        /// <summary>
+        /// The extended-length form of a path, which Windows accepts at any length. Used to delete an export folder
+        /// that holds a file whose path is too long for the normal form.
+        /// </summary>
+        internal static string ToExtendedLengthPath(string path)
+        {
+            if (path.StartsWith(ExtendedLengthPrefix, StringComparison.Ordinal))
+            {
+                return path;
+            }
+            if (!Path.IsPathRooted(path))
+            {
+                path = Path.GetFullPath(path);
+            }
+            return path.StartsWith(@"\\", StringComparison.Ordinal)
+                ? ExtendedLengthPrefix + @"UNC\" + path.Substring(2)
+                : ExtendedLengthPrefix + path;
         }
 
         public string GetSafeFilename(string filename)

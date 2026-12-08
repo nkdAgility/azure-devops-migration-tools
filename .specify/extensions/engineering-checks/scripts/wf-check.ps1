@@ -13,7 +13,8 @@ $Id = "$Id".TrimStart('#')
 $failures = [System.Collections.Generic.List[string]]::new()
 $run = {
     param([string]$Name, [string[]]$ArgList)
-    $out = & pwsh -NoProfile -File (Join-Path $PSScriptRoot $Name) @ArgList 2>&1 | Out-String
+    # A check that writes to stderr must not throw here: its failure goes back to the loop as text, never past it.
+    $out = try { & pwsh -NoProfile -File (Join-Path $PSScriptRoot $Name) @ArgList 2>&1 | Out-String } catch { $global:LASTEXITCODE = 1; "$_" }
     if ($LASTEXITCODE -ne 0) { $failures.Add("$($Name): $($out.Trim())") }
 }
 $rec = Get-ItemRecordPath $Root $Id
@@ -25,7 +26,9 @@ switch ($Check) {
         if (-not (Get-Section $text 'Permanent names')) { $failures.Add("the item record has no 'Permanent names' section") }
         & $run 'repro-check.ps1' @('-Id', $Id, '-Root', $Root, '-Base', $Base)
         $pn = Get-Section $text 'Permanent names'
-        if ($pn) { $names = @([regex]::Matches($pn, '(?m)^\s*-\s*(.+?)\s*$') | ForEach-Object { $_.Groups[1].Value } | Where-Object { $_ -notmatch '^(?i)none\.?$' }) }
+        $inline = [regex]::Match($text, '(?m)^Permanent names:[ \t]*(.*)$')
+        if ($inline.Success -and $inline.Groups[1].Value.Trim() -notmatch '^(?i)(none\.?|)$') { $names = @($inline.Groups[1].Value -split '\s*,\s*' | Where-Object { $_ }) }
+        elseif ($pn) { $names =@([regex]::Matches($pn, '(?m)^\s*-\s*(.+?)\s*$') | ForEach-Object { $_.Groups[1].Value } | Where-Object { $_ -notmatch '^(?i)none\.?$' }) }
     }
     'done' {
         Push-Location $Root

@@ -184,7 +184,7 @@ jobs:
               - 'docs/**'
             automation:
               - 'build/**'
-              - '.github/workfows/**'
+              - '.github/workflows/**'
       - name: "Debug Filter Results"
         shell: pwsh
         run: |
@@ -355,8 +355,8 @@ jobs:
     name: "Build, Test, Sonar Cloud Analysis, & Package"
     runs-on: windows-latest
     needs: Setup
-    # Build app only when src has changed
-    if: ${{ success() && (needs.Setup.outputs.HasChanged_src == 'true'  || needs.Setup.outputs.HasChanged_automation == 'true') }}
+    # A release always builds what it releases, so a forced release builds even when the path filters see no change.
+    if: ${{ success() && (needs.Setup.outputs.HasChanged_src == 'true'  || needs.Setup.outputs.HasChanged_automation == 'true' || needs.Setup.outputs.nkdAgility_RunRelease == 'true') }}
 
     env:
       solution: "**/*.sln"
@@ -671,8 +671,11 @@ jobs:
     # Deploy docs only when the build succeeded, and on release runs only after GitHubRelease succeeded.
     # Never on failure or cancellation, never for merge queue validation runs.
     # A skipped build is accepted only because the build job skips when nothing under src or automation
-    # changed (docs-only changes). Any change to the build job's condition must revisit this job.
+    # changed and the run is not a release (docs-only changes). Any change to the build job's condition must
+    # revisit this job.
     # Only a RunRelease of 'false' means "not a release"; any other value needs GitHubRelease to succeed.
+    # This condition sees only this run. The "Check the docs match the last successful release" step below makes
+    # the Production and Preview sites publish only for the last successful release, whichever run publishes.
     if: >-
       ${{ !cancelled()
           && !(github.event.pull_request.head.repo.fork)
@@ -700,6 +703,63 @@ jobs:
           $state = gh pr view ${{ github.event.pull_request.number }} --repo ${{ github.repository }} --json state --jq .state
           Write-Output "Pull request ${{ github.event.pull_request.number }} is $state"
           "open=$($state -eq 'OPEN')".ToLower() >> $env:GITHUB_OUTPUT
+      # The Production and Preview sites publish only docs for the last successful release: the newest GitHub Release
+      # for the ring whose tag is an ancestor of this commit, with src/ unchanged since it. A run that released
+      # publishes. Anything else, including a failed lookup, skips the deploy and says why. Pull request previews
+      # (Canary) have no release and are not gated.
+      - name: Check out history for the release check
+        if: ${{ (needs.Setup.outputs.nkdAgility_Ring == 'Production' || needs.Setup.outputs.nkdAgility_Ring == 'Preview') && needs.GitHubRelease.result != 'success' }}
+        uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+          path: _releasecheck
+      - name: Check the docs match the last successful release
+        id: releasegate
+        if: ${{ needs.Setup.outputs.nkdAgility_Ring == 'Production' || needs.Setup.outputs.nkdAgility_Ring == 'Preview' }}
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RING: ${{ needs.Setup.outputs.nkdAgility_Ring }}
+          RELEASED: ${{ needs.GitHubRelease.result == 'success' }}
+        run: |
+          function Set-Gate([bool]$publish, [string]$reason) {
+            $reason = $reason -replace '\s*[\r\n]+\s*', ' '
+            Write-Output $reason
+            "publish=$($publish.ToString().ToLower())" >> $env:GITHUB_OUTPUT
+            "reason=$reason" >> $env:GITHUB_OUTPUT
+          }
+          try {
+            if ($env:RELEASED -eq 'true') { Set-Gate $true "This run released v${{ needs.Setup.outputs.GitVersion_SemVer }}."; exit 0 }
+            $releases = gh release list --repo '${{ github.repository }}' --exclude-drafts --limit 1000 --json tagName,isPrerelease | ConvertFrom-Json
+            if ($LASTEXITCODE -ne 0) { throw "gh release list exited $LASTEXITCODE" }
+            $candidates = if ($env:RING -eq 'Production') { $releases | Where-Object { -not $_.isPrerelease } }
+                          else { $releases | Where-Object { $_.isPrerelease -and $_.tagName -like 'v*-Preview.*' } }
+            $last = $null
+            foreach ($r in $candidates) {
+              git -C _releasecheck merge-base --is-ancestor $r.tagName '${{ github.sha }}' 2>$null
+              if ($LASTEXITCODE -ne 0) { continue }
+              # The release is visible before its packages upload, so it counts only once all three are uploaded.
+              $assets = gh release view $r.tagName --repo '${{ github.repository }}' --json assets --jq '.assets[] | select(.state == "uploaded") | .name'
+              if ($LASTEXITCODE -ne 0) { throw "gh release view $($r.tagName) exited $LASTEXITCODE" }
+              $missing = @('MigrationTools-*.zip', 'nkdAgility.vsts-sync-migration-*.vsix', 'vsts-sync-migrator.*.nupkg') |
+                Where-Object { $p = $_; -not ($assets | Where-Object { $_ -like $p }) }
+              if ($missing) { Write-Output "$($r.tagName) is missing $($missing -join ', '); it is not a successful release."; continue }
+              $last = $r.tagName; break
+            }
+            if (-not $last) { Set-Gate $false "Docs not deployed: no complete $env:RING release is an ancestor of ${{ github.sha }}."; exit 0 }
+            git -C _releasecheck diff --quiet $last '${{ github.sha }}' -- src
+            switch ($LASTEXITCODE) {
+              0 { Set-Gate $true "src/ is unchanged since the last successful $env:RING release, $last." }
+              1 { Set-Gate $false "Docs not deployed: src/ has changed since the last successful $env:RING release, $last, so these docs describe unreleased code." }
+              default { throw "git diff exited $LASTEXITCODE" }
+            }
+          } catch {
+            Set-Gate $false "Docs not deployed: the last successful release could not be checked ($_)."
+          } finally {
+            Remove-Item -Recurse -Force _releasecheck -ErrorAction SilentlyContinue
+          }
+          # A skipped deploy is a handled outcome: the runner's pwsh wrapper would otherwise exit with git's last code.
+          exit 0
       - name: Download a single artifact
         uses: actions/download-artifact@v6
         with:
@@ -779,7 +839,7 @@ jobs:
       - name: Build and Deploy
         uses: Azure/static-web-apps-deploy@v1
         id: azureDeploy
-        if: ${{ steps.prstate.outputs.open != 'false' }}
+        if: ${{ steps.prstate.outputs.open != 'false' && steps.releasegate.outputs.publish != 'false' }}
         with:
           repo_token: ${{ steps.app-token.outputs.token }}
           action: "upload"
@@ -794,9 +854,13 @@ jobs:
         if: always()
         shell: pwsh
         id: nkdagility-summery
+        env:
+          GATE_REASON: ${{ steps.releasegate.outputs.reason }}
         run: |
           if ('${{ steps.prstate.outcome }}' -eq 'success' -and '${{ steps.prstate.outputs.open }}' -eq 'false') {
             $line = "Docs not deployed: the pull request is closed."
+          } elseif ('${{ steps.releasegate.outputs.publish }}' -eq 'false') {
+            $line = $env:GATE_REASON
           } elseif ('${{ steps.azureDeploy.outcome }}' -ne 'success') {
             $line = "Docs not deployed: the upload step was ${{ steps.azureDeploy.outcome }}."
           } else {
