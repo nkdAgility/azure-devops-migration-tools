@@ -13,29 +13,10 @@ function Get-WorkflowConfig {
     $repoCfg = Join-Path $Root '.specify/memory/workflow.json'
     $path = if (Test-Path $repoCfg) { $repoCfg } else { Join-Path $PSScriptRoot 'workflow.default.json' }
     $cfg = Get-Content $path -Raw | ConvertFrom-Json -AsHashtable
-    # A repo selects the simple workflow with "workflow": "simple": its states, order and policies come from
-    # workflow.simple.json, and the repo's own keys (board, buildCommands, minConfidence, sharedCommit...) are kept.
-    if ($cfg.ContainsKey('workflow') -and "$($cfg.workflow)" -eq 'simple') { $cfg = Get-SimpleConfig $cfg }
     $cfg['order'] = $cfg.orderAfterMerge  # Validating always follows merge and release: an outcome is read after release.
     $bad = @(Get-WorkflowConfigProblem $cfg)
     if ($bad.Count) { throw "$path is not a valid workflow: $($bad -join '; ')" }
     $cfg
-}
-
-# The simple workflow over a repo's own config: states, order and policies from workflow.simple.json, every other key the repo's.
-function Get-SimpleConfig($RepoConfig) {
-    $base = Get-Content (Join-Path $PSScriptRoot 'workflow.simple.json') -Raw | ConvertFrom-Json -AsHashtable
-    $fixed = 'states', 'orderAfterMerge', 'parentOrder', 'childSkips', 'typeSkips', 'backMoves', 'extraMoves', 'shifts', 'categories', 'restoreTo', 'workflow', 'order'
-    foreach ($k in @($RepoConfig.Keys)) { if ($k -notin $fixed) { $base[$k] = $RepoConfig[$k] } }
-    # The repo keeps its own WIP limits (wipLimits: { "<state>": n }) and its merge bar (mergeMinConfidence) for the e2e proof.
-    if ($RepoConfig.ContainsKey('wipLimits') -and $RepoConfig.wipLimits) {
-        foreach ($s in $base.states) { if ($s.wipLimit -and $RepoConfig.wipLimits.ContainsKey($s.name)) { $s.wipLimit = $RepoConfig.wipLimits[$s.name] } }
-    }
-    if ($RepoConfig.ContainsKey('mergeMinConfidence') -and $RepoConfig.mergeMinConfidence) {
-        foreach ($c in $base.shifts['Validating>Accepting'].checks) { if ($c.type -eq 'confidence') { $c['min'] = $RepoConfig.mergeMinConfidence } }
-    }
-    $base['order'] = $base.orderAfterMerge
-    $base
 }
 
 # The four categories are the core; the states are the repo's own. Every category has at least one state,
@@ -703,6 +684,19 @@ function Get-StoredGate([string]$Root = '.', $Id, [string]$What) {
     try { $s = Read-BoardState; $k = "$Id"; if ($s.ContainsKey($k) -and $s[$k].ContainsKey('gates') -and $s[$k]['gates'].ContainsKey($What)) { $s[$k]['gates'][$What] } else { $null } }
     finally { $script:StoreRoot = $old }
 }
+# Whether a workflow gate gave the operator's approval: Result -> the 'result' gate accepted, Names -> the 'names' gate
+# approved, each still bound to the hash of the file he was shown.
+function Test-GateVerdict([string]$Root = '.', $Id, [string]$Name) {
+    $map = @{ Result = @('result', 'accept'); Names = @('names', 'approve') }
+    if (-not $map.ContainsKey($Name)) { return $false }
+    $g = Get-StoredGate $Root $Id $map[$Name][0]
+    if (-not $g -or "$($g['verdict'])" -ne $map[$Name][1]) { return $false }
+    $f = Join-Path $Root "$($g['path'])"
+    if (-not ((Test-Path $f) -and (Test-TextHash $f "$($g['sha256'])"))) { return $false }
+    # The item record the policy reads must be the one he was shown too (a name added after approval does not pass).
+    if ($g['recordSha256']) { $rf = Join-Path $Root "$($g['record'])"; return ((Test-Path $rf) -and (Test-TextHash $rf "$($g['recordSha256'])")) }
+    $true
+}
 function Set-StoredGate([string]$Root = '.', $Id, [string]$What, [hashtable]$Values) {
     Update-StoredSpec $Root $Id { param($r) if (-not $r.ContainsKey('gates')) { $r['gates'] = @{} }; if (-not $r['gates'].ContainsKey($What)) { $r['gates'][$What] = @{} }; foreach ($k in $Values.Keys) { $r['gates'][$What][$k] = $Values[$k] } }.GetNewClosure()
 }
@@ -1061,30 +1055,6 @@ function Test-OperatorActed($Id, [string]$State) {
     $spec = if ($r['spec'] -and $r['spec'] -is [System.Collections.IDictionary] -and $r['spec']['approval']) { @("$($r['spec']['approval']['at'])") } else { @() }
     [bool](@($ap + $spec | Where-Object { $_ -and (-not $entered -or $_ -gt $entered) }).Count)
 }
-function Test-SimpleWorkflow($Config) { $Config.ContainsKey('workflow') -and "$($Config.workflow)" -eq 'simple' }
-# The simple workflow's migration table for one open item: its new state, and the approvals carried to new names.
-#   Refining, Refined -> Approved (a PBI with a recorded spec -> Specifying); Specified -> Specified (PBI) or Building
-#   (Bug, its spec approval carried as the item approval); In review -> Validating; Validating, merged -> Accepting.
-# The WP approval is carried as the item approval. $null when the item keeps its state and carries nothing.
-function Get-SimpleMigration($Item, [hashtable]$Approvals = @{}, [bool]$HasSpec = $false, [bool]$Merged = $false) {
-    $isBug = "$($Item.type)" -eq 'Bug'
-    $to = switch ("$($Item.state)") {
-        { $_ -in 'Refining', 'Refined' } { if (-not $isBug -and $HasSpec) { 'Specifying' } else { 'Approved' } }
-        'Specified' { if ($isBug) { 'Building' } else { 'Specified' } }
-        'In review' { 'Validating' }
-        'Validating' { if ($Merged) { 'Accepting' } else { 'Validating' } }
-        default { "$($Item.state)" }
-    }
-    $carry = [ordered]@{}
-    if ($Approvals.ContainsKey('WP') -and -not $Approvals.ContainsKey('Item')) { $carry['Item'] = $Approvals['WP'] }
-    if ($isBug -and "$($Item.state)" -eq 'Specified' -and $Approvals.ContainsKey('Spec') -and -not $Approvals.ContainsKey('Item') -and -not $carry.Contains('Item')) { $carry['Item'] = $Approvals['Spec'] }
-    if ($to -eq "$($Item.state)" -and -not $carry.Count) { return $null }
-    @{ id = $Item.id; from = "$($Item.state)"; to = $to; carry = $carry }
-}
-# The role file a wkr or manager session follows: the short simple-workflow file when the repo selects it, else the full one.
-function Get-RoleFile($Config, [ValidateSet('wkr', 'manager')][string]$Role) {
-    if ($Config.ContainsKey('workflow') -and "$($Config.workflow)" -eq 'simple') { "$Role-simple.md" } else { "$Role.md" }
-}
 function Format-Wait($Wait) { $who = if ("$($Wait['on'])" -eq 'operator') { 'the operator' } else { "$($Wait['on'])" }; "waiting on ${who}: $($Wait['what'])" }
 
 # ---------------------------------------------------------------- the worker's next step
@@ -1105,17 +1075,6 @@ function Get-NextStep($Config, $Item, $Adapter, [string]$Root = '.') {
     $to = if ($i -ge 0 -and $i -lt $order.Count - 1) { $order[$i + 1] } else { $null }
     $entry = Get-EntryState $Config
     switch ($def.kind) {
-        { $_ -eq 'wait-martin' -and $state -ne $entry -and $to -and (Test-SimpleWorkflow $Config) } {
-            # A wait on the operator inside the route (Specified, Accepting): once his acceptance is recorded the worker moves on.
-            $t = Test-Move -Config $Config -Item $Item -To $to -Adapter $Adapter -Root $Root -SkipScripts
-            if ($t.ok -or ($t.failures.Count -eq 0)) { return @{ kind = 'step'; text = "move on: run advance.ps1 -Reason ""<why>"" (#$id $state -> $to)" } }
-            if (Test-OperatorActed $Item.id $state) {
-                $missing = @($t.failures | Where-Object { $_ -notmatch ' is full \(' })
-                if (-not $missing.Count) { return @{ kind = 'step'; text = "$to is full: record $rec -On slot -What ""$to full""" } }
-                return @{ kind = 'step'; text = "#$id in ${state}: do what the move to $to still needs: $($missing[0])" }
-            }
-            return @{ kind = 'step'; text = "#$id is in $state, which waits on the operator: record it with $rec -On operator -What ""<what he decides>"", then end your turn with the line it prints" }
-        }
         'wait-martin' { return @{ kind = 'step'; text = "#$id is in $state, which waits on the operator: record it with $rec -On operator -What ""<what he decides>"", then end your turn with the line it prints" } }
         'wait' {
             # The wait state right after the entry state (Approved) is left by the worker's own move into the next state.
@@ -1203,7 +1162,7 @@ function Get-StaffingActions($Config, [string]$Root = '.', $Adapter, $Items, [in
         if (-not $it) { continue }
         if ($blocked -and @($it.tags) -contains $blocked) { continue }
         # A state that waits on the operator is left alone until he has acted (an approval recorded since it entered).
-        if ((Get-StateDef $Config $it.state).kind -eq 'wait-martin' -and -not ((Test-SimpleWorkflow $Config) -and (Test-OperatorActed $it.id $it.state))) { continue }
+        if ((Get-StateDef $Config $it.state).kind -eq 'wait-martin') { continue }
         if (Get-ItemWait $Config $it $Adapter $Root -NoWrite) { continue }
         @{ action = $(if ($r.action -eq 'start') { 'start-wkr' } else { 'resume-wkr' }); id = $r.id; wkr = $r.wkr; state = $r.state; worktree = $r.worktree; why = $r.why; staffing = $true }
     }
@@ -1294,13 +1253,14 @@ function Test-Check {
         'frontMatter'     { $fm = Get-FrontMatter $Evidence; $null -ne $fm -and $fm.Contains($Check.field) -and @($fm[$Check.field] | Where-Object { "$_".Trim().Length -ge 3 }).Count -gt 0 }
         # Who manages the item and the operator's approvals are the workflow's own records (board state), never the issue.
         'wkrAssigned'     { $script:StoreRoot = $Root; [bool](Get-StoredWkr $Item.id) }
-        'approved'        { $script:StoreRoot = $Root; [bool](Get-StoredApproval $Item.id $Check.name) }
+        # A workflow gate verdict counts as his approval when it is bound to what he was shown (wf-record.ps1).
+        'approved'        { $script:StoreRoot = $Root; [bool](Get-StoredApproval $Item.id $Check.name) -or (Test-GateVerdict $Root $Item.id $Check.name) }
         'specAgreed'      { $null -eq (Get-SpecApprovalProblem $Evidence $Root $ev.id) }
         # Permanent names need the operator's recorded approval: "Permanent names: None" needs none.
         'namesApproved'   {
             $m = [regex]::Match($Evidence, '(?m)^Permanent names:[ \t]*(.*)$')
             $script:StoreRoot = $Root
-            -not $m.Success -or $m.Groups[1].Value.Trim() -match '^(none\.?|)$' -or [bool](Get-StoredApproval $Item.id 'Names')
+            -not $m.Success -or $m.Groups[1].Value.Trim() -match '^(none\.?|)$' -or [bool](Get-StoredApproval $Item.id 'Names') -or (Test-GateVerdict $Root $Item.id 'Names')
         }
         # One retrospective per worker: an item of a parent closes without a note of its own (the parent carries it).
         'retroDone'       { ($Item -is [System.Collections.IDictionary] -and $Item.Contains('parent') -and $Item['parent']) -or [bool](Get-RetroNote $Config $ev $Root) }
@@ -1844,6 +1804,6 @@ function Test-IsFixedApprovalPhrase([string]$Words) {
     $w -match '^(?:(?:yes|ok|okay|sure)\s)?(?:yes|y|ok|okay|sure|lgtm|go|go ahead|proceed|continue|confirm(?:ed)?|approve[ds]?|accept(?:ed)?|agree[ds]?)(?:\s(?:it|this|that|all|now|the\s)?\s?(?:revised\s)?(?:spec|plan|package|work package|wp|changes?)?(?:\s?as written|\sas is|\sand build)?)?$'
 }
 
-Export-ModuleMember -Function Get-StoredGate, Set-StoredGate, Get-SimpleConfig, Get-SimpleMigration, Test-OperatorActed, Get-RoleFile, Test-SimpleWorkflow, Get-OperatorQuestions, Test-QuestionsNeedReview, Set-StoredWait, Clear-StoredWait, Get-StoredWait, Get-WaitGone, Get-ItemWait, Format-Wait, Get-NextStep, Get-ItemWorktrees, Get-StaffingRows, Get-StaffingActions, Test-OperatorSaid, Get-ItemOutstandingWork, Get-BuildState, Test-BeforeBuilding, Test-IsFixedApprovalPhrase, Get-WorkerPrefix, Get-RouteMismatch, Get-OtherItemPrs, Get-TitleWords, Get-DuplicateCandidates, Test-IsSyncedPath, Get-SyncedChangeRefusal, New-ManagerDir, Set-StoredApproval, Get-StoredConfidence, Set-StoredConfidence, Get-BuildCommands, Get-EvidenceItem, Get-TopicBranch, Get-SupportedState, Get-AdoptionPlan, Format-AdoptionPlan, Invoke-AdoptionApply, Test-IsParent, Get-ItemOrder, Get-WorkflowConfig, Get-WorkflowConfigProblem, Get-OperatorOnlyMatch, Get-StateIndex, Get-PullOrder, Test-IsExpedited, Get-AssumptionProblem, Get-SharedDriftAt, Get-SliceLayers, Get-SliceProblem, Get-CategoryState, Get-EntryState, Test-StateFlag, Test-IsFinished, Get-StateDef, New-FileBoardAdapter, New-GitHubBoardAdapter, Get-BoardAdapter,
+Export-ModuleMember -Function Test-GateVerdict, Get-StoredGate, Set-StoredGate, Test-OperatorActed, Get-OperatorQuestions, Test-QuestionsNeedReview, Set-StoredWait, Clear-StoredWait, Get-StoredWait, Get-WaitGone, Get-ItemWait, Format-Wait, Get-NextStep, Get-ItemWorktrees, Get-StaffingRows, Get-StaffingActions, Test-OperatorSaid, Get-ItemOutstandingWork, Get-BuildState, Test-BeforeBuilding, Test-IsFixedApprovalPhrase, Get-WorkerPrefix, Get-RouteMismatch, Get-OtherItemPrs, Get-TitleWords, Get-DuplicateCandidates, Test-IsSyncedPath, Get-SyncedChangeRefusal, New-ManagerDir, Set-StoredApproval, Get-StoredConfidence, Set-StoredConfidence, Get-BuildCommands, Get-EvidenceItem, Get-TopicBranch, Get-SupportedState, Get-AdoptionPlan, Format-AdoptionPlan, Invoke-AdoptionApply, Test-IsParent, Get-ItemOrder, Get-WorkflowConfig, Get-WorkflowConfigProblem, Get-OperatorOnlyMatch, Get-StateIndex, Get-PullOrder, Test-IsExpedited, Get-AssumptionProblem, Get-SharedDriftAt, Get-SliceLayers, Get-SliceProblem, Get-CategoryState, Get-EntryState, Test-StateFlag, Test-IsFinished, Get-StateDef, New-FileBoardAdapter, New-GitHubBoardAdapter, Get-BoardAdapter,
     Get-ItemEvidence, Get-Section, Get-ItemMoves, Get-StateSince, Test-Check, Test-Move, Move-WorkItem, Invoke-WorkflowManager, Format-AttentionList, Get-OpenQuestions, Sync-ItemWatch,
     Get-SpecAgreed, Get-SpecApprovalProblem, Get-SpecApproval, Get-StoredSpec, Set-StoredSpecPresented, Set-StoredSpecApproval, Add-StoredSpecFix, Get-CurrentItemId, Get-StoredApproval,Resolve-SpecPath, Get-SharedSource, Get-RetroNote, Get-TextHash, Test-TextHash, Get-ItemFolder, Get-ItemRecordPath, New-ItemFolder, Get-ItemDocsMode, Get-ArtifactName, Get-ItemArtifacts, Get-ItemArtifactText, Get-ItemArtifactVersions, Get-ItemDocFiles, Publish-ItemDocs, Get-ItemDocsDrift, Restore-ItemDocs, Get-ItemDocsRepoArgs, Get-LastActivity, Get-StoredWkr, Get-ItemRoot, Get-StoredWorktree, Set-StoredWorktree, Get-FrontMatter, Get-SkillText, Get-SkillCopies, Resolve-SkillsFolder, Get-SharedDrift
