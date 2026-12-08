@@ -1,9 +1,19 @@
 # Moves the current item to the next state in this repo's order, through the policy check.
-param([Parameter(Mandatory)][string]$Reason, [string]$To, [int]$Id)
+# -From <state>: the state a workflow step expects the item to be leaving. If the item has already moved on past it (an
+# agent step moved it), the step's move is done: say so and exit 0, rather than moving it again or failing (#230).
+param([Parameter(Mandatory)][string]$Reason, [string]$To, [int]$Id, [string]$From)
 $ErrorActionPreference = 'Stop'
 Import-Module (Join-Path $PSScriptRoot '..\workflow\Workflow.psm1') -Force
 $cfg = Get-WorkflowConfig
 $id = if ($Id) { $Id } else { (Get-Content .specify/items/current.json -Raw | ConvertFrom-Json).number }
+if ($From) {
+    $item = & (Get-BoardAdapter $cfg).GetItem $id
+    if ("$($item.state)" -ne $From) {
+        $full = @($cfg.order); $fi = Get-StateIndex $full $From; $ci = Get-StateIndex $full "$($item.state)"
+        if ($fi -ge 0 -and $ci -gt $fi) { "#$id is already past $From (now $($item.state)): nothing to move"; exit 0 }
+        Write-Error "#$id is in $($item.state), not $From; this step moves it only from $From."; exit 1
+    }
+}
 if (-not $To) {
     $adapter = Get-BoardAdapter $cfg
     $item = & $adapter.GetItem $id

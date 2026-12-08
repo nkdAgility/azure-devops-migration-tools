@@ -68,7 +68,7 @@ edits:
     step:
       id: nkda-specified
       type: shell
-      run: "pwsh -NoProfile -File .specify/extensions/engineering-checks/scripts/advance.ps1 -Reason \"spec and plan written, challenged and architecture-checked\""
+      run: "pwsh -NoProfile -File .specify/extensions/engineering-checks/scripts/advance.ps1 -From Specifying -Reason \"spec and plan written, challenged and architecture-checked\""
   - insert_before: tasks
     step:
       id: nkda-spec-agreed
@@ -78,7 +78,7 @@ edits:
     step:
       id: nkda-ready
       type: shell
-      run: "pwsh -NoProfile -File .specify/extensions/engineering-checks/scripts/advance.ps1 -Reason \"Agreed: spec agreed by the operator\""
+      run: "pwsh -NoProfile -File .specify/extensions/engineering-checks/scripts/advance.ps1 -From Specified -Reason \"Agreed: spec agreed by the operator\""
   - insert_after: implement
     step:
       id: nkda-docs-check

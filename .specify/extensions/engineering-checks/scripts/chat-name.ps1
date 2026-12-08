@@ -78,7 +78,8 @@ try {
         $own = if ($m -and $m.Success) { & $get $m.Groups[1].Value } else { $null }
         $wid = if ($own) { "$([int]$m.Groups[1].Value)" } else { $id }
         if (-not $own) { $own = & $get $id }
-        @{ number = $wid } | ConvertTo-Json | Set-Content $wf -Encoding utf8
+        # Kept only from a successful read: a failed one (a rate limit) must not fix the worker to another number (#252).
+        if ($own) { @{ number = $wid } | ConvertTo-Json | Set-Content $wf -Encoding utf8 }
     }
     # A failed lookup never stands in for a state: say so and leave the name alone.
     if (-not $own) { [Console]::Error.WriteLine("chat-name: #$wid could not be read from the board, so the chat name was not checked."); exit 0 }
