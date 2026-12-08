@@ -22,12 +22,13 @@ foreach ($case in @(
     $cfg = Join-Path ([IO.Path]::GetTempPath()) "amte2e-3404-$tgt.json"
     (Get-Content (Join-Path $PSScriptRoot $case.File) -Raw).Replace("amte2e-3404-src", $s.Src).Replace($case.Label, $tgt) | Set-Content $cfg -Encoding utf8
     function Invoke-Run([string]$Name) {
-        $dir = Join-Path ([IO.Path]::GetTempPath()) "amte2e-3404-$tgt-$Name"
+        $dir = Join-Path ([IO.Path]::GetTempPath()) "amte2e-3404-$tgt-$Name-$([Guid]::NewGuid().ToString('N').Substring(0, 8))"
         $build = if ($BuildOutput) { @("-BuildOutput", $BuildOutput) } else { @() }
         $out = @(pwsh -NoProfile -File $harness -Config $cfg -LogDirectory $dir -Item 3404 @build 2>&1 | ForEach-Object { "$_" })
         $code = $LASTEXITCODE
         $log = @(Get-ChildItem $dir -Recurse -File -Filter *.log | Get-Content)
-        [pscustomobject]@{ Exit = $code; Summary = ($out | Where-Object { $_ -match 'Work items:' } | Select-Object -Last 1); Log = $log }
+        $review = @(Get-ChildItem $dir -Recurse -File -Filter work-items-to-review.jsonl | Get-Content | Where-Object { $_ } | ForEach-Object { $_ | ConvertFrom-Json })
+        [pscustomobject]@{ Exit = $code; Summary = ($out | Where-Object { $_ -match 'Work items:' } | Select-Object -Last 1); Log = $log; Review = $review }
     }
     function Get-Targets { @($s.Items | ForEach-Object { Find-E2ETargetItem $tgt $_ } | Where-Object { $_ }) }
     $n = $case.Name
@@ -44,7 +45,7 @@ foreach ($case in @(
     $b = Invoke-Run "rerun"
     $after = & $revs
     $untouched = $b.Summary -match "Work items: $($s.Items.Count) in sync and untouched" -and $b.Summary -match ' 0 failed'
-    $mismatch = @($b.Log | Where-Object { $_ -match 'RerunMismatch' })
+    $mismatch = @($b.Review | Where-Object { $_.category -eq 'rerun-mismatch' })
     $r += New-E2EResult "${n}: unchanged re-run exits 0, leaves every target untouched and records no RerunMismatch" ($b.Exit -eq 0 -and $untouched -and $before -eq $after -and $mismatch.Count -eq 0) "exit $($b.Exit); revisions $before -> $after; RerunMismatch lines $($mismatch.Count); $($b.Summary)"
     $null = Set-E2EWorkItem -Id $t[0].id -Fields ([ordered]@{ "System.State" = "Closed" }) -Org "nkdagility-adomt-target"
     $c = Invoke-Run "broken"

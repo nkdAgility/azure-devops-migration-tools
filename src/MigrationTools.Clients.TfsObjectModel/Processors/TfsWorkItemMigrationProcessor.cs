@@ -1880,10 +1880,13 @@ namespace MigrationTools.Processors
         {
             var sourceRevision = sourceWorkItem.GetRevision((int)sr.Fields["System.Rev"].Value);
             var scratch = target.Copy();
-            scratch.Fields["System.State"].Value = sr.Fields["System.State"].Value;
+            var scratchData = scratch.AsWorkItemData();
             using (_reviewLog?.Mute())
             {
-                CommonTools.FieldMappingTool.ApplyFieldMappings(sourceRevision, scratch.AsWorkItemData());
+                // As replay does: the source revision's values first, so a map that reads another target field
+                // (TargetToTarget) sees that revision's value, not the latest target's.
+                PopulateWorkItem(sourceRevision, scratchData, target.Type.Name);
+                CommonTools.FieldMappingTool.ApplyFieldMappings(sourceRevision, scratchData);
             }
             return scratch.Fields["System.State"].Value as string;
         }
