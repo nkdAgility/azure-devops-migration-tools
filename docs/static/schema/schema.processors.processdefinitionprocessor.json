@@ -20,15 +20,16 @@
       }
     },
     "MaxDegreeOfParallelism": {
-      "description": "Maximum number of parallel operations to execute simultaneously during process definition migration to optimize performance.",
+      "description": "Maximum number of organisation-level fields synchronised at the same time. Processes themselves are synchronised one at a time, because they share organisation-level fields and work item type state.",
       "type": "integer"
     },
     "Processes": {
-      "description": "Dictionary mapping process names to lists of work item type names to be included in the migration. If null, all work item types will be migrated.",
+      "description": "Dictionary mapping process names to lists of work item type names to be included in the migration. When omitted or empty, or for the key \"*\", every custom (inherited) process in the source is migrated; system processes are skipped. A work item type list of \"*\" means every work item type.",
       "type": [
         "object",
         "null"
       ],
+      "default": {},
       "additionalProperties": {
         "type": "array",
         "items": {
@@ -37,11 +38,12 @@
       }
     },
     "ProcessMaps": {
-      "description": "Dictionary mapping source process names to target process names for process template transformations during migration.",
+      "description": "Dictionary mapping source process names to target process names for process template transformations during migration. When omitted or empty, every process keeps its source name.",
       "type": [
         "object",
         "null"
       ],
+      "default": {},
       "additionalProperties": {
         "type": "string"
       }

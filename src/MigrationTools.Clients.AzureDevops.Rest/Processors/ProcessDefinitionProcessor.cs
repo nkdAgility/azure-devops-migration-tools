@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -109,7 +109,8 @@ namespace MigrationTools.Processors
                 throw new Exception("The Target endpoint configured must be of type AzureDevOpsEndpoint");
             }
 
-            if (Options.Processes.Count == 0) Options.Processes.Add("*", new List<string>() { "*" });
+            Options.Processes ??= new Dictionary<string, List<string>>();
+            Options.ProcessMaps = ProcessSelection.CaseInsensitive(Options.ProcessMaps);
 
             if (Source.Options.Name == Target.Options.Name)
             {
@@ -120,15 +121,9 @@ namespace MigrationTools.Processors
         {
             try
             {
-                // Lets first start by taking inventory of what we have in source and target, in parallel.
-                await Task.WhenAll(
-                    BuildModel(SourceModel, Source, true),
-                    BuildModel(TargetModel, Target, false));
-                /*
-                // Comment out the below for Synchronous model loading - Usually for debugging purposes
-                await BuildModel(TargetModel, Target, false);
-                await BuildModel(SourceModel, Source, true);
-                */
+                // The target processes are found from the source processes selected, so the source is read first.
+                await BuildSourceModel();
+                await BuildTargetModel();
                 Log.LogInformation("Source and target data models established.");
 
                 Log.LogInformation("Synchronizing organization level fields.");
@@ -151,7 +146,11 @@ namespace MigrationTools.Processors
                     }
                 });
 
-                await SourceModel.ProcessDefinitions.Values.ParallelForEachAsync(Math.Max(1,Options.MaxDegreeOfParallelism), SyncProcess);
+                // One process at a time: the work item type, page and group dictionaries of the target model are shared and not thread-safe.
+                foreach (var sourceProc in SourceModel.ProcessDefinitions.Values)
+                {
+                    await SyncProcess(sourceProc);
+                }
 
                 if (Target.FailedSyncWrites > 0)
                 {
@@ -359,7 +358,7 @@ namespace MigrationTools.Processors
                 return;
             }
 
-            TargetModel.WorkItemTypes.TryGetValue(sourceWit.WorkItemType.Name, out var targetWit);
+            TargetModel.WorkItemTypes.TryGetValue(WitKey(processId, sourceWit.WorkItemType.Name), out var targetWit);
             if (ProcessDefinitionSync.NeedsTargetWorkItemTypeCreated(sourceWit.WorkItemType, targetWit?.WorkItemType))
             {
                 targetWit = new WorkItemTypeModel()
@@ -371,7 +370,7 @@ namespace MigrationTools.Processors
                     Log.LogError("Unable to create work item type [{WorkItemType}] in [{Target}]. Skipping its states, fields, rules and layout.", sourceWit.WorkItemType.Name, Target.Options.Name);
                     return;
                 }
-                TargetModel.WorkItemTypes[sourceWit.WorkItemType.Name] = targetWit;
+                TargetModel.WorkItemTypes[WitKey(processId, sourceWit.WorkItemType.Name)] = targetWit;
                 await LoadWorkItemTypeDetails(TargetModel, targetWit, Target, processId);
             }
             else
@@ -473,7 +472,7 @@ namespace MigrationTools.Processors
                     foreach (var sourceGroup in sourceSection.Groups ?? Enumerable.Empty<WorkItemGroup>())
                     {
                         var sourceControls = sourceGroup.Controls ?? new List<WorkItemControl>();
-                        var sourceGroupKey = $"{sourceWit.WorkItemType.Name}::{sourcePage.Label}::{sourceSection.Id}::{sourceGroup.Label}";
+                        var sourceGroupKey = $"{WitKey(processId, sourceWit.WorkItemType.Name)}::{sourcePage.Label}::{sourceSection.Id}::{sourceGroup.Label}";
                         // first let's see if the target has any inherited group for this source group ..
                         // It will have a group.inherits != null/"" if it is inherited.. you can edit "system" groups
                         if (!sourceGroup.Inherited) // It's a custom group
@@ -481,7 +480,7 @@ namespace MigrationTools.Processors
                             // look for the group on the flattened set of groups.. remember flat groups are keyed on $"{wit.Name}::{page.Label}::{section.Id}::{group.Label}"
                             var existingGroup = TargetModel.WorkItemGroups.Select(x => new { x.Key, x.Value })
                                 .FirstOrDefault(x =>
-                                    x.Key.StartsWith($"{targetWit.WorkItemType.Name}::") &&
+                                    x.Key.StartsWith($"{WitKey(processId, targetWit.WorkItemType.Name)}::") &&
                                     string.Equals(x.Value.Label, sourceGroup.Label, StringComparison.OrdinalIgnoreCase));
 
                             if (existingGroup != null)
@@ -500,8 +499,9 @@ namespace MigrationTools.Processors
                                 {
                                     // It's on a different page or section.. we need to move it .. but how can we tell
                                     // if it moved to a different page or just a different section? We split and compare
-                                    var sourceSplit = sourceGroupKey.Split("::".ToCharArray(), StringSplitOptions.RemoveEmptyEntries);
-                                    var existingSplit = existingGroup.Key.Split("::".ToCharArray(), StringSplitOptions.RemoveEmptyEntries);
+                                    // Skip the process id at the front of each key, leaving type, page, section and group.
+                                    var sourceSplit = sourceGroupKey.Split("::".ToCharArray(), StringSplitOptions.RemoveEmptyEntries).Skip(1).ToArray();
+                                    var existingSplit = existingGroup.Key.Split("::".ToCharArray(), StringSplitOptions.RemoveEmptyEntries).Skip(1).ToArray();
                                     var existingPage = targetWit.Layout.Pages.FirstOrDefault(p => p.Label.Equals(existingSplit[1]));
 
                                     if (sourceSplit[1].Equals(existingSplit[1], StringComparison.OrdinalIgnoreCase))
@@ -558,7 +558,7 @@ namespace MigrationTools.Processors
                                         {
                                             // The page object we hold does not carry its sections, so search every target group of this type (#3218).
                                             var targetWitGroups = TargetModel.WorkItemGroups
-                                                .Where(x => x.Key.StartsWith($"{targetWit.WorkItemType.Name}::"))
+                                                .Where(x => x.Key.StartsWith($"{WitKey(processId, targetWit.WorkItemType.Name)}::"))
                                                 .Select(x => x.Value);
                                             var oldGroup = ProcessDefinitionSync.FindGroupContainingControl(targetWitGroups, sourceControl.Id, finalTargetGroup);
 
@@ -656,7 +656,7 @@ namespace MigrationTools.Processors
         private async Task AddControlsMissingFromInheritedGroups(WorkItemTypeModel sourceWit, WorkItemTypeModel targetWit, string processId)
         {
             var targetWitGroups = TargetModel.WorkItemGroups
-                .Where(x => x.Key.StartsWith($"{targetWit.WorkItemType.Name}::"))
+                .Where(x => x.Key.StartsWith($"{WitKey(processId, targetWit.WorkItemType.Name)}::"))
                 .Select(x => x.Value)
                 .ToList();
             foreach (var sourcePage in sourceWit.Layout.Pages)
@@ -712,17 +712,12 @@ namespace MigrationTools.Processors
         }
 
 
-        private async Task BuildModel(ProcessorModel model, AzureDevOpsEndpoint endpoint, bool warnOnMissing)
+        private List<SelectedProcess> _selectedProcesses = new List<SelectedProcess>();
+
+        private async Task LoadOrganisationFields(AzureDevOpsEndpoint endpoint)
         {
-            // Grab all the procs, then iterate over them looking for procs user has configured to be
-            // sync'd. Then grab all Work Item Types for the given process and filter those by the ones user
-            // wants to sync.
-
-            Log.LogDebug($"Loading model for [{endpoint.Options.Name}].");
-
             var rootFields = (await endpoint.GetApiDefinitionsAsync<WorkItemField>(queryForDetails: false))
                 .ToDictionary(x => x.ReferenceName, x => x);
-
             if (endpoint.Options.Name == Source.Options.Name)
             {
                 SourceFields = rootFields;
@@ -731,86 +726,79 @@ namespace MigrationTools.Processors
             {
                 TargetFields = rootFields;
             }
+        }
 
-
-            var procs = await endpoint.GetApiDefinitionsAsync<ProcessDefinition>();
-            foreach (var processFilter in Options.Processes.Keys)
+        private async Task BuildSourceModel()
+        {
+            Log.LogDebug("Loading model for [{Endpoint}].", Source.Options.Name);
+            await LoadOrganisationFields(Source);
+            var procs = await Source.GetApiDefinitionsAsync<ProcessDefinition>();
+            _selectedProcesses = ProcessSelection.Select(Options.Processes, procs,
+                missing => Log.LogWarning("Unable to locate {Process} process in {Organisation} organization.", missing, Source.Options.Name));
+            foreach (var selected in _selectedProcesses)
             {
-                string mappedProcName = processFilter;
-                if (model == TargetModel && Options.ProcessMaps.ContainsKey(processFilter))
-                {
-                    mappedProcName = Options.ProcessMaps[processFilter];
-                }
+                await AddProcessToModel(SourceModel, Source, selected.Process, selected.Process.Name, selected.WorkItemTypes);
+            }
+        }
 
-                var proc = procs.FirstOrDefault(p => processFilter == "*"
-                    || p.Name.Equals(mappedProcName, StringComparison.OrdinalIgnoreCase));
+        private async Task BuildTargetModel()
+        {
+            Log.LogDebug("Loading model for [{Endpoint}].", Target.Options.Name);
+            await LoadOrganisationFields(Target);
+            var procs = (await Target.GetApiDefinitionsAsync<ProcessDefinition>()).ToList();
+            foreach (var selected in _selectedProcesses)
+            {
+                var targetName = ProcessDefinitionSync.ResolveTargetProcessName(Options.ProcessMaps, selected.Process.Name);
+                var proc = procs.FirstOrDefault(p => p.Name.Equals(targetName, StringComparison.OrdinalIgnoreCase));
                 if (proc != null)
                 {
-                    //if (!isMapped) mappedProcName = proc.Name;
-                    if (!model.ProcessDefinitions.ContainsKey(proc.Id))
-                    {
-                        model.ProcessDefinitions.Add(mappedProcName, new ProcessDefinitionModel()
-                        {
-                            Process = proc,
-                            MappedFrom = processFilter,
-                            WorkItemTypes = new List<WorkItemTypeModel>()
-                        });
-                    }
-
-                    model.ProcessDefinitions[mappedProcName].WorkItemBehaviors = (await endpoint.GetApiDefinitionsAsync<WorkItemBehavior>(new string[] { proc.Id })).ToList();
-                    model.ProcessDefinitions[mappedProcName].WorkItemBehaviors.ForEach(b => {
-                        if (!model.WorkItemBehaviors.ContainsKey(b.Id)) {
-                            model.WorkItemBehaviors.Add(b.Id, b);
-                        }
-                    });
-
-                    #region Build Work Item Types data ...
-
-                    var procWits = (await endpoint.GetApiDefinitionsAsync<WorkItemType>(new string[] { proc.Id }, singleDefinitionQueryString: "$expand=All"));
-                    procWits = procWits.Where(x => Options.Processes[processFilter].Any(a => a == "*"
-                            || x.Name.Equals(a, StringComparison.OrdinalIgnoreCase)));
-                    if (procWits != null && procWits.Count() > 0)
-                    {
-                        foreach (var wit in procWits)
-                        {
-                            if (!model.WorkItemTypes.ContainsKey(wit.Name))
-                            {
-                                model.WorkItemTypes.Add(wit.Name, new WorkItemTypeModel()
-                                {
-                                    WorkItemType = wit
-                                });
-                                model.ProcessDefinitions[mappedProcName].WorkItemTypes.Add(model.WorkItemTypes[wit.Name]);
-                            }
-                            else
-                            {
-                                model.WorkItemTypes[wit.Name] = new WorkItemTypeModel()
-                                {
-                                    WorkItemType = wit
-                                };
-                            }
-
-                            // The layout of a locked system type cannot be read (VS403115), and there is nothing customised to sync from it (#3211).
-                            if (!wit.IsSystem)
-                            {
-                                await LoadWorkItemTypeDetails(model, model.WorkItemTypes[wit.Name], endpoint, proc.Id);
-                            }
-                        }
-                    }
-                    #endregion
-                }
-                else if (warnOnMissing)
-                {
-                    Log.LogWarning($"Unable to locate {processFilter} process in {endpoint.Options.Name} organization.");
+                    await AddProcessToModel(TargetModel, Target, proc, selected.Process.Name, selected.WorkItemTypes);
                 }
             }
         }
 
+        private async Task AddProcessToModel(ProcessorModel model, AzureDevOpsEndpoint endpoint, ProcessDefinition proc, string sourceProcessName, List<string> workItemTypeFilter)
+        {
+            var procModel = new ProcessDefinitionModel()
+            {
+                Process = proc,
+                MappedFrom = sourceProcessName,
+                WorkItemTypes = new List<WorkItemTypeModel>()
+            };
+            model.ProcessDefinitions[sourceProcessName] = procModel;
+
+            procModel.WorkItemBehaviors = (await endpoint.GetApiDefinitionsAsync<WorkItemBehavior>(new string[] { proc.Id })).ToList();
+            procModel.WorkItemBehaviors.ForEach(b =>
+            {
+                if (!model.WorkItemBehaviors.ContainsKey(b.Id))
+                {
+                    model.WorkItemBehaviors.Add(b.Id, b);
+                }
+            });
+
+            var procWits = (await endpoint.GetApiDefinitionsAsync<WorkItemType>(new string[] { proc.Id }, singleDefinitionQueryString: "$expand=All"))
+                .Where(x => workItemTypeFilter.Any(a => a == ProcessSelection.All || x.Name.Equals(a, StringComparison.OrdinalIgnoreCase)));
+            foreach (var wit in procWits)
+            {
+                var witModel = new WorkItemTypeModel() { WorkItemType = wit };
+                model.WorkItemTypes[WitKey(proc.Id, wit.Name)] = witModel;
+                procModel.WorkItemTypes.Add(witModel);
+
+                // The layout of a locked system type cannot be read (VS403115), and there is nothing customised to sync from it (#3211).
+                if (!wit.IsSystem)
+                {
+                    await LoadWorkItemTypeDetails(model, witModel, endpoint, proc.Id);
+                }
+            }
+        }
+
+        private static string WitKey(string processId, string workItemTypeName) => ProcessSelection.WorkItemTypeKey(processId, workItemTypeName);
         private async Task LoadWorkItemTypeDetails(ProcessorModel model, WorkItemTypeModel witModel, AzureDevOpsEndpoint endpoint, string processId)
         {
             var witId = witModel.WorkItemType.Id;
             await Task.WhenAll(
                 Task.Run(async () => await LoadLayout(model, witModel, endpoint, processId)),
-                Task.Run(async () => await LoadWorkItemFields(model, witModel.WorkItemType, endpoint, processId)),
+                Task.Run(async () => await LoadWorkItemFields(model, witModel, endpoint, processId)),
                 Task.Run(async () =>
                 {
                     witModel.States = (await endpoint.GetApiDefinitionsAsync<WorkItemState>(new string[] { processId, witId })).ToDictionary(x => x.Id, x => x);
@@ -826,12 +814,11 @@ namespace MigrationTools.Processors
             );
         }
 
-        private async Task LoadWorkItemFields(ProcessorModel model, WorkItemType wit, AzureDevOpsEndpoint endpoint, string processId)
+        private async Task LoadWorkItemFields(ProcessorModel model, WorkItemTypeModel witModel, AzureDevOpsEndpoint endpoint, string processId)
         {
-
-            model.WorkItemTypes[wit.Name].Fields =
-                (await endpoint.GetApiDefinitionsAsync<WorkItemTypeField>(new string[] { processId, wit.Id }, singleDefinitionQueryString: "$expand=All")).ToList();
-            model.WorkItemTypes[wit.Name].Fields.ForEach(field =>
+            witModel.Fields =
+                (await endpoint.GetApiDefinitionsAsync<WorkItemTypeField>(new string[] { processId, witModel.WorkItemType.Id }, singleDefinitionQueryString: "$expand=All")).ToList();
+            witModel.Fields.ForEach(field =>
             {
                 if (!model.WorkItemFields.ContainsKey(field.Id))
                 {
@@ -846,7 +833,7 @@ namespace MigrationTools.Processors
             wit.Layout.Pages ??= new List<WorkItemPage>();
             foreach (var page in wit.Layout.Pages)
             {
-                var pageKey = $"{wit.WorkItemType.Name}::{page.Label}";
+                var pageKey = $"{WitKey(processId, wit.WorkItemType.Name)}::{page.Label}";
                 if (model.WorkItemPages.ContainsKey(pageKey))
                 {
                     model.WorkItemPages[pageKey] = page;
@@ -859,7 +846,7 @@ namespace MigrationTools.Processors
                 {
                     foreach (var group in section.Groups ?? Enumerable.Empty<WorkItemGroup>())
                     {
-                        var groupKey = $"{wit.WorkItemType.Name}::{page.Label}::{section.Id}::{group.Label}";
+                        var groupKey = $"{WitKey(processId, wit.WorkItemType.Name)}::{page.Label}::{section.Id}::{group.Label}";
                         if (model.WorkItemGroups.ContainsKey(groupKey))
                         {
                             model.WorkItemGroups[groupKey] = group;
@@ -870,7 +857,7 @@ namespace MigrationTools.Processors
                         }
                         foreach (var control in group.Controls ?? Enumerable.Empty<WorkItemControl>())
                         {
-                            var controlKey = $"{wit.WorkItemType.Name}::{page.Label}::{section.Id}::{group.Label}::{control.Id}";
+                            var controlKey = $"{WitKey(processId, wit.WorkItemType.Name)}::{page.Label}::{section.Id}::{group.Label}::{control.Id}";
                             if (model.WorkItemControls.ContainsKey(controlKey))
                             {
                                 model.WorkItemControls[controlKey] = control;
@@ -884,6 +871,77 @@ namespace MigrationTools.Processors
                 }
             }
         }
+    }
+
+    /// <summary>
+    /// A source process chosen for migration, with the work item types to migrate from it.
+    /// </summary>
+    public sealed class SelectedProcess
+    {
+        public ProcessDefinition Process { get; set; }
+        public List<string> WorkItemTypes { get; set; }
+    }
+
+    /// <summary>
+    /// Turns the configured <see cref="ProcessDefinitionProcessorOptions.Processes"/> into the source processes to migrate.
+    /// </summary>
+    public static class ProcessSelection
+    {
+        public const string All = "*";
+
+        /// <summary>
+        /// No entries, or the key "*", select every custom (inherited) source process; system processes cannot be
+        /// changed in the target, so "*" skips them. A process named explicitly is always selected and its work item
+        /// type list wins over the one under "*".
+        /// </summary>
+        public static List<SelectedProcess> Select(IDictionary<string, List<string>> processes, IEnumerable<ProcessDefinition> sourceProcesses, Action<string> onMissing = null)
+        {
+            var available = sourceProcesses?.ToList() ?? new List<ProcessDefinition>();
+            var filters = processes == null || processes.Count == 0
+                ? new Dictionary<string, List<string>> { [All] = new List<string> { All } }
+                : processes;
+            var selected = new Dictionary<string, SelectedProcess>(StringComparer.OrdinalIgnoreCase);
+
+            if (filters.TryGetValue(All, out var allTypes))
+            {
+                foreach (var proc in available.Where(p => !string.Equals(p.CustomizationType, "system", StringComparison.OrdinalIgnoreCase)))
+                {
+                    selected[proc.Name] = new SelectedProcess { Process = proc, WorkItemTypes = WorkItemTypesOrAll(allTypes) };
+                }
+            }
+            foreach (var filter in filters.Where(f => f.Key != All))
+            {
+                var proc = available.FirstOrDefault(p => p.Name.Equals(filter.Key, StringComparison.OrdinalIgnoreCase));
+                if (proc == null)
+                {
+                    onMissing?.Invoke(filter.Key);
+                    continue;
+                }
+                selected[proc.Name] = new SelectedProcess { Process = proc, WorkItemTypes = WorkItemTypesOrAll(filter.Value) };
+            }
+            return selected.Values.ToList();
+        }
+
+        /// <summary>
+        /// Work item types, pages, groups and controls are keyed per process, because two processes can each have a type of the same name.
+        /// </summary>
+        public static string WorkItemTypeKey(string processId, string workItemTypeName) => $"{processId}::{workItemTypeName}";
+
+        /// <summary>
+        /// Processes are selected by name ignoring case, so their maps are looked up the same way.
+        /// </summary>
+        public static Dictionary<string, string> CaseInsensitive(IDictionary<string, string> processMaps)
+        {
+            var maps = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var map in processMaps ?? new Dictionary<string, string>())
+            {
+                maps[map.Key] = map.Value;
+            }
+            return maps;
+        }
+
+        private static List<string> WorkItemTypesOrAll(List<string> workItemTypes) =>
+            workItemTypes ?? new List<string> { All };
     }
 
     public static class AsyncExt
