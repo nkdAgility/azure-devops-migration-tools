@@ -6,7 +6,9 @@
 #   -Check done     : local build and tests (done-checks.ps1) and docs reconciled (docs-check.ps1)
 #   -Check validate : the pull request is open with CI passing (pr-check.ps1)
 #   -Check building : the item is in Building and its record has Cause and Fix, so nkda-bug-rework may start (#240)
-param([Parameter(Mandatory)]$Id, [Parameter(Mandatory)][ValidateSet('repro', 'done', 'validate', 'building')][string]$Check,
+#   -Check spec     : the item record passes every check spec-agreed.ps1 and the move to Specified make, other than the
+#                     approval itself, so the operator is never shown a spec his approval cannot be recorded for
+param([Parameter(Mandatory)]$Id, [Parameter(Mandatory)][ValidateSet('repro', 'done', 'validate', 'building', 'spec')][string]$Check,
     [switch]$Strict, [string]$Root = '.', [string]$Base = 'origin/main')
 $ErrorActionPreference = 'Stop'
 Import-Module (Join-Path $PSScriptRoot '..\workflow\Workflow.psm1') -Force
@@ -40,6 +42,24 @@ switch ($Check) {
         $state = "$((& (Get-BoardAdapter (Get-WorkflowConfig $Root) $Root).GetItem $Id).state)"
         if ($state -ne 'Building') { $failures.Add("#$Id is in $state, not Building: start it with nkda-bug, not a rework run") }
         foreach ($s in 'Cause', 'Fix') { if ($text -notmatch "(?m)^$($s):[ \t]*\S") { $failures.Add("the item record has no '$($s):' line") } }
+    }
+    'spec' {
+        if (-not $text) { $failures.Add("#$Id has no item record") }
+        $cfg = Get-WorkflowConfig -Root $Root
+        $slice = Get-SliceProblem $text (Get-SliceLayers $cfg)
+        if ($slice) { $failures.Add("Vertical slice: $slice") }
+        if (-not (Get-Section $text 'Permanent names')) { $failures.Add("no 'Permanent names' section (each name that cannot easily be changed later, or 'None')") }
+        $assume = Get-AssumptionProblem $text -AllowNotValidated
+        if ($assume) { $failures.Add("Assumptions: $assume; list each assumption with 'Validated: <how>' or 'Not validated: <why>', or write None") }
+        if (-not (Get-Section $text 'End-to-end scenarios')) { $failures.Add("no 'End-to-end scenarios' section") }
+        # The move after the approval (Specified>Building) needs every question closed, so none may be open when he approves.
+        $openQ = @(Get-OpenQuestions $text @{ id = $Id })
+        if ($openQ.Count) { $failures.Add("open questions: $(($openQ | ForEach-Object { $_.id }) -join ', '); each is answered by the operator (answer-question.ps1) before the spec is presented") }
+        $type = try { "$((& (Get-BoardAdapter $cfg $Root).GetItem $Id).type)" } catch { $failures.Add("the item's type could not be read from the board ($_)"); '' }
+        if ($type -eq 'Bug') {
+            foreach ($s in 'Cause', 'Fix') { if ($text -notmatch "(?m)^$($s):[ \t]*\S") { $failures.Add("the item record has no '$($s):' line") } }
+            foreach ($s in 'Cause', 'Proposed fix') { if (-not (Get-Section $text $s)) { $failures.Add("no '$s' section") } }
+        }
     }
 }
 [ordered]@{ ok = ($failures.Count -eq 0); failures = ($failures -join "`n"); permanentNames = @($names) } | ConvertTo-Json -Compress -Depth 3
