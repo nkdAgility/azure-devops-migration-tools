@@ -571,6 +571,11 @@ function Request-E2EPoolProjectTimed([string]$Name, [string]$Process, [string]$O
         return (Invoke-E2ERest "_apis/projects/$($mine.Id)" -Org $Org) | Add-Member -NotePropertyName PoolSlot -NotePropertyValue $mine.Slot -PassThru -Force
     }
 
+    # A label is held by one lease per run (#3472): before claiming, free other runs' dead leases under this label, in
+    # either org, so a leftover can no longer make the label ambiguous. Only the lease goes; the slot is cleared by
+    # whichever take gets it next, as every take clears first.
+    Remove-E2EPoolLabelStaleLease -Label $Name
+
     # Only pool-named projects are taken: free ones first, then stale leases. A crashed run's project that still has an
     # old-style scenario name (from before #3366) is left to clean-up, which renames it back; renaming it here, just
     # before use, would bring the lag back.
@@ -612,16 +617,51 @@ function Request-E2EPoolProjectTimed([string]$Name, [string]$Process, [string]$O
     throw "No free pool project in $Org.$why Leases: $(Format-E2EPoolLeases $all)"
 }
 
+# Removes every lease labelled $Label, in either test org, that is not this run's and reads Expired or Orphaned
+# (#3472). Held leases are never touched, so a concurrent run keeps its project. A removal that loses its race or
+# fails is reported and skipped; Azure DevOps unavailable stops the take, as everywhere else.
+function Remove-E2EPoolLabelStaleLease {
+    param([Parameter(Mandatory)][string]$Label, [string[]]$Org = @("nkdagility-adomt-source", "nkdagility-adomt-target"))
+    $me = (Get-E2EPoolOwner).Run
+    foreach ($o in $Org) {
+        foreach ($p in @(Get-E2EPoolProject -Org $o -All | Where-Object { $_.Lease -and $_.Lease.Label -eq $Label -and $_.Lease.Run -ne $me -and $_.State -in "Expired", "Orphaned" })) {
+            $who = "$o/$($p.Name) ($($p.State), run $($p.Lease.Run), pid $($p.Lease.Pid))"
+            try {
+                if (Remove-E2EPoolStaleLease $p.Id $p.Lease $o) { Write-Host "Freed the dead lease on ${who}: it held label '$Label'." }
+                else { Write-Host "Did not free the lease on ${who}: it changed since it was read." }
+            }
+            catch {
+                if ($_.Exception -is [E2EUnavailableException]) { throw $_.Exception }
+                Write-Host "Could not free the lease on ${who}: $($_.Exception.Message)"
+            }
+        }
+    }
+}
+
 # The pool project held under each of $Labels, in either test org (the seed chose the org): label -> @{ Org; Name }.
 # Run-scoped when -Run is given. One scan per org, so a scenario's roles cost two scans in all.
+# Without -Run (#3472), for each label: this run's lease if it holds one; otherwise the label's only lease, whatever
+# its state (a seed run as its own process); otherwise refused, naming every holder. A tie is never broken by
+# liveness: a seed's lease reads Orphaned as soon as its process exits, so the live one may well be another run's.
 function Resolve-E2EPoolName {
     param([Parameter(Mandatory)][string[]]$Labels, [string]$Run, [string[]]$Org = @("nkdagility-adomt-source", "nkdagility-adomt-target"))
-    $found = [ordered]@{}
+    $held = [ordered]@{}
     foreach ($o in $Org) {
         foreach ($p in @(Get-E2EPoolProject -Org $o -All | Where-Object { $_.Lease -and $_.Lease.Label -in $Labels -and (-not $Run -or $_.Lease.Run -eq $Run) })) {
-            if ($found.Contains($p.Lease.Label)) { throw "Label '$($p.Lease.Label)' is held twice: $($found[$p.Lease.Label].Org)/$($found[$p.Lease.Label].Name) and $o/$($p.Name)." }
-            $found[$p.Lease.Label] = [pscustomobject]@{ Org = $o; Name = $p.Name }
+            if (-not $held.Contains($p.Lease.Label)) { $held[$p.Lease.Label] = [System.Collections.Generic.List[object]]::new() }
+            $held[$p.Lease.Label].Add([pscustomobject]@{ Org = $o; Name = $p.Name; State = $p.State; Run = $p.Lease.Run; Pid = $p.Lease.Pid })
         }
+    }
+    $me = (Get-E2EPoolOwner).Run
+    $found = [ordered]@{}
+    foreach ($label in $held.Keys) {
+        $all = @($held[$label])
+        $pick = if ($all.Count -eq 1) { $all } elseif (-not $Run) { @($all | Where-Object Run -eq $me) } else { $all }
+        if ($pick.Count -ne 1) {
+            $list = ($all | ForEach-Object { "$($_.Org)/$($_.Name) ($($_.State), run $($_.Run), pid $($_.Pid))" }) -join " and "
+            throw "Label '$label' is held twice: $list. Run with AMTE2E_POOL_OWNER set to the seed's '<pid>:<run>', or give back the dead one with tools/e2e/Remove-E2EObjects.ps1 -Prefix $label."
+        }
+        $found[$label] = [pscustomobject]@{ Org = $pick[0].Org; Name = $pick[0].Name }
     }
     $found
 }

@@ -900,6 +900,85 @@ Describe "a renamed project is ready only when the work item store knows its nam
             { Resolve-E2EPoolName -Labels "x-src" -Org "s" } | Should -Throw "Label 'x-src' is held twice*"
         }
     }
+}
+
+Describe "a label held by two leases (#3472)" {
+    BeforeEach { $env:AMTE2E_POOL_OWNER = "4242:mine" }
+
+    It "resolves a label to this run's lease when a dead lease of another run holds it too" {
+        InModuleScope E2EAzDo {
+            Mock Get-E2EPoolProject { @([pscustomobject]@{ Name = "amte2e-pool-11"; State = "Held"; Lease = [pscustomobject]@{ Label = "x-src"; Run = "mine"; Pid = "4242" } }, [pscustomobject]@{ Name = "amte2e-pool-19"; State = "Orphaned"; Lease = [pscustomobject]@{ Label = "x-src"; Run = "old"; Pid = "1" } }) } -ParameterFilter { $Org -eq "s" }
+            Mock Get-E2EPoolProject { @() } -ParameterFilter { $Org -eq "t" }
+            $r = Resolve-E2EPoolName -Labels "x-src" -Org "s", "t"
+            $r["x-src"].Name | Should -Be "amte2e-pool-11"; $r["x-src"].Org | Should -Be "s"
+        }
+    }
+
+    It "resolves a label held by one lease of another run to it, whatever its state (a seed run as its own process)" {
+        InModuleScope E2EAzDo {
+            Mock Get-E2EPoolProject { @([pscustomobject]@{ Name = "amte2e-pool-19"; State = "Orphaned"; Lease = [pscustomobject]@{ Label = "x-src"; Run = "seed"; Pid = "1" } }) }
+            (Resolve-E2EPoolName -Labels "x-src" -Org "s")["x-src"].Name | Should -Be "amte2e-pool-19"
+        }
+    }
+
+    It "refuses a label held by two other runs, naming each holder's state, run and pid and the remedy" {
+        InModuleScope E2EAzDo {
+            Mock Get-E2EPoolProject { @([pscustomobject]@{ Name = "amte2e-pool-11"; State = "Held"; Lease = [pscustomobject]@{ Label = "x-src"; Run = "r1"; Pid = "11" } }, [pscustomobject]@{ Name = "amte2e-pool-19"; State = "Orphaned"; Lease = [pscustomobject]@{ Label = "x-src"; Run = "r2"; Pid = "19" } }) }
+            { Resolve-E2EPoolName -Labels "x-src" -Org "s" } | Should -Throw "Label 'x-src' is held twice: s/amte2e-pool-11 (Held, run r1, pid 11) and s/amte2e-pool-19 (Orphaned, run r2, pid 19). Run with AMTE2E_POOL_OWNER*-Prefix x-src."
+        }
+    }
+
+    It "refuses a label this run holds twice, once in each org" {
+        InModuleScope E2EAzDo {
+            Mock Get-E2EPoolProject { @([pscustomobject]@{ Name = "amte2e-pool-11"; State = "Held"; Lease = [pscustomobject]@{ Label = "x-src"; Run = "mine"; Pid = "4242" } }) } -ParameterFilter { $Org -eq "s" }
+            Mock Get-E2EPoolProject { @([pscustomobject]@{ Name = "amte2e-pool-21"; State = "Held"; Lease = [pscustomobject]@{ Label = "x-src"; Run = "mine"; Pid = "4242" } }) } -ParameterFilter { $Org -eq "t" }
+            { Resolve-E2EPoolName -Labels "x-src" -Org "s", "t" } | Should -Throw "Label 'x-src' is held twice: s/amte2e-pool-11*t/amte2e-pool-21*"
+        }
+    }
+
+    It "a take frees other runs' dead leases under its label and keeps live ones, its own and other labels'" {
+        InModuleScope E2EAzDo {
+            $lease = { param($Label, $Run) [pscustomobject]@{ Label = $Label; Run = $Run; Pid = "1" } }
+            Mock Get-E2EPoolProject { @(
+                    [pscustomobject]@{ Id = "orph"; Name = "amte2e-pool-19"; State = "Orphaned"; Lease = (& $lease "x-src" "old") }
+                    [pscustomobject]@{ Id = "exp"; Name = "amte2e-pool-18"; State = "Expired"; Lease = (& $lease "x-src" "old2") }
+                    [pscustomobject]@{ Id = "live"; Name = "amte2e-pool-17"; State = "Held"; Lease = (& $lease "x-src" "other") }
+                    [pscustomobject]@{ Id = "own"; Name = "amte2e-pool-16"; State = "Orphaned"; Lease = (& $lease "x-src" "mine") }
+                    [pscustomobject]@{ Id = "else"; Name = "amte2e-pool-15"; State = "Orphaned"; Lease = (& $lease "y-src" "old") }) } -ParameterFilter { $Org -eq "s" }
+            Mock Get-E2EPoolProject { @() } -ParameterFilter { $Org -eq "t" }
+            Mock Remove-E2EPoolStaleLease { $true }
+            Remove-E2EPoolLabelStaleLease -Label "x-src" -Org "s", "t"
+            Should -Invoke Remove-E2EPoolStaleLease -Times 2 -Exactly
+            Should -Invoke Remove-E2EPoolStaleLease -Times 1 -Exactly -ParameterFilter { $ProjectId -eq "orph" -and $Org -eq "s" }
+            Should -Invoke Remove-E2EPoolStaleLease -Times 1 -Exactly -ParameterFilter { $ProjectId -eq "exp" }
+        }
+    }
+
+    It "a reclaim that fails or loses its race does not stop the take; an outage does" {
+        InModuleScope E2EAzDo {
+            Mock Get-E2EPoolProject { @([pscustomobject]@{ Id = "a"; Name = "amte2e-pool-19"; State = "Orphaned"; Lease = [pscustomobject]@{ Label = "x-src"; Run = "old"; Pid = "1" } }, [pscustomobject]@{ Id = "b"; Name = "amte2e-pool-18"; State = "Expired"; Lease = [pscustomobject]@{ Label = "x-src"; Run = "old2"; Pid = "2" } }) }
+            Mock Remove-E2EPoolStaleLease { $false } -ParameterFilter { $ProjectId -eq "a" }
+            Mock Remove-E2EPoolStaleLease { throw "refused" } -ParameterFilter { $ProjectId -eq "b" }
+            { Remove-E2EPoolLabelStaleLease -Label "x-src" -Org "s" } | Should -Not -Throw
+            Mock Remove-E2EPoolStaleLease { throw [E2EUnavailableException]::new("down") } -ParameterFilter { $ProjectId -eq "a" }
+            { Remove-E2EPoolLabelStaleLease -Label "x-src" -Org "s" } | Should -Throw "down"
+        }
+    }
+
+    It "the take reclaims its label before it claims a slot" {
+        InModuleScope E2EAzDo {
+            $script:order = [System.Collections.Generic.List[string]]::new()
+            Mock Get-E2EPoolProject { @() } -ParameterFilter { $Owner }
+            Mock Remove-E2EPoolLabelStaleLease { $script:order.Add("reclaim") }
+            Mock Get-E2EPoolProject { @([pscustomobject]@{ Id = "p1"; Name = "amte2e-pool-01"; Slot = 1; Lease = $null; State = "Free" }) } -ParameterFilter { $All }
+            Mock New-E2EPoolLease { $script:order.Add("claim"); $true }
+            Mock Clear-E2EPoolProject {}; Mock Switch-E2EPoolProcess {}; Mock Assert-E2EPoolOffProcess {}; Mock Set-E2EPoolLease {}
+            Mock Invoke-E2ERest { [pscustomobject]@{ id = "p1"; name = "amte2e-pool-01" } }
+            Request-E2EPoolProject -Name "amte2e-x-src" -Org "s" | Out-Null
+            ($script:order -join ",") | Should -Be "reclaim,claim"
+            Should -Invoke Remove-E2EPoolLabelStaleLease -Times 1 -Exactly -ParameterFilter { $Label -eq "amte2e-x-src" }
+        }
+    }
 
     It "names the project and the wait when the store never learns the name" {
         InModuleScope E2EAzDo {
