@@ -14,6 +14,11 @@ $st = Get-StoredSpec '.' $Id
 if ($st -and $st.approval -and (Test-TextHash $full "$($st.approval['sha256'])")) { "#$Id`: $rel is the version already approved; the approval stands."; exit 0 }
 $reapprove = [bool]($st -and $st.approval)
 if ($st -and $st.presented -and (Test-TextHash $full "$($st.presented['sha256'])")) { "#$Id`: $rel is already presented, unchanged."; exit 0 }
+# Never shown a spec his approval cannot be recorded for (#3427): every check spec-agreed.ps1 and the moves after it
+# make, other than the approval itself, passes first.
+$ready = & pwsh -NoProfile -File (Join-Path $PSScriptRoot 'wf-check.ps1') -Id $Id -Check spec -SpecPath $full 2>&1 | Out-String
+$res = try { ($ready.Trim() -split "`n" | Select-Object -Last 1) | ConvertFrom-Json } catch { $null }
+if (-not $res -or -not $res.ok) { Write-Error "#$Id's spec is not ready to present, so it was not presented: $(if ($res) { $res.failures } else { $ready.Trim() })"; exit 1 }
 Set-StoredSpecPresented '.' $Id $rel (Get-TextHash $full)
 "#$Id`: presented $rel$(if ($reapprove) { '; the earlier approval no longer stands: the operator must approve this version (spec-agreed.ps1)' })"
 exit 0

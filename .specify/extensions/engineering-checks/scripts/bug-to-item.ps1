@@ -34,12 +34,16 @@ $lastHash = if ($st -and $st.presented) { "$($st.presented['sha256'])" } elseif 
 $stands = -not (Get-SpecApprovalProblem ("$recText" -replace "`r`n", "`n") '.' $id)
 if (-not $stands -and -not ($lastHash -and (Test-TextHash $a.FullName $lastHash))) { Set-StoredSpecPresented '.' $id $rel (Get-TextHash $a.FullName) }
 & $rec -Section 'Reproduction' -Body (Sec 'Reproduction')
-& $rec -Section 'Cause' -Body (Sec 'Root Cause Hypothesis')
-& $rec -Section 'Proposed fix' -Body (Sec 'Proposed Remediation')
-$open = [regex]::Matches((Sec 'Open Questions') + "`n" + (Sec 'Reproduction'), '\[NEEDS CLARIFICATION:\s*([^\]]+)\]')
-if ($open.Count) {
-    $n = 0; $lines = foreach ($o in $open) { $n++; "- Q-$n $($o.Groups[1].Value.Trim()) (for the operator) open" }
-    & $rec -Section 'Questions' -Body ($lines -join "`n")
+# Each section opens with its one-line summary ("Cause: ...", "Fix: ..."), which the spec approval and the repro check
+# read: the first line of the assessment's own section, without list or emphasis marks.
+function Lead([string]$Label, [string]$Body) {
+    $first = @($Body -split "`n" | ForEach-Object { ($_ -replace '^\s*(?:[-*+]|\d+\.)\s+', '' -replace '\*\*|__|`', '').Trim() } | Where-Object { $_ -and $_ -notmatch '^#' }) | Select-Object -First 1
+    if (-not $first) { return $Body }
+    "$($Label): $first`n`n$Body"
 }
+& $rec -Section 'Cause' -Body (Lead 'Cause' (Sec 'Root Cause Hypothesis'))
+& $rec -Section 'Proposed fix' -Body (Lead 'Fix' (Sec 'Proposed Remediation'))
+# The assessment's clarification markers are not questions for the operator: a question reaches him only when the
+# spec cannot be reconciled with what is needed, through the review in ask-operator. complete-spec closes them.
 "assessment moved to $rel and brought onto the item; commit the item's folder"
 exit 0

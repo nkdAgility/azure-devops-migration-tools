@@ -73,7 +73,11 @@ try {
     $get = { param($n) try { $it = & $ad.GetItem "$n" 2>$null; if ($it -and $it.state) { $it } } catch { $null } }
     # A worker number is always an item on the board: an older WKR number that is not an item (WKR#083) is never kept.
     $wf = Join-Path $root '.specify/items/worker.json'
-    $wid = if (Test-Path $wf) { "$((Get-Content $wf -Raw | ConvertFrom-Json).number)" } else { $null }
+    # The file belongs to the session that wrote it: in a worktree reused by a new worker, an earlier worker's number is
+    # never taken (#3472 was told to rename to #3454's). A file from another session, or with none, is worked out again.
+    $sid = "$($call.session_id)"
+    $wj = if (Test-Path $wf) { try { Get-Content $wf -Raw | ConvertFrom-Json } catch { $null } } else { $null }
+    $wid = if ($wj -and $sid -and $wj.PSObject.Properties['session'] -and "$($wj.session)" -eq $sid) { "$($wj.number)" } else { $null }
     $own = if ($wid) { & $get $wid } else { $null }
     if (-not $own) {
         $m = if ($title) { [regex]::Match($title, '^\[(?:WKR|BUG|PBI|FBK)#(\d+)\]') } else { $null }
@@ -81,7 +85,7 @@ try {
         $wid = if ($own) { "$([int]$m.Groups[1].Value)" } else { $id }
         if (-not $own) { $own = & $get $id }
         # Kept only from a successful read: a failed one (a rate limit) must not fix the worker to another number (#252).
-        if ($own) { @{ number = $wid } | ConvertTo-Json | Set-Content $wf -Encoding utf8 }
+        if ($own) { @{ number = $wid; session = $sid } | ConvertTo-Json | Set-Content $wf -Encoding utf8 }
     }
     # A failed lookup never stands in for a state: say so and leave the name alone.
     if (-not $own) { [Console]::Error.WriteLine("chat-name: #$wid could not be read from the board, so the chat name was not checked."); exit 0 }
