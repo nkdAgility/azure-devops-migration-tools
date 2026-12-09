@@ -1558,11 +1558,10 @@ function Get-OpenQuestions([string]$Evidence, $Item = $null) {
             }
         }
     }
-    # Only the watch closes a question, from the operator's reply: it writes 'answered: "<reply>" (<who>, <when>)'.
-    # A question closed any other way (a worker marking it answered to pass this check) still waits for the operator.
+    # The operator answers in chat; the worker reconciles his answer into the spec and the files, and removes the
+    # question. Only a question still marked open waits; nothing searches anywhere for an answer.
     $lines = @([regex]::Matches($s, '(?im)^\s*-\s*(Q-\d+)\b([^\n]*)$'))
-    $self = @($lines | Where-Object { $_.Groups[2].Value -notmatch '(?i)\bopen\s*$' -and $_.Groups[2].Value -notmatch '(?i)\banswered:\s*".*"\s*\([^()]+,[^()]+\)\s*$' } |
-        ForEach-Object { @{ id = $_.Groups[1].Value; text = $_.Groups[2].Value.Trim(); why = 'not answered by the operator through the watch'; kind = 'self' } })
+    $self = @()
     # An id names one question: a reused id lets an answer to one close the other.
     $reused = @($lines | Group-Object { $_.Groups[1].Value.ToUpper() } | Where-Object Count -gt 1 |
         ForEach-Object { @{ id = $_.Group[0].Groups[1].Value; text = ''; why = "id used $($_.Count) times"; kind = 'reused' } })
@@ -1690,8 +1689,9 @@ function Get-AssumptionProblem([string]$Text, [switch]$AllowNotValidated) {
     if (-not $s) { return "the Assumptions section is empty (list each assumption, or write None)" }
     if ($s -match '(?i)^none\.?$') { return $null }
     foreach ($line in @($s -split "`n" | ForEach-Object { $_.Trim() } | Where-Object { $_ })) {
-        if ($line -match '(?i)\bNot validated:') { if (-not $AllowNotValidated) { return "an assumption is not validated: $line" } }
-        elseif ($line -notmatch '(?i)\bValidated:') { return "an assumption says neither 'Validated:' nor 'Not validated:': $line" }
+        # "Validated:" and "Validated by <how>:" both say how it was checked (#3427).
+        if ($line -match '(?i)\bNot validated\b[^:\n]{0,40}:') { if (-not $AllowNotValidated) { return "an assumption is not validated: $line" } }
+        elseif ($line -notmatch '(?i)\bValidated\b[^:\n]{0,40}:') { return "an assumption says neither 'Validated:' nor 'Not validated:': $line" }
     }
     $null
 }

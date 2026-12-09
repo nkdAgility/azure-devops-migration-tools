@@ -17,8 +17,9 @@ if ($LASTEXITCODE -ne 0) { Write-Error 'git status failed; the working tree is n
 # .specify/items/ and Spec Kit's run state, and, where the item's documents are kept as issue artifacts, the item's folder. Only untracked
 # files there are left out; a tracked change in them still counts.
 # Spec Kit's own run state (.specify/workflows/runs/) is local too: a run paused at a gate is kept, never committed.
-# So are the review files (.specify/reviews/): the checks below require them, and they never reach main.
-$local = @('.specify/items/', '.specify/workflows/runs/', '.specify/reviews/')
+# So are the review files (.specify/reviews/), which the checks below require, and the bug workspace (.specify/bugs/,
+# bug-workspace.ps1): neither ever reaches main.
+$local = @('.specify/items/', '.specify/workflows/runs/', '.specify/reviews/', '.specify/bugs/')
 try {
     Import-Module (Join-Path $PSScriptRoot '..\workflow\Workflow.psm1') -Force
     if ((Get-ItemDocsMode '.') -eq 'artifacts' -and (Test-Path .specify/items/current.json)) {

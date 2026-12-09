@@ -43,6 +43,7 @@ He approves only what he has seen. Every ask says in plain words what the thing 
 - **Options:** each answer, lettered, and what a person would see or be able to do with it.
 - **Reasons and recommendation:** for each option, why it is right or wrong; then the one you recommend, and why.
 - **Impact:** for each option, what changes for the people using it, and what goes wrong if it is the wrong choice.
+- **Architecture impact:** for each option, what it changes in the architecture, the repo's rules or the permanent names, or "none".
 - **Accept or adjust:** end with "I recommend <letter>. Accept it, or tell me which other option or what to adjust." Never phrase it as a question.
 
 **Check every decision before presenting it.** Write the question and every option, then have a separate reviewer check each option, seeing only the question, the options, the repo's architecture and core rules, the product outcome, and the item's Purpose and spec, never your reasoning. An option is valid only if it keeps the architecture and core rules, does the thing properly rather than fast (an option that cuts a corner to save time is invalid when a proper one exists), serves the product outcome, and delivers the item's Purpose and spec. With one valid option there is no question: take it, record it on the item with the dropped options and the test each failed, and say so in your report. With none, the question is wrong: rethink it. With two or more, ask the operator about those only, with one line naming each dropped option and the test it failed.
@@ -55,4 +56,4 @@ When the operator tells you to do something, that is his approval. Quote his wor
 
 ## After he answers
 
-Record what he said, in his words, where it applies (the item, or the repo's notes file for a standing decision), then act on it in the same turn.
+Reconcile his answer into the spec and every file it affects, in the same turn, and remove the question from the item. For a standing decision, also record his words in the repo's notes file. Then act on it. Never ask it again unless the spec later cannot be reconciled with what is needed.
