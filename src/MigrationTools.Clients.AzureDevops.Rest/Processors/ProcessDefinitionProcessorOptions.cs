@@ -27,7 +27,7 @@ namespace MigrationTools.Processors
         public bool UpdateProcessDetails { get; set; }
         
         /// <summary>
-        /// Maximum number of parallel operations to execute simultaneously during process definition migration to optimize performance.
+        /// Maximum number of organisation-level fields synchronised at the same time. Processes themselves are synchronised one at a time, because they share organisation-level fields and work item type state.
         /// </summary>
         public int MaxDegreeOfParallelism { get; set; }
 
