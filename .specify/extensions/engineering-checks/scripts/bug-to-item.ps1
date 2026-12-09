@@ -34,8 +34,15 @@ $lastHash = if ($st -and $st.presented) { "$($st.presented['sha256'])" } elseif 
 $stands = -not (Get-SpecApprovalProblem ("$recText" -replace "`r`n", "`n") '.' $id)
 if (-not $stands -and -not ($lastHash -and (Test-TextHash $a.FullName $lastHash))) { Set-StoredSpecPresented '.' $id $rel (Get-TextHash $a.FullName) }
 & $rec -Section 'Reproduction' -Body (Sec 'Reproduction')
-& $rec -Section 'Cause' -Body (Sec 'Root Cause Hypothesis')
-& $rec -Section 'Proposed fix' -Body (Sec 'Proposed Remediation')
+# Each section opens with its one-line summary ("Cause: ...", "Fix: ..."), which the spec approval and the repro check
+# read: the first line of the assessment's own section, without list or emphasis marks.
+function Lead([string]$Label, [string]$Body) {
+    $first = @($Body -split "`n" | ForEach-Object { ($_ -replace '^\s*(?:[-*+]|\d+\.)\s+', '' -replace '\*\*|__|`', '').Trim() } | Where-Object { $_ -and $_ -notmatch '^#' }) | Select-Object -First 1
+    if (-not $first) { return $Body }
+    "$($Label): $first`n`n$Body"
+}
+& $rec -Section 'Cause' -Body (Lead 'Cause' (Sec 'Root Cause Hypothesis'))
+& $rec -Section 'Proposed fix' -Body (Lead 'Fix' (Sec 'Proposed Remediation'))
 $open = [regex]::Matches((Sec 'Open Questions') + "`n" + (Sec 'Reproduction'), '\[NEEDS CLARIFICATION:\s*([^\]]+)\]')
 if ($open.Count) {
     $n = 0; $lines = foreach ($o in $open) { $n++; "- Q-$n $($o.Groups[1].Value.Trim()) (for the operator) open" }
