@@ -3,12 +3,10 @@
 # rewrites the migration is meant to make are reversed (attachment url, mention id, organisation and project).
 # #3427: then migrates the same items with each embedded-HTML tool turned off (config-linkoff.json, config-imagesoff.json)
 # and checks the disabled tool did nothing, the other still ran, and the run warned. -BuildOutput runs another build.
-param([string]$OutFile, [string]$BuildOutput)
+# The proof passes each project's pool name; run alone, the defaults are the names in config.json.
+param([string]$OutFile, [string]$BuildOutput, [string]$Src = "amte2e-3271b-html-src", [string]$Tgt = "amte2e-3271b-html-tgt",
+    [string]$TgtLinkOff = "amte2e-3427-linkoff-tgt", [string]$TgtImagesOff = "amte2e-3427-imagesoff-tgt")
 $ErrorActionPreference = "Stop"
-$cfg = Get-Content (Join-Path $PSScriptRoot "config.json") -Raw | ConvertFrom-Json
-# Project names come from the scenario config, so the seed, the migration and the assertions always agree.
-$Src = $cfg.MigrationTools.Endpoints.Source.Project
-$Tgt = $cfg.MigrationTools.Endpoints.Target.Project
 Import-Module (Join-Path $PSScriptRoot "..\..\E2EAssert.psm1") -Force
 Import-Module (Join-Path $PSScriptRoot "..\..\E2ESeed.psm1") -Force
 Import-Module (Join-Path $PSScriptRoot "..\..\E2EAzDo.psm1") -Force
@@ -58,14 +56,12 @@ $r += New-E2EResult "Description arrives exactly (apart from the intended rewrit
 
 # #3427: each tool's own Enabled: false must stop it, and the run must say what stays pointing at the source.
 $harness = Join-Path $PSScriptRoot "..\..\Invoke-MigrationE2E.ps1"
-$srcLabel = $cfg.MigrationTools.Endpoints.Source.Project
 foreach ($case in @(
-        @{ File = "config-linkoff.json"; Label = "amte2e-3427-linkoff-tgt"; Tgt = $s.TgtLinkOff; Off = "links"; Warning = "Embedded mention links will not be fixed" },
-        @{ File = "config-imagesoff.json"; Label = "amte2e-3427-imagesoff-tgt"; Tgt = $s.TgtImagesOff; Off = "images"; Warning = "Embedded images will not be migrated" })) {
-    if (-not $case.Tgt) { $r += New-E2EResult "$($case.File): seeded target" $false "no target in state: reseed"; continue }
+        @{ File = "config-linkoff.json"; Label = "amte2e-3427-linkoff-tgt"; Tgt = $TgtLinkOff; Off = "links"; Warning = "Embedded mention links will not be fixed" },
+        @{ File = "config-imagesoff.json"; Label = "amte2e-3427-imagesoff-tgt"; Tgt = $TgtImagesOff; Off = "images"; Warning = "Embedded images will not be migrated" })) {
     $vcfg = Join-Path ([IO.Path]::GetTempPath()) "amte2e-3427-$($case.Tgt).json"
     $text = (Get-Content (Join-Path $PSScriptRoot $case.File) -Raw).Replace($case.Label, $case.Tgt)
-    if ($s.Src) { $text = $text.Replace($srcLabel, $s.Src) }
+    $text = $text.Replace("amte2e-3271b-html-src", $Src)
     Set-Content $vcfg $text -Encoding utf8
     $dir = Join-Path ([IO.Path]::GetTempPath()) "amte2e-3427-$($case.Off)-$([Guid]::NewGuid().ToString('N').Substring(0, 8))"
     $build = if ($BuildOutput) { @("-BuildOutput", $BuildOutput) } else { @() }
