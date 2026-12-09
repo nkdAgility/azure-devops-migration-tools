@@ -85,7 +85,25 @@ steps:
     integration: "{{ inputs.integration }}"
     timeout: 1800
     prompt: "You are one step inside a workflow run, not the worker: do only this step, and never rename the chat or run next.ps1 or wait.ps1. Follow the instructions in .specify/extensions/engineering-checks/commands/define-e2e-scenarios.md exactly. Arguments: #{{ inputs.issue }}"
-  # The move to Specified needs the operator's approval of the spec, so the spec is presented and agreed first.
+  # The move to Specified needs the operator's approval of the spec, so the spec is presented and agreed first. It is
+  # presented only once it passes every check his approval and the moves after it need, other than the approval itself.
+  - id: complete
+    type: do-while
+    max_iterations: 3
+    condition: "{{ not steps.spec-check.output.data.ok }}"
+    steps:
+      - id: complete-spec
+        type: prompt
+        integration: "{{ inputs.integration }}"
+        timeout: 1800
+        prompt: "You are one step inside a workflow run, not the worker: do only this step, and never rename the chat or run next.ps1 or wait.ps1. Follow the instructions in .specify/extensions/engineering-checks/commands/complete-spec.md exactly. Arguments: #{{ inputs.issue }} {{ steps.spec-check.output.data.failures | default('') }}"
+      - id: spec-check
+        type: shell
+        output_format: json
+        run: "pwsh -NoProfile -File .specify/extensions/engineering-checks/scripts/wf-check.ps1 -Id {{ inputs.issue }} -Check spec"
+  - id: spec-ready
+    type: shell
+    run: "pwsh -NoProfile -File .specify/extensions/engineering-checks/scripts/wf-check.ps1 -Id {{ inputs.issue }} -Check spec -Strict"
   - id: present-spec
     type: shell
     run: "pwsh -NoProfile -File .specify/extensions/engineering-checks/scripts/wf-present.ps1 -Id {{ inputs.issue }} -What spec"
