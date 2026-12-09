@@ -116,6 +116,20 @@ Re-running Plans and Suites into an existing target plan adds the Test Cases mis
 
 Seeds a Shared Steps, a Shared Parameter and a Test Case that uses both. `config.json` migrates only the Test Case, and `assert.ps1` (default `-Expect Unresolved`, the shape the done-check proof runs) checks that both references keep their source ids and are reported (two warnings, two `reference-left-on-source` review rows, and the summary count). `config-all.json` then migrates all three, and `assert.ps1 -Expect Resolved` checks that the re-run points both references at the target copies. `run.ps1` does all of it in one go (seed, both runs, both assertions, then deletes the scratch projects) and exits 0 only when both pass. (#3256)
 
+### richhtml (#3273, #3427)
+
+A Description with entities, emoji, supplementary-plane letters, links, a work item mention and an embedded image.
+`seed.ps1` takes projects `Src`, `Tgt`, `TgtLinkOff` and `TgtImagesOff`, so the proof runs it in pool projects.
+
+- `config.json` (both embedded-HTML tools on) must exit 0; `assert.ps1` checks the Description arrives exactly, apart
+  from the intended rewrites, with the image a target attachment and the mention pointing at the target item.
+- `config-linkoff.json` (`TfsWorkItemEmbededLinkTool` off) into `TgtLinkOff`: the run warns that mention links will
+  not be fixed, logs no mention-link fixing, leaves the mention at the source and still fixes the image.
+- `config-imagesoff.json` (`TfsEmbededImagesTool` off) into `TgtImagesOff`: the run warns that images will not be
+  migrated, logs no image fixing, leaves the image at the source and still fixes the mention.
+- `config-overwrite.json` runs `TfsWorkItemOverwriteProcessor` over `TgtImagesOff` with the images tool on and the link
+  tool off: it warns only about mention links and turns the image into a target attachment.
+
 ## Collections outside Azure DevOps Services
 
 A scenario may point an endpoint at a collection that is not on `dev.azure.com` (an on-premises server, or an unreachable address to prove a failure path) when `-AllowedOrganisation` names it. The harness runs such a collection as named, without a pool lookup; pool labels apply only to Azure DevOps Services endpoints, and `E2EAzDo.psm1` still refuses any Azure DevOps org outside the test orgs (#3434).
