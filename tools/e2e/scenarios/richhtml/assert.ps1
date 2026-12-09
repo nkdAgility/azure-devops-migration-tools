@@ -87,4 +87,21 @@ foreach ($case in @(
         $r += New-E2EResult "$($case.File): mention still fixed" (-not $mentionAtSource) "mention to source item $($s.other) present: $mentionAtSource"
     }
 }
+
+# #3427: TfsWorkItemOverwriteProcessor over the images-off target, now with the images tool on and the link tool off.
+# The image left at the source must be fixed, and the run must warn only about mention links: a processor that read
+# the wrong tool's Enabled would leave the image at the source or warn about images.
+$ocfg = Join-Path ([IO.Path]::GetTempPath()) "amte2e-3427-overwrite-$TgtImagesOff.json"
+(Get-Content (Join-Path $PSScriptRoot "config-overwrite.json") -Raw).Replace("amte2e-3427-imagesoff-tgt", $TgtImagesOff).Replace("amte2e-3271b-html-src", $Src) | Set-Content $ocfg -Encoding utf8
+$odir = Join-Path ([IO.Path]::GetTempPath()) "amte2e-3427-overwrite-$([Guid]::NewGuid().ToString('N').Substring(0, 8))"
+$build = if ($BuildOutput) { @("-BuildOutput", $BuildOutput) } else { @() }
+$null = @(pwsh -NoProfile -File $harness -Config $ocfg -LogDirectory $odir -Item 3427 @build 2>&1)
+$ocode = $LASTEXITCODE
+$olog = (@(Get-ChildItem $odir -Recurse -File -Filter *.log | Get-Content) -join "`n")
+$r += New-E2EResult "config-overwrite.json: exit code 0" ($ocode -eq 0) "exit $ocode, logs $odir"
+$r += New-E2EResult "config-overwrite.json: warns that mention links will not be fixed" ($olog.Contains("Embedded mention links will not be fixed")) "log searched"
+$r += New-E2EResult "config-overwrite.json: no images warning, the images tool is on" (-not $olog.Contains("Embedded images will not be migrated")) "log searched"
+$owi = Find-E2ETargetItem -Project $TgtImagesOff -SourceId $s.item
+$oimg = if ($owi) { [regex]::Match($owi.fields.'System.Description', $attachment) } else { $null }
+$r += New-E2EResult "config-overwrite.json: image now a target attachment" ($oimg -and $oimg.Success -and $oimg.Groups[1].Value -eq 'target') "img: $(if ($oimg) { $oimg.Value })"
 exit (Write-E2EResults $r $OutFile)
