@@ -61,4 +61,7 @@ else {
 # Always left a draft: it is marked ready only through pr-ready.ps1, once the policies for In review pass (real-system
 # checks included). The draft is opened at the first push, so the work is visible from the start.
 "open-pr: PR $(gh pr view $head --json url --jq .url 2>$null) (draft)"
+# The local branch (agent/...) is not the PR's head (topic/...): a plain git push would make a stray branch of the local
+# name (#278). Later commits reach the PR by running this script again, which pushes HEAD to the topic branch.
+if ("$local" -and "$local" -ne $head) { "open-pr: this branch ($local) is not the PR head ($head); push later commits by running open-pr.ps1 again, never git push." }
 exit 0
