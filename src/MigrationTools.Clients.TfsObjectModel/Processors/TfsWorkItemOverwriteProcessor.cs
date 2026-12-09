@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using Microsoft.Extensions.DependencyInjection;
@@ -71,14 +71,10 @@ namespace MigrationTools.Processors
                         Log.LogInformation("...Exists");
                         TfsExtensions.ToWorkItem(targetFound).Open();
                         CommonTools.FieldMappingTool.ApplyFieldMappings(sourceWI, targetFound);
-                        if (EmbeddedHtmlToolSwitches.Runs(true, CommonTools.WorkItemEmbededLink.Enabled))
-                        {
-                            CommonTools.WorkItemEmbededLink.Enrich(this, null, targetFound);
-                        }
-                        if (EmbeddedHtmlToolSwitches.Runs(true, CommonTools.EmbededImages.Enabled))
-                        {
-                            CommonTools.EmbededImages.FixEmbededImages(this, targetFound);
-                        }
+                        EmbeddedHtmlToolSwitches.FixLinks(fixHtmlAttachmentLinks: true, CommonTools.WorkItemEmbededLink.Enabled,
+                            () => CommonTools.WorkItemEmbededLink.Enrich(this, null, targetFound));
+                        EmbeddedHtmlToolSwitches.FixImages(fixHtmlAttachmentLinks: true, CommonTools.EmbededImages.Enabled, markChecked: null,
+                            () => CommonTools.EmbededImages.FixEmbededImages(this, targetFound));
                         if (TfsExtensions.ToWorkItem(targetFound).IsDirty)
                         {
                             try

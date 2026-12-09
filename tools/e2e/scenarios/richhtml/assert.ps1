@@ -82,6 +82,7 @@ foreach ($case in @(
         $r += New-E2EResult "$($case.File): image still fixed" $imgAtTarget "img: $($vimg.Value)"
     }
     else {
+        $r += New-E2EResult "$($case.File): no embedded-image fixing logged, so no image was downloaded or uploaded" (-not $log.Contains("EmbededImagesRepairEnricher: Fixing HTML")) "log searched for 'EmbededImagesRepairEnricher: Fixing HTML'"
         $r += New-E2EResult "$($case.File): image still points at the source" ($vimg.Success -and $vimg.Groups[1].Value -eq 'source') "img: $($vimg.Value)"
         $r += New-E2EResult "$($case.File): mention still fixed" (-not $mentionAtSource) "mention to source item $($s.other) present: $mentionAtSource"
     }

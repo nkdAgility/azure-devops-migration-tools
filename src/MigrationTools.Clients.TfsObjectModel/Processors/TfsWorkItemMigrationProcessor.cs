@@ -872,19 +872,17 @@ namespace MigrationTools.Processors
 
         private void ProcessHTMLFieldAttachements(WorkItemData targetWorkItem)
         {
-            if (targetWorkItem != null && EmbeddedImagesRun)
-            {
-                _reviewLog.MarkChecked(WorkItemReviewCategory.EmbeddedImageNotMigrated);
-                CommonTools.EmbededImages.FixEmbededImages(this, targetWorkItem);
-            }
+            if (targetWorkItem == null) return;
+            EmbeddedHtmlToolSwitches.FixImages(Options.FixHtmlAttachmentLinks, CommonTools.EmbededImages.Enabled,
+                () => _reviewLog.MarkChecked(WorkItemReviewCategory.EmbeddedImageNotMigrated),
+                () => CommonTools.EmbededImages.FixEmbededImages(this, targetWorkItem));
         }
 
         private void ProcessWorkItemEmbeddedLinks(WorkItemData sourceWorkItem, WorkItemData targetWorkItem)
         {
-            if (sourceWorkItem != null && targetWorkItem != null && EmbeddedLinksRun)
-            {
-                CommonTools.WorkItemEmbededLink.Enrich(this, sourceWorkItem, targetWorkItem);
-            }
+            if (sourceWorkItem == null || targetWorkItem == null) return;
+            EmbeddedHtmlToolSwitches.FixLinks(Options.FixHtmlAttachmentLinks, CommonTools.WorkItemEmbededLink.Enabled,
+                () => CommonTools.WorkItemEmbededLink.Enrich(this, sourceWorkItem, targetWorkItem));
         }
 
         private async Task ProcessWorkItemAsync(WorkItemData sourceWorkItem, ProgressTimer progressTimer, int retryLimit = 5, int retries = 0)
@@ -2229,8 +2227,20 @@ namespace MigrationTools.Processors
     /// </summary>
     internal static class EmbeddedHtmlToolSwitches
     {
-        /// <summary>A tool runs only when its own Enabled is true and, where the processor has it, FixHtmlAttachmentLinks is true.</summary>
         internal static bool Runs(bool fixHtmlAttachmentLinks, bool toolEnabled) => fixHtmlAttachmentLinks && toolEnabled;
+
+        /// <summary>The review log may record embedded images as checked only when the images tool really ran.</summary>
+        internal static void FixImages(bool fixHtmlAttachmentLinks, bool toolEnabled, Action markChecked, Action fixImages)
+        {
+            if (!Runs(fixHtmlAttachmentLinks, toolEnabled)) return;
+            markChecked?.Invoke();
+            fixImages();
+        }
+
+        internal static void FixLinks(bool fixHtmlAttachmentLinks, bool toolEnabled, Action fixLinks)
+        {
+            if (Runs(fixHtmlAttachmentLinks, toolEnabled)) fixLinks();
+        }
 
         internal static IReadOnlyList<string> Warnings(bool imagesRun, bool linksRun, bool hasFixHtmlAttachmentLinks)
         {

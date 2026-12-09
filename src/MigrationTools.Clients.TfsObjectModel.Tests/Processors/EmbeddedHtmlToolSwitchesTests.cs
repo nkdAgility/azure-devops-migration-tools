@@ -24,6 +24,45 @@ namespace MigrationTools.Processors.Tests
             Assert.IsFalse(EmbeddedHtmlToolSwitches.Runs(fixHtmlAttachmentLinks: false, toolEnabled: true));
         }
 
+        [DataTestMethod, TestCategory("L0")]
+        [DataRow(true, true, true)]
+        [DataRow(true, false, false)]
+        [DataRow(false, true, false)]
+        public void FixImages_CallsToolAndMarksReviewLogOnlyWhenItRuns(bool fixHtmlAttachmentLinks, bool enabled, bool expected)
+        {
+            var marked = false; var fixedImages = false;
+
+            EmbeddedHtmlToolSwitches.FixImages(fixHtmlAttachmentLinks, enabled, () => marked = true, () => fixedImages = true);
+
+            Assert.AreEqual(expected, fixedImages, "images tool called");
+            Assert.AreEqual(expected, marked, "EmbeddedImageNotMigrated marked checked");
+        }
+
+        [DataTestMethod, TestCategory("L0")]
+        [DataRow(true, true)]
+        [DataRow(false, false)]
+        public void FixImages_WithoutReviewLog_AsTheOverwriteProcessorCallsIt(bool enabled, bool expected)
+        {
+            var fixedImages = false;
+
+            EmbeddedHtmlToolSwitches.FixImages(fixHtmlAttachmentLinks: true, enabled, markChecked: null, () => fixedImages = true);
+
+            Assert.AreEqual(expected, fixedImages);
+        }
+
+        [DataTestMethod, TestCategory("L0")]
+        [DataRow(true, true, true)]
+        [DataRow(true, false, false)]
+        [DataRow(false, true, false)]
+        public void FixLinks_CallsToolOnlyWhenItRuns(bool fixHtmlAttachmentLinks, bool enabled, bool expected)
+        {
+            var fixedLinks = false;
+
+            EmbeddedHtmlToolSwitches.FixLinks(fixHtmlAttachmentLinks, enabled, () => fixedLinks = true);
+
+            Assert.AreEqual(expected, fixedLinks);
+        }
+
         [TestMethod, TestCategory("L0")]
         public void Warnings_WhenBothToolsRun_IsEmpty()
         {
