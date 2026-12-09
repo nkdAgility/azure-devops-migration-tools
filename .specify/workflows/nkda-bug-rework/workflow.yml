@@ -44,6 +44,9 @@ steps:
         integration: "{{ inputs.integration }}"
         input:
           args: "slug=bug-{{ inputs.issue }} The spec the operator approved is the item's record (item.md in the item's folder under specs/); where it and the assessment differ, the record wins. {{ inputs.findings }} {{ steps.done-checks.output.data.failures | default('') }}"
+      - id: fix-changed
+        type: shell
+        run: "pwsh -NoProfile -File .specify/extensions/engineering-checks/scripts/wf-check.ps1 -Id {{ inputs.issue }} -Check changed -Strict"
       - id: done-checks
         type: shell
         output_format: json

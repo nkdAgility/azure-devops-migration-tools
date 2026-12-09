@@ -6,9 +6,10 @@
 #   -Check done     : local build and tests (done-checks.ps1) and docs reconciled (docs-check.ps1)
 #   -Check validate : the pull request is open with CI passing (pr-check.ps1)
 #   -Check building : the item is in Building and its record has Cause and Fix, so nkda-bug-rework may start (#240)
+#   -Check changed  : something outside specs/ and .specify/ differs from the base, so a fix step that changed nothing fails
 #   -Check spec     : the item record passes every check spec-agreed.ps1 and the move to Specified make, other than the
 #                     approval itself, so the operator is never shown a spec his approval cannot be recorded for
-param([Parameter(Mandatory)]$Id, [Parameter(Mandatory)][ValidateSet('repro', 'done', 'validate', 'building', 'spec')][string]$Check,
+param([Parameter(Mandatory)]$Id, [Parameter(Mandatory)][ValidateSet('repro', 'done', 'validate', 'building', 'spec', 'changed')][string]$Check,
     [switch]$Strict, [string]$Root = '.', [string]$Base = 'origin/main', [string]$SpecPath)
 $ErrorActionPreference = 'Stop'
 Import-Module (Join-Path $PSScriptRoot '..\workflow\Workflow.psm1') -Force
@@ -48,6 +49,14 @@ switch ($Check) {
         $state = "$((& (Get-BoardAdapter (Get-WorkflowConfig $Root) $Root).GetItem $Id).state)"
         if ($state -ne 'Building') { $failures.Add("#$Id is in $state, not Building: start it with nkda-bug, not a rework run") }
         foreach ($s in 'Cause', 'Fix') { if ($text -notmatch "(?m)^$($s):[ \t]*\S") { $failures.Add("the item record has no '$($s):' line") } }
+    }
+    'changed' {
+        Push-Location $Root
+        try {
+            $changed = @(@(git diff --name-only "$Base...HEAD" 2>$null) + @(git diff --name-only HEAD 2>$null) + @(git ls-files --others --exclude-standard 2>$null) |
+                Where-Object { $_ -and $_ -notmatch '^(specs/|\.specify/|\.[^/]+/worktrees/)' } | Sort-Object -Unique)
+            if (-not $changed.Count) { $failures.Add("no change: the fix step changed nothing outside specs/ and .specify/ (refused permission, or no edit made)") }
+        } finally { Pop-Location }
     }
     'spec' {
         if (-not $text) { $failures.Add("#$Id has no item record") }
