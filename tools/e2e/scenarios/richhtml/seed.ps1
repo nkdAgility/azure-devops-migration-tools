@@ -13,6 +13,9 @@ Import-Module (Join-Path $PSScriptRoot "..\..\E2ESeed.psm1") -Force
 
 Set-E2EOrg nkdagility-adomt-target
 $Tgt = (New-E2EProject -Name $Tgt -Process $Process).name
+# #3427: one more target for each variant config that turns an embedded-HTML tool off.
+$TgtLinkOff = (New-E2EProject -Name "amte2e-3427-linkoff-tgt" -Process $Process).name
+$TgtImagesOff = (New-E2EProject -Name "amte2e-3427-imagesoff-tgt" -Process $Process).name
 Set-E2EOrg nkdagility-adomt-source
 $Src = (New-E2EProject -Name $Src -Process $Process).name
 
@@ -39,5 +42,5 @@ $html = @(
 ) -join ""
 $item = New-Item3273 "in-scope rich description" $html
 
-Save-E2EState $PSScriptRoot @{ item = $item.id; other = $other.id; img = $img.url; sent = $html }
+Save-E2EState $PSScriptRoot @{ item = $item.id; other = $other.id; img = $img.url; sent = $html; Src = $Src; TgtLinkOff = $TgtLinkOff; TgtImagesOff = $TgtImagesOff }
 "seeded richhtml: item $($item.id) (Description sent $($html.Length) UTF-16 units, stored $($item.fields.'System.Description'.Length)) mention target $($other.id)"

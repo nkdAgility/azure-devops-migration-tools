@@ -1,7 +1,9 @@
 #Requires -Version 7.0
 # richhtml assertions: the target Description equals the source Description character for character, once the
 # rewrites the migration is meant to make are reversed (attachment url, mention id, organisation and project).
-param([string]$OutFile)
+# #3427: then migrates the same items with each embedded-HTML tool turned off (config-linkoff.json, config-imagesoff.json)
+# and checks the disabled tool did nothing, the other still ran, and the run warned. -BuildOutput runs another build.
+param([string]$OutFile, [string]$BuildOutput)
 $ErrorActionPreference = "Stop"
 $cfg = Get-Content (Join-Path $PSScriptRoot "config.json") -Raw | ConvertFrom-Json
 # Project names come from the scenario config, so the seed, the migration and the assertions always agree.
@@ -53,4 +55,39 @@ if (-not $same) {
     Set-Content (Join-Path $PSScriptRoot "target.local.html") $target -NoNewline
 }
 $r += New-E2EResult "Description arrives exactly (apart from the intended rewrites)" $same $evidence
+
+# #3427: each tool's own Enabled: false must stop it, and the run must say what stays pointing at the source.
+$harness = Join-Path $PSScriptRoot "..\..\Invoke-MigrationE2E.ps1"
+$srcLabel = $cfg.MigrationTools.Endpoints.Source.Project
+foreach ($case in @(
+        @{ File = "config-linkoff.json"; Label = "amte2e-3427-linkoff-tgt"; Tgt = $s.TgtLinkOff; Off = "links"; Warning = "Embedded mention links will not be fixed" },
+        @{ File = "config-imagesoff.json"; Label = "amte2e-3427-imagesoff-tgt"; Tgt = $s.TgtImagesOff; Off = "images"; Warning = "Embedded images will not be migrated" })) {
+    if (-not $case.Tgt) { $r += New-E2EResult "$($case.File): seeded target" $false "no target in state: reseed"; continue }
+    $vcfg = Join-Path ([IO.Path]::GetTempPath()) "amte2e-3427-$($case.Tgt).json"
+    $text = (Get-Content (Join-Path $PSScriptRoot $case.File) -Raw).Replace($case.Label, $case.Tgt)
+    if ($s.Src) { $text = $text.Replace($srcLabel, $s.Src) }
+    Set-Content $vcfg $text -Encoding utf8
+    $dir = Join-Path ([IO.Path]::GetTempPath()) "amte2e-3427-$($case.Off)-$([Guid]::NewGuid().ToString('N').Substring(0, 8))"
+    $build = if ($BuildOutput) { @("-BuildOutput", $BuildOutput) } else { @() }
+    $null = @(pwsh -NoProfile -File $harness -Config $vcfg -LogDirectory $dir -Item 3427 @build 2>&1)
+    $code = $LASTEXITCODE
+    $log = (@(Get-ChildItem $dir -Recurse -File -Filter *.log | Get-Content) -join "`n")
+    $r += New-E2EResult "$($case.File): exit code 0" ($code -eq 0) "exit $code, logs $dir"
+    $r += New-E2EResult "$($case.File): run starts with the warning" ($log.Contains($case.Warning)) $case.Warning
+    $vwi = Find-E2ETargetItem -Project $case.Tgt -SourceId $s.item
+    if (-not $vwi) { $r += New-E2EResult "$($case.File): item migrated" $false "not found in $($case.Tgt)"; continue }
+    $vt = $vwi.fields.'System.Description'
+    $vimg = [regex]::Match($vt, $attachment)
+    $imgAtTarget = $vimg.Success -and $vimg.Groups[1].Value -eq 'target'
+    $mentionAtSource = $vt.Contains("nkdagility-adomt-source/") -and $vt.Contains("_workitems/edit/$($s.other)/")
+    if ($case.Off -eq "links") {
+        $r += New-E2EResult "$($case.File): no mention-link fixing logged" (-not $log.Contains("Fixing embedded mention links")) "log searched for 'Fixing embedded mention links'"
+        $r += New-E2EResult "$($case.File): mention still points at the source" $mentionAtSource "mention to source item $($s.other)"
+        $r += New-E2EResult "$($case.File): image still fixed" $imgAtTarget "img: $($vimg.Value)"
+    }
+    else {
+        $r += New-E2EResult "$($case.File): image still points at the source" ($vimg.Success -and $vimg.Groups[1].Value -eq 'source') "img: $($vimg.Value)"
+        $r += New-E2EResult "$($case.File): mention still fixed" (-not $mentionAtSource) "mention to source item $($s.other) present: $mentionAtSource"
+    }
+}
 exit (Write-E2EResults $r $OutFile)

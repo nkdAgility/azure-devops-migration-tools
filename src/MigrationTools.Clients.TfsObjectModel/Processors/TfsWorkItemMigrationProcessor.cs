@@ -150,6 +150,11 @@ namespace MigrationTools.Processors
                 Log.LogWarning("WorkItemMigrationContext::InternalExecute: teamSettingsEnricher is disabled!");
             }
 
+            foreach (var warning in EmbeddedHtmlToolSwitches.Warnings(EmbeddedImagesRun, EmbeddedLinksRun, hasFixHtmlAttachmentLinks: true))
+            {
+                Log.LogWarning(warning);
+            }
+
             _itemsInError = new List<string>();
             contextLog.Information("Work items that need review are written as they are found to {ReviewLogPath}", _reviewLog.FilePath);
             _reviewLog.LoadEarlierRuns($"{Source.Options.Collection}{Source.Options.Project} -> {Target.Options.Collection}{Target.Options.Project}");
@@ -861,9 +866,13 @@ namespace MigrationTools.Processors
             fieldMappingTimer.Stop();
         }
 
+        private bool EmbeddedImagesRun => EmbeddedHtmlToolSwitches.Runs(Options.FixHtmlAttachmentLinks, CommonTools.EmbededImages.Enabled);
+
+        private bool EmbeddedLinksRun => EmbeddedHtmlToolSwitches.Runs(Options.FixHtmlAttachmentLinks, CommonTools.WorkItemEmbededLink.Enabled);
+
         private void ProcessHTMLFieldAttachements(WorkItemData targetWorkItem)
         {
-            if (targetWorkItem != null && Options.FixHtmlAttachmentLinks)
+            if (targetWorkItem != null && EmbeddedImagesRun)
             {
                 _reviewLog.MarkChecked(WorkItemReviewCategory.EmbeddedImageNotMigrated);
                 CommonTools.EmbededImages.FixEmbededImages(this, targetWorkItem);
@@ -872,7 +881,7 @@ namespace MigrationTools.Processors
 
         private void ProcessWorkItemEmbeddedLinks(WorkItemData sourceWorkItem, WorkItemData targetWorkItem)
         {
-            if (sourceWorkItem != null && targetWorkItem != null && Options.FixHtmlAttachmentLinks)
+            if (sourceWorkItem != null && targetWorkItem != null && EmbeddedLinksRun)
             {
                 CommonTools.WorkItemEmbededLink.Enrich(this, sourceWorkItem, targetWorkItem);
             }
@@ -2211,6 +2220,31 @@ namespace MigrationTools.Processors
         {
             if (string.Equals(sourceState, targetState, StringComparison.Ordinal)) return true;
             return string.Equals(mappedState(), targetState, StringComparison.Ordinal);
+        }
+    }
+
+    /// <summary>
+    /// Decides whether each embedded-HTML tool runs, and the warnings a work item processor logs at the start of a run for each embedded-HTML tool that will not run,
+    /// so the user knows what stays pointing at the source.
+    /// </summary>
+    internal static class EmbeddedHtmlToolSwitches
+    {
+        /// <summary>A tool runs only when its own Enabled is true and, where the processor has it, FixHtmlAttachmentLinks is true.</summary>
+        internal static bool Runs(bool fixHtmlAttachmentLinks, bool toolEnabled) => fixHtmlAttachmentLinks && toolEnabled;
+
+        internal static IReadOnlyList<string> Warnings(bool imagesRun, bool linksRun, bool hasFixHtmlAttachmentLinks)
+        {
+            var orOption = hasFixHtmlAttachmentLinks ? " (or FixHtmlAttachmentLinks is false)" : "";
+            var warnings = new List<string>();
+            if (!imagesRun)
+            {
+                warnings.Add($"Embedded images will not be migrated: TfsEmbededImagesTool is disabled{orOption}. Images in HTML fields will still point at the source.");
+            }
+            if (!linksRun)
+            {
+                warnings.Add($"Embedded mention links will not be fixed: TfsWorkItemEmbededLinkTool is disabled{orOption}. Mentions will still point at source work items and identities.");
+            }
+            return warnings;
         }
     }
 }

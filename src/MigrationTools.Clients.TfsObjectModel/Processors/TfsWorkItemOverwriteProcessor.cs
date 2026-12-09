@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using Microsoft.Extensions.DependencyInjection;
@@ -35,6 +35,10 @@ namespace MigrationTools.Processors
         protected override void InternalExecute()
         {
             Stopwatch stopwatch = Stopwatch.StartNew();
+            foreach (var warning in EmbeddedHtmlToolSwitches.Warnings(CommonTools.EmbededImages.Enabled, CommonTools.WorkItemEmbededLink.Enabled, hasFixHtmlAttachmentLinks: false))
+            {
+                Log.LogWarning(warning);
+            }
             //////////////////////////////////////////////////
             var wiqbFactory = Services.GetRequiredService<IWorkItemQueryBuilderFactory>();
             var wiqb = wiqbFactory.Create();
@@ -67,8 +71,14 @@ namespace MigrationTools.Processors
                         Log.LogInformation("...Exists");
                         TfsExtensions.ToWorkItem(targetFound).Open();
                         CommonTools.FieldMappingTool.ApplyFieldMappings(sourceWI, targetFound);
-                        CommonTools.WorkItemEmbededLink.Enrich(this, null, targetFound);
-                        CommonTools.EmbededImages.FixEmbededImages(this, targetFound);
+                        if (EmbeddedHtmlToolSwitches.Runs(true, CommonTools.WorkItemEmbededLink.Enabled))
+                        {
+                            CommonTools.WorkItemEmbededLink.Enrich(this, null, targetFound);
+                        }
+                        if (EmbeddedHtmlToolSwitches.Runs(true, CommonTools.EmbededImages.Enabled))
+                        {
+                            CommonTools.EmbededImages.FixEmbededImages(this, targetFound);
+                        }
                         if (TfsExtensions.ToWorkItem(targetFound).IsDirty)
                         {
                             try
