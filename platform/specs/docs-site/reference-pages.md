@@ -14,3 +14,12 @@ prose is written by hand and changes with the behaviour it describes.
   (#3326).
 
 The behaviour behind these pages is in `platform/specs/tfs-object-model/rerun.md`.
+
+## Embedded images and mention links
+
+- `reference/tools/tfsembededimagestool/index.md` and `reference/tools/tfsworkitemembededlinktool/index.md` each have a
+  "Turning It Off" section: the tool runs only when its own `Enabled` is true and, in `TfsWorkItemMigrationProcessor`,
+  `FixHtmlAttachmentLinks` is also true; when it is off it makes no REST call and the run starts with a warning naming
+  what stays pointing at the source (#3427).
+
+The behaviour behind these pages is in `platform/specs/tfs-object-model/work-item-fields.md`.
