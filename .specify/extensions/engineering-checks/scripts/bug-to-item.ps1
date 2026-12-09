@@ -43,10 +43,7 @@ function Lead([string]$Label, [string]$Body) {
 }
 & $rec -Section 'Cause' -Body (Lead 'Cause' (Sec 'Root Cause Hypothesis'))
 & $rec -Section 'Proposed fix' -Body (Lead 'Fix' (Sec 'Proposed Remediation'))
-$open = [regex]::Matches((Sec 'Open Questions') + "`n" + (Sec 'Reproduction'), '\[NEEDS CLARIFICATION:\s*([^\]]+)\]')
-if ($open.Count) {
-    $n = 0; $lines = foreach ($o in $open) { $n++; "- Q-$n $($o.Groups[1].Value.Trim()) (for the operator) open" }
-    & $rec -Section 'Questions' -Body ($lines -join "`n")
-}
+# The assessment's clarification markers are not questions for the operator: a question reaches him only when the
+# spec cannot be reconciled with what is needed, through the review in ask-operator. complete-spec closes them.
 "assessment moved to $rel and brought onto the item; commit the item's folder"
 exit 0

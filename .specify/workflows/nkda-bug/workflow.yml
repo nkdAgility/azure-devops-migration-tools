@@ -130,11 +130,14 @@ steps:
     max_iterations: 3
     condition: "{{ not steps.done-checks.output.data.ok }}"
     steps:
+      - id: fix-workspace
+        type: shell
+        run: "pwsh -NoProfile -File .specify/extensions/engineering-checks/scripts/bug-workspace.ps1 -Id {{ inputs.issue }} -For fix"
       - id: fix
         command: speckit.bug.fix
         integration: "{{ inputs.integration }}"
         input:
-          args: "slug=bug-{{ inputs.issue }} {{ steps.done-checks.output.data.failures | default('') }}"
+          args: "slug=bug-{{ inputs.issue }} The spec the operator approved is the item's record (item.md in the item's folder under specs/); where it and the assessment differ, the record wins. {{ steps.done-checks.output.data.failures | default('') }}"
       - id: done-checks
         type: shell
         output_format: json
@@ -143,11 +146,20 @@ steps:
   - id: done
     type: shell
     run: "pwsh -NoProfile -File .specify/extensions/engineering-checks/scripts/wf-check.ps1 -Id {{ inputs.issue }} -Check done -Strict"
+  - id: commit-fix
+    type: shell
+    run: "pwsh -NoProfile -File .specify/extensions/engineering-checks/scripts/commit-work.ps1 -Id {{ inputs.issue }} -What \"fix\""
+  - id: test-workspace
+    type: shell
+    run: "pwsh -NoProfile -File .specify/extensions/engineering-checks/scripts/bug-workspace.ps1 -Id {{ inputs.issue }} -For test"
   - id: test
     command: speckit.bug.test
     integration: "{{ inputs.integration }}"
     input:
       args: "slug=bug-{{ inputs.issue }}"
+  - id: commit-test
+    type: shell
+    run: "pwsh -NoProfile -File .specify/extensions/engineering-checks/scripts/commit-work.ps1 -Id {{ inputs.issue }} -What \"tests\""
   - id: blind-review
     type: prompt
     integration: "{{ inputs.integration }}"
@@ -160,7 +172,7 @@ steps:
     type: prompt
     integration: "{{ inputs.integration }}"
     timeout: 1800
-    prompt: "You are one step inside a workflow run, not the worker: do only this step, and never rename the chat or run next.ps1 or wait.ps1. Follow the instructions in .specify/extensions/common/commands/confidence.md exactly. Arguments: "
+    prompt: "You are one step inside a workflow run, not the worker: do only this step, and never rename the chat or run next.ps1 or wait.ps1. Follow the instructions in .specify/extensions/common/commands/confidence.md exactly. Arguments: gate=output"
   - id: output-done
     type: shell
     timeout: 3600
@@ -169,6 +181,11 @@ steps:
     type: shell
     timeout: 7200
     run: "pwsh -NoProfile -File .specify/extensions/engineering-checks/scripts/run-proof.ps1"
+  - id: completion-report
+    type: prompt
+    integration: "{{ inputs.integration }}"
+    timeout: 1800
+    prompt: "You are one step inside a workflow run, not the worker: do only this step, and never rename the chat or run next.ps1 or wait.ps1. Follow the instructions in .specify/extensions/common/commands/completion-report.md exactly. Arguments: #{{ inputs.issue }}"
   - id: open-pr
     type: shell
     run: "pwsh -NoProfile -File .specify/extensions/engineering-checks/scripts/open-pr.ps1"
