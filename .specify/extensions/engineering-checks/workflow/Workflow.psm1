@@ -173,6 +173,18 @@ function New-GitHubBoardAdapter {
             if ($list.Count -ge 5000) { throw 'more than 5000 open issues; the inventory would be incomplete' }
             $st = if ($list) { & $statusOf @($list | ForEach-Object { [int]$_.number }) } else { @{} }
             $items = @($list | ForEach-Object { & $toItem $_ $st[[int]$_.number] })
+            # Each item's parent, so the WIP count treats a parent and its items as one slot (an item of a parent
+            # counted on its own filled Building and stopped a WP moving in). A failed read leaves parents unset.
+            $par = @{}; $after = $null
+            do {
+                $cur = if ($after) { ", after:`"$after`"" } else { '' }
+                $raw = gh api graphql -f query="{repository(owner:`"$owner`",name:`"$name`"){issues(states:OPEN,first:100$cur){pageInfo{hasNextPage endCursor} nodes{number parent{number}}}}}" 2>$null
+                if ($LASTEXITCODE -ne 0 -or -not $raw) { break }
+                $pg = ($raw | ConvertFrom-Json).data.repository.issues
+                foreach ($n in @($pg.nodes)) { if ($n.parent) { $par[[int]$n.number] = [int]$n.parent.number } }
+                $after = if ($pg.pageInfo.hasNextPage) { $pg.pageInfo.endCursor } else { $null }
+            } while ($after)
+            foreach ($it in $items) { if ($par.ContainsKey([int]$it.id)) { $it.parent = $par[[int]$it.id] } }
             $cache.items = $items; $cache.at = Get-Date
             $items
         }.GetNewClosure()
@@ -1019,7 +1031,7 @@ function Set-StoredWorktree($Id, [string]$Path) { $s = Read-BoardState; $r = Get
 # ---------------------------------------------------------------- waits
 # An agent never waits silently: every wait is one record in board state (wait.ps1), read by staffing, the stop
 # hooks and the manager. A wait is cleared by the worker when it resumes, or here once its condition is gone.
-$script:WaitKinds = 'operator', 'ci', 'merge-queue', 'manager', 'slot', 'self'
+$script:WaitKinds = 'operator', 'ci', 'merge-queue', 'manager', 'slot', 'self', 'review'
 function Set-StoredWait($Id, [string]$On, [string]$What, [string]$State) {
     $s = Read-BoardState; $r = Get-ItemRecord $s $Id
     $r['wait'] = @{ on = $On; what = $What; state = $State; at = (Get-Date).ToUniversalTime().ToString('o') }; Write-BoardState $s
@@ -1084,7 +1096,7 @@ function Test-OperatorActed($Id, [string]$State) {
     $spec = if ($r['spec'] -and $r['spec'] -is [System.Collections.IDictionary] -and $r['spec']['approval']) { @("$($r['spec']['approval']['at'])") } else { @() }
     [bool](@($ap + $spec | Where-Object { $_ -and (-not $entered -or $_ -gt $entered) }).Count)
 }
-function Format-Wait($Wait) { $who = if ("$($Wait['on'])" -eq 'operator') { 'the operator' } elseif ("$($Wait['on'])" -eq 'self') { 'its own run' } else { "$($Wait['on'])" }; "waiting on ${who}: $($Wait['what'])" }
+function Format-Wait($Wait) { $who = if ("$($Wait['on'])" -eq 'operator') { 'the operator' } elseif ("$($Wait['on'])" -eq 'self') { 'its own run' } elseif ("$($Wait['on'])" -eq 'review') { 'a reviewer (Fable, blind review or a subagent)' } else { "$($Wait['on'])" }; "waiting on ${who}: $($Wait['what'])" }
 
 # ---------------------------------------------------------------- the worker's next step
 # The one next step for an item, read-only: kind 'step' (something to do now), 'wait' (a recorded wait stands) or

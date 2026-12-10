@@ -366,6 +366,11 @@
           "run": "pwsh -NoProfile -File .specify/extensions/engineering-checks/scripts/done-checks.ps1",
           "message": "the build or the tests do not pass"
         },
+      {
+        "type": "script",
+        "run": "pwsh -NoProfile -File .specify/extensions/engineering-checks/scripts/review-done.ps1",
+        "message": "the blind review (unedited, of the current commit, no open findings) or the completion report is missing"
+      },
         {
           "type": "e2eProof",
           "message": "no end-to-end proof for the head commit: run at least one relevant end-to-end scenario through the repo's e2eProof command"
