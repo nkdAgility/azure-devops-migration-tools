@@ -27,8 +27,15 @@ Each test org keeps a fixed set of projects named `amte2e-pool-NN`, on `amte2e-a
   any machine. It then clears the project and switches it to the process (`projectprocessmigration`), and returns it
   under its own name, `amte2e-pool-NN`. It never renames it (#3366): the migration tool's work item store can trail a
   rename by many minutes. `<name>` is recorded in the lease as its label; the seed uses the returned name, and asking
-  again for a label the run holds returns the same project, switched to the process asked for. `Resolve-E2EPoolName`
-  finds the pool project for a label in either test org. Free slots are taken oldest change first, so a slot another run has just renamed (an older harness, a give-back of a project from before #3366, or Initialize-E2EPool.ps1) is taken last; this orders the slots and adds no wait. If no project can be claimed, it fails and names every lease's
+  again for a label the run holds returns the same project, switched to the process asked for. Before it claims a slot,
+  a take frees every other run's Expired or Orphaned lease under the same label, in either test org (only the lease:
+  the slot is cleared by whichever take gets it next); a Held lease is never touched, so two runs of one scenario can
+  each hold the label (#3472). `Resolve-E2EPoolName` finds the pool project for a label in either test org. Given no
+  run, it takes this run's lease for the label, otherwise the label's only lease whatever its state (a seed run as its
+  own process), and otherwise refuses with "Label '<label>' is held twice", naming each holder's state, run and pid and
+  the remedy: set `AMTE2E_POOL_OWNER` to the seed's `<pid>:<run>`, or give the dead one back with
+  `Remove-E2EObjects.ps1 -Prefix <label>`. It never picks by liveness: a seed's lease reads Orphaned as soon as its
+  process exits (#3472). Free slots are taken oldest change first, so a slot another run has just renamed (an older harness, a give-back of a project from before #3366, or Initialize-E2EPool.ps1) is taken last; this orders the slots and adds no wait. If no project can be claimed, it fails and names every lease's
   holder and expiry; it never creates a project. A slot that fails part-way has its lease freed and the next slot is
   tried, at most three; if the lease cannot be freed, it is kept until it expires. A crashed run's project from before
   #3366, still under an old scenario name, is not taken: clean-up renames it back first. The switch is confirmed by the process and by the project offering
