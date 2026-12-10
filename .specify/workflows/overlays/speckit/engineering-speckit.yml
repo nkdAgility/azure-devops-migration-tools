@@ -79,6 +79,20 @@ edits:
       id: nkda-ready
       type: shell
       run: "pwsh -NoProfile -File .specify/extensions/engineering-checks/scripts/advance.ps1 -From Specified -Reason \"Agreed: spec agreed by the operator\""
+  # After tasks, before implement: spec, plan and tasks are checked against each other (stock analyze, read-only), and
+  # any finding blocks implement. insert_after stacks newest first, so the gate is listed before the analysis.
+  - insert_after: tasks
+    step:
+      id: nkda-analyze-clean
+      type: shell
+      run: "pwsh -NoProfile -File .specify/extensions/engineering-checks/scripts/open-findings.ps1 -File .specify/reviews/analyze.md"
+  - insert_after: tasks
+    step:
+      id: nkda-analyze
+      type: prompt
+      integration: "{{ inputs.integration }}"
+      timeout: 1800
+      prompt: "You are one step inside a workflow run, not the worker: do only this step, and never rename the chat or run next.ps1 or wait.ps1. Run /speckit.analyze on this feature's spec.md, plan.md and tasks.md. Fix every finding it reports in those three files (never code), then run it again, until it reports none or only findings that need the operator. Write .specify/reviews/analyze.md listing each remaining finding as a list item with its severity, ending with the line 'Open findings: N'."
   - insert_after: implement
     step:
       id: nkda-docs-check

@@ -71,7 +71,7 @@
     {
       "name": "Specified",
       "category": "In Progress",
-      "kind": "wait-martin",
+      "kind": "wait", "pullWhenReady": true,
       "wipLimit": null,
       "stuckAfterMinutes": null
     },

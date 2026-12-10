@@ -1796,6 +1796,11 @@ function Invoke-WorkflowManager {
         foreach ($cand in @(Get-PullOrder $Config @($all | Where-Object { $_.state -eq $w.name -and $_.tags -notcontains $blocked -and $handedIds -notcontains "$($_.id)" -and -not $grouped.ContainsKey("$($_.id)") }))) {
             # An Expedite item is pulled even into a full state; the others wait for a free slot.
             if ($free -le 0 -and -not (Test-IsExpedited $Config $cand)) { break }
+            # Pulled only once its move into the next state would pass (Specified -> Building needs the spec agreed):
+            # one that would not stays in the queue, and what it lacks is listed for the operator, not pulled.
+            if ($w['pullWhenReady']) { $pt = Test-Move -Config $Config -Item $cand -To $next.name -Adapter $Adapter -Root $Root -AllItems $all }
+            $lack = @(if ($w['pullWhenReady']) { $pt.failures | Where-Object { $_ -notmatch ' is full \(' } })
+            if ($lack.Count) { $report.attention += @{ kind = 'not-ready'; id = $cand.id; state = $w.name; detail = ($lack -join '; ') }; continue }
             # Which worker owns an item is kept in the board state only.
             $owner = Get-StoredWkr $cand.id
             if (-not $owner -and $cand.ContainsKey('parent') -and $cand.parent) { $owner = Get-StoredWkr $cand.parent }
@@ -1856,6 +1861,7 @@ function Format-AttentionList($Report) {
             'question'     { "- #$($a.id) has open question **$($a.question)**." }
             'hung'         { "- #$($a.id) is hung in $($a.state): $($a.detail)." }
             'expedite-unapproved' { "- #$($a.id) is tagged Expedite without the operator's recorded approval; it is pulled in the usual order." }
+            'not-ready'    { "- #$($a.id) waits in $($a.state) and is not pulled until: $($a.detail)." }
             'pull-refused' { "- #$($a.id) could not be pulled from $($a.state): $($a.detail)." }
             default        { "- #$($a.id): $($a.kind)" }
         }

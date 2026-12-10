@@ -46,7 +46,7 @@ try {
         if ($rec -and (Test-Path $rec)) {
             $fm = Get-FrontMatter ((Get-Content $rec -Raw) -replace "`r`n", "`n")
             if ($fm -and $fm.Contains('paths')) {
-                foreach ($p in @($fm['paths'] | ForEach-Object { "$_".Trim().TrimStart('/').Replace('\', '/') } | Where-Object { $_ -and $_ -notmatch '\.\.' })) { $allowed += "Edit($p)"; $allowed += "Write($p)" }
+                foreach ($p in @($fm['paths'] | ForEach-Object { "$_".Trim().TrimStart('/').Replace('\', '/') } | Where-Object { $_ -and $_ -notmatch '\.\.' })) { $allowed += "Edit($p)" }
             }
         }
     }
