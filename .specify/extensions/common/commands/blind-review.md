@@ -24,3 +24,5 @@ Write `.specify/reviews/blind-review.md` with one finding per line, each with:
 - **what**: one sentence.
 
 End with `Open findings: N`. If N is more than 0, say so plainly: the change is not done.
+
+When the report is written, run `review-done.ps1 -Record`. It records the report as written for the current commit; a report edited afterwards, or one of an older commit, fails the move to In review.

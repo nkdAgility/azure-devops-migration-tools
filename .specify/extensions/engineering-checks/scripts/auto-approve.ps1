@@ -53,7 +53,21 @@ $docsRoot = if ($cfg.ContainsKey('docsRoot') -and $cfg.docsRoot) { "$($cfg.docsR
 $sysFile = Join-Path $Root "$docsRoot/systems.md"
 if ($paths -and (Test-Path $sysFile)) {
     $systems = @([regex]::Matches((Get-Content $sysFile -Raw), '(?m)^\s*-\s*([^:]+):\s*(.+)$') | ForEach-Object { @{ name = $_.Groups[1].Value.Trim(); paths = @($_.Groups[2].Value -split '[,\s]+' | Where-Object { $_ } | ForEach-Object { $_.Trim('`').TrimEnd('/') }) } })
-    $hit = @(foreach ($p in $paths) { $s = $systems | Where-Object { $sp = $_.paths; @($sp | Where-Object { "$p".StartsWith($_) }).Count } | Select-Object -First 1; if ($s) { $s.name } else { "(none: $p)" } }) | Sort-Object -Unique
+    # The item's own folder (specs/) and its system's spec folder (<docsRoot>/<system>/) are not extra systems: the
+    # spec folder maps to the system it is named after, and any other path under the docs root counts for none.
+    $slug = { param($n) ("$n".ToLower() -replace '[^a-z0-9]+', '-').Trim('-') }
+    $paths = @(foreach ($p in $paths) {
+        $q = "$p".Trim().TrimStart('/').Replace('\', '/')
+        if ($q -match '^(specs|\.specify)/') { continue }
+        if ($q.StartsWith("$docsRoot/")) {
+            $first = ($q.Substring($docsRoot.Length + 1) -split '/')[0]
+            $own = $systems | Where-Object { (& $slug $_.name) -eq (& $slug $first) } | Select-Object -First 1
+            if ($own) { if ($own.paths) { $own.paths[0] } }
+            continue
+        }
+        $q
+    })
+    $hit = @(foreach ($p in $paths) { $s =$systems | Where-Object { $sp = $_.paths; @($sp | Where-Object { "$p".StartsWith($_) }).Count } | Select-Object -First 1; if ($s) { $s.name } else { "(none: $p)" } }) | Sort-Object -Unique
     if (@($hit).Count -ne 1 -or "$($hit[0])" -like '(none*') { $problems.Add("paths are not within one system ($($hit -join ', '))") }
 }
 # 5. Fable agrees
