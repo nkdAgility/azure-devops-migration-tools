@@ -68,7 +68,19 @@ switch ($Check) {
         $specText = if ($SpecPath -and (Test-Path $SpecPath)) { Get-Content $SpecPath -Raw } else { $text }
         $assume = Get-AssumptionProblem $specText -AllowNotValidated
         if ($assume) { $failures.Add("Assumptions: $assume; list each assumption with 'Validated: <how>' or 'Not validated: <why>', or write None") }
-        if (-not (Get-Section $text 'End-to-end scenarios')) { $failures.Add("no 'End-to-end scenarios' section") }
+        $e2e = Get-Section $text 'End-to-end scenarios'
+        if (-not $e2e) { $failures.Add("no 'End-to-end scenarios' section") }
+        else {
+            # Every repo path the scenarios name (in backticks, with a /) must fall under the item's paths:, or the
+            # run's agent steps are refused the edits the scenarios need.
+            $fm = Get-FrontMatter ("$text" -replace "`r`n", "`n")
+            $globs = @(if ($fm -and $fm.Contains('paths')) { $fm['paths'] | ForEach-Object { "$_".Trim().TrimStart('/').Replace('\', '/') } | Where-Object { $_ } })
+            $named = @([regex]::Matches("$e2e", '`([A-Za-z0-9_.\-]+/[^`\s]*)`') | ForEach-Object { $_.Groups[1].Value.TrimStart('/') } | Where-Object { $_ -notmatch '^(specs|\.specify)/' } | Select-Object -Unique)
+            if ($globs.Count) {
+                $out = @($named | Where-Object { $n = $_; -not @($globs | Where-Object { $g = $_ -replace '/\*\*$', ''; $n -like $_ -or $n -eq $g -or $n.StartsWith("$g/") }).Count })
+                if ($out.Count) { $failures.Add("End-to-end scenarios name paths outside the item's paths: $($out -join ', '); add them to paths: in the item record") }
+            }
+        }
         # The move after the approval (Specified>Building) needs every question closed, so none may be open when he approves.
         $openQ = @(Get-OpenQuestions $text @{ id = $Id })
         if ($openQ.Count) { $failures.Add("open questions: $(($openQ | ForEach-Object { $_.id }) -join ', '); each is answered by the operator and reconciled into the spec before it is presented") }
@@ -79,6 +91,15 @@ switch ($Check) {
         }
     }
 }
-[ordered]@{ ok = ($failures.Count -eq 0); failures = ($failures -join "`n"); permanentNames = @($names) } | ConvertTo-Json -Compress -Depth 3
+# The failures are passed to the next agent step as command-line args, and Windows refuses a command line past 32K
+# characters (the engine reports that as "CLI not found"). Long failures go to a file; the output points at it.
+$ftext = $failures -join "`n"
+if ($ftext.Length -gt 4000) {
+    $ff = Join-Path $Root ".specify/reviews/check-$Check-failures.md"
+    New-Item -ItemType Directory -Force (Split-Path $ff) | Out-Null
+    Set-Content $ff $ftext -Encoding utf8
+    $ftext = $ftext.Substring(0, 3000) + "`n... (truncated; the full failures are in .specify/reviews/check-$Check-failures.md: read it)"
+}
+[ordered]@{ ok = ($failures.Count -eq 0); failures = $ftext; permanentNames = @($names) } | ConvertTo-Json -Compress -Depth 3
 if ($Strict -and $failures.Count) { exit 1 }
 exit 0
