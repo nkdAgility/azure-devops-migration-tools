@@ -77,6 +77,8 @@ When the operator describes new work in chat, file it as a GitHub issue of the r
 
 A brief, an issue and a Refining record describe the problem only: what happens, where, and the evidence for it. They name no solution, design or fix.
 
+- A worker's brief never adds a merge rule of its own: the worker merges its own pull request with `merge.ps1`, as `wkr.md` says. Never write "merging needs the operator" in a brief.
+
 ## Feedback from other agents
 
 Feedback from another agent becomes a backlog item when it arrives. The session that receives it files it on its repo's board, in Proposed, in the agent's words, before replying or acting on it. Nothing is kept only in a chat or a session. What is left is read from the backlog: when asked what remains, the answer is the board's open items.

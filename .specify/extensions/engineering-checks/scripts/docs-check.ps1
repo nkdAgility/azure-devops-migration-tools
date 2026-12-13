@@ -2,9 +2,12 @@
 # updated to describe what this item added (named on the item under "## Docs updated", with a phrase the doc must
 # contain), or is marked unchanged with a reason that was in the spec the operator approved ("Docs unchanged: <system>:
 # <reason>"); and no discrepancy is left open. The item's folder is removed later, before the PR is marked ready.
-param([string]$Base = 'main')
+param([string]$Base = 'origin/main')
 $ErrorActionPreference = 'Stop'
-$id = (Get-Content .specify/items/current.json -Raw | ConvertFrom-Json).number
+# origin/main, not a worktree's possibly stale local main; a repo with no remote falls back to main.
+git rev-parse -q --verify "$Base^{commit}" *> $null
+if ($LASTEXITCODE -ne 0 -and $Base -eq 'origin/main') { $Base = 'main' }
+$id =(Get-Content .specify/items/current.json -Raw | ConvertFrom-Json).number
 Import-Module (Join-Path $PSScriptRoot '..\workflow\Workflow.psm1') -Force
 $wkr = Get-ItemRecordPath '.' $id
 $wkrText = if (Test-Path $wkr) { Get-Content $wkr -Raw } else { '' }

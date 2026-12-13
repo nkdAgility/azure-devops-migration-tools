@@ -1,7 +1,7 @@
 # Records why an item waits, so no agent waits silently: one line in board state that staffing, the stop hooks and
 # the manager read. A wait clears itself once its condition is gone (the item moves on, the operator's approval is
 # recorded, the state frees a slot, CI finishes, the other item closes); the worker clears it when it resumes.
-#   pwsh .specify/extensions/engineering-checks/scripts/wait.ps1 -Id <n> -On <operator|ci|merge-queue|manager|slot|self|item #m> -What "<one line>"
+#   pwsh .specify/extensions/engineering-checks/scripts/wait.ps1 -Id <n> -On <operator|ci|merge-queue|manager|slot|self|review|item #m> -What "<one line>"
 #   pwsh .specify/extensions/engineering-checks/scripts/wait.ps1 -Id <n> -Clear
 # -On self: the worker's own background run (a workflow run, a long test run, a subagent review); it clears when the item
 # moves on or the worker clears it on resuming (#200).
@@ -21,7 +21,7 @@ if ($Clear) {
     exit 0
 }
 if (-not $On -or -not "$What".Trim()) { Write-Error 'say who the item waits on and what for: wait.ps1 -Id <n> -On <who> -What "<one line>"'; exit 1 }
-if ($On -notin 'operator', 'ci', 'merge-queue', 'manager', 'slot', 'self' -and $On -notmatch '^item\s*#?\d+$') { Write-Error "-On is one of operator, ci, merge-queue, manager, slot, self, or 'item #<n>'; '$On' is none of them"; exit 1 }
+if ($On -notin 'operator', 'ci', 'merge-queue', 'manager', 'slot', 'self', 'review' -and $On -notmatch '^item\s*#?\d+$') { Write-Error "-On is one of operator, ci, merge-queue, manager, slot, self, review, or 'item #<n>'; '$On' is none of them"; exit 1 }
 $cfg = Get-WorkflowConfig -Root $Root
 # When the board cannot be read (a rate limit), the wait is recorded against the state last recorded for the item, and
 # says so, rather than failing or naming a state it did not read (#252).
