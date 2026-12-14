@@ -166,9 +166,9 @@ namespace MigrationTools.Processors
                 // Inform the user that he maybe has to be patient now
                 contextLog.Information("Querying items to be migrated: {SourceQuery} ...", Options.WIQLQuery);
                 var sourceWorkItems = Source.WorkItems.GetWorkItems(Options.WIQLQuery);
+                sourceWorkItems = SelectWorkItemsById(sourceWorkItems, Options.WorkItemIDs, out var notFound);
                 if (Options.WorkItemIDs != null && Options.WorkItemIDs.Count > 0)
                 {
-                    sourceWorkItems = SelectWorkItemsById(sourceWorkItems, Options.WorkItemIDs, out var notFound);
                     foreach (var id in notFound)
                     {
                         Log.LogWarning("WorkItemIDs lists {WorkItemId}, but the WIQLQuery did not return it, so it is not migrated.", id);
@@ -650,6 +650,11 @@ namespace MigrationTools.Processors
 
         internal static List<WorkItemData> SelectWorkItemsById(List<WorkItemData> workItems, IList<int> workItemIds, out List<int> notFound)
         {
+            if (workItemIds == null || workItemIds.Count == 0)
+            {
+                notFound = new List<int>();
+                return workItems;
+            }
             var wanted = new HashSet<string>(workItemIds.Select(id => id.ToString()));
             var selected = workItems.Where(w => wanted.Contains(w.Id)).ToList();
             var returned = new HashSet<string>(selected.Select(w => w.Id));

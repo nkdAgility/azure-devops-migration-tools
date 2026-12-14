@@ -34,6 +34,24 @@ namespace MigrationTools.Processors.Tests
         }
 
         [TestMethod, TestCategory("L0")]
+        public void SelectWorkItemsById_NullIds_KeepsWholeQueryResult()
+        {
+            var selected = TfsWorkItemMigrationProcessor.SelectWorkItemsById(QueryResult(), null, out var notFound);
+
+            CollectionAssert.AreEqual(new[] { "10", "11", "12" }, selected.Select(w => w.Id).ToArray());
+            Assert.AreEqual(0, notFound.Count);
+        }
+
+        [TestMethod, TestCategory("L0")]
+        public void SelectWorkItemsById_EmptyIds_KeepsWholeQueryResult()
+        {
+            var selected = TfsWorkItemMigrationProcessor.SelectWorkItemsById(QueryResult(), new List<int>(), out var notFound);
+
+            CollectionAssert.AreEqual(new[] { "10", "11", "12" }, selected.Select(w => w.Id).ToArray());
+            Assert.AreEqual(0, notFound.Count);
+        }
+
+        [TestMethod, TestCategory("L0")]
         public void SelectWorkItemsById_NoneFound_ReturnsEmpty()
         {
             var selected = TfsWorkItemMigrationProcessor.SelectWorkItemsById(QueryResult(), new List<int> { 1, 2 }, out var notFound);
