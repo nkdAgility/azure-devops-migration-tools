@@ -20,7 +20,7 @@ function Invoke-Run([string]$Name, [string]$Target, [int[]]$Ids) {
     $j.MigrationTools.Processors[0].WorkItemIDs = @($Ids)
     $cfg = Join-Path ([IO.Path]::GetTempPath()) "amte2e-3388-$Target-$Name.json"
     $j | ConvertTo-Json -Depth 20 | Set-Content $cfg -Encoding utf8
-    $dir = Join-Path ([IO.Path]::GetTempPath()) "amte2e-3388-$Target-$Name"
+    $dir = Join-Path ([IO.Path]::GetTempPath()) "amte2e-3388-$Target-$Name-$([Guid]::NewGuid().ToString('N').Substring(0, 8))"
     $build = if ($BuildOutput) { @("-BuildOutput", $BuildOutput) } else { @() }
     $out = @(pwsh -NoProfile -File $harness -Config $cfg -LogDirectory $dir -Item 3388 @build 2>&1 | ForEach-Object { "$_" })
     $code = $LASTEXITCODE
