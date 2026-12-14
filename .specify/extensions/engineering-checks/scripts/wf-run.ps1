@@ -21,6 +21,7 @@ $allowed = @(
     'PowerShell(.specify/scripts/powershell/setup-tasks.ps1)'
     'PowerShell(.specify/extensions/engineering-checks/scripts/retro-transcript.ps1 *)'
     'PowerShell(.specify/extensions/engineering-checks/scripts/retro-transcript.ps1)'
+    'PowerShell(*.specify/extensions/engineering-checks/scripts/docs-check.ps1*)'
     'Read'
     'Glob'
     'Grep'

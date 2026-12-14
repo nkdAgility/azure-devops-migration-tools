@@ -39,6 +39,11 @@ if (-not $touchesProduct) {
 
 # A plain local build and fast test: no record, no gate. The end-to-end scenarios the spec names run in
 # the merge queue, on the combined result (the operator, 2026-12-03); a worker may still run one by hand while developing.
+# "clearEnv": name patterns (e.g. "MigrationTools__*") removed from the environment first, so variables a worker or run
+# step set for its own work never reach the build or the tests.
+foreach ($pat in @($cfg.clearEnv | Where-Object { $_ })) {
+    Get-ChildItem env: | Where-Object { $_.Name -like $pat } | ForEach-Object { Remove-Item "env:$($_.Name)"; "== cleared $($_.Name)" }
+}
 foreach ($k in 'build','test') {
     if (-not $cfg.$k) { Write-Error "done-checks.json has no '$k' command."; exit 1 }
     "== ${k}: $($cfg.$k)"

@@ -31,7 +31,7 @@ Treat your brief as a claim, never as the truth. Set aside any solution it names
 
 Run `next.ps1` at the start of every turn. It prints the one next step for your item's state and its recorded wait. Do that step.
 
-Run the item's workflows yourself, with Spec Kit v1.4.8, with empty input piped in so a gate pauses instead of aborting (`'' | uvx --from git+https://github.com/github/spec-kit.git@v1.4.8 specify workflow run <workflow> --input ...`), the item reference first in the request (`#<id> ...`):
+Run the item's workflows yourself, with Spec Kit v1.5.0, with empty input piped in so a gate pauses instead of aborting (`'' | uvx --from git+https://github.com/github/spec-kit.git@v1.5.0 specify workflow run <workflow> --input ...`), the item reference first in the request (`#<id> ...`):
 
 Never run `specify extension update`, `add` or `remove`: nkda-speckit's sync installs the extensions.
 
