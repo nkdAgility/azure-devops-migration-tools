@@ -39,6 +39,30 @@ namespace MigrationTools.Processors.Tests
             Assert.IsTrue(validator.Validate(null, x).Failed);
         }
 
+        [TestMethod(DisplayName = "TfsWorkItemMigrationProcessorTests_OptionsValidator_NonPositiveWorkItemId"), TestCategory("L0")]
+        public void OptionsValidator_NonPositiveWorkItemId()
+        {
+            var validator = new TfsWorkItemMigrationProcessorOptionsValidator();
+            var x = new TfsWorkItemMigrationProcessorOptions();
+            x.WIQLQuery = "SELECT [System.Id] FROM WorkItems WHERE [System.TeamProject] = @TeamProject";
+            x.SourceName = "source";
+            x.TargetName = "target";
+            x.WorkItemIDs = new System.Collections.Generic.List<int> { 5, 0 };
+            Assert.IsTrue(validator.Validate(null, x).Failed);
+        }
+
+        [TestMethod(DisplayName = "TfsWorkItemMigrationProcessorTests_OptionsValidator_EmptyWorkItemIds"), TestCategory("L0")]
+        public void OptionsValidator_EmptyWorkItemIds()
+        {
+            var validator = new TfsWorkItemMigrationProcessorOptionsValidator();
+            var x = new TfsWorkItemMigrationProcessorOptions();
+            x.WIQLQuery = "SELECT [System.Id] FROM WorkItems WHERE [System.TeamProject] = @TeamProject";
+            x.SourceName = "source";
+            x.TargetName = "target";
+            x.WorkItemIDs = new System.Collections.Generic.List<int>();
+            Assert.IsTrue(validator.Validate(null, x).Succeeded);
+        }
+
         [TestMethod(DisplayName = "TfsWorkItemMigrationProcessorTests_StopOnFirstError_DefaultsToFalse"), TestCategory("L0")]
         public void StopOnFirstError_DefaultsToFalse()
         {

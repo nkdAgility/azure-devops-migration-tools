@@ -82,7 +82,9 @@ namespace MigrationTools.Processors
         public bool GenerateMigrationHyperlink { get; set; } = true;
 
         /// <summary>
-        /// A list of work items to import
+        /// The IDs of the work items to migrate. When set, only the work items that are both listed here and returned by `WIQLQuery`
+        /// are migrated: the query still limits the project and work item types. Each listed ID the query does not return is logged
+        /// as a warning, and the run stops if none of them is returned. When empty or not set, every work item the query returns is migrated.
         /// </summary>
         /// <default>[]</default>
         [JsonProperty(NullValueHandling = NullValueHandling.Ignore)]

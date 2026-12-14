@@ -166,6 +166,10 @@ Limit to specific work items (for testing purposes)
 "WIQLQuery": "SELECT [System.Id] FROM WorkItems WHERE [System.Id] in (123,456,789) AND [System.TeamProject] = @TeamProject AND [System.AreaPath] UNDER 'project\Team 1\' AND [System.WorkItemType] NOT IN ('Test Suite', 'Test Plan','Shared Steps','Shared Parameter','Feedback Request') ORDER BY [System.ChangedDate] desc"
 ```
 
+### Migrating a chosen set with WorkItemIDs
+
+When `WorkItemIDs` is not empty, only the listed work items migrate. It narrows the `WIQLQuery` result and does not replace it: an ID the query does not return (another project, an excluded type, or one that does not exist) is not migrated, and the run logs a warning naming each such ID. If none of the listed IDs is returned, the run stops with an error instead of migrating nothing. Every ID must be greater than zero. A null or empty list migrates the whole query result.
+
 ## NodeBasePath Configuration
 
 Moved to the TfsNodeStructure

@@ -166,6 +166,19 @@ namespace MigrationTools.Processors
                 // Inform the user that he maybe has to be patient now
                 contextLog.Information("Querying items to be migrated: {SourceQuery} ...", Options.WIQLQuery);
                 var sourceWorkItems = Source.WorkItems.GetWorkItems(Options.WIQLQuery);
+                sourceWorkItems = SelectWorkItemsById(sourceWorkItems, Options.WorkItemIDs, out var notFound);
+                if (Options.WorkItemIDs != null && Options.WorkItemIDs.Count > 0)
+                {
+                    foreach (var id in notFound)
+                    {
+                        Log.LogWarning("WorkItemIDs lists {WorkItemId}, but the WIQLQuery did not return it, so it is not migrated.", id);
+                    }
+                    if (sourceWorkItems.Count == 0)
+                    {
+                        throw new MigrationRunStoppedException("None of the work items listed in WorkItemIDs was returned by the WIQLQuery, so there is nothing to migrate.");
+                    }
+                    contextLog.Information("WorkItemIDs narrows the query result to {SelectedCount} work items.", sourceWorkItems.Count);
+                }
                 contextLog.Information("Replay all revisions of {sourceWorkItemsCount} work items?",
                     sourceWorkItems.Count);
 
@@ -634,6 +647,20 @@ namespace MigrationTools.Processors
         }
 
         private static readonly string[] SharedItemTypes = { "Shared Steps", "Shared Parameter" };
+
+        internal static List<WorkItemData> SelectWorkItemsById(List<WorkItemData> workItems, IList<int> workItemIds, out List<int> notFound)
+        {
+            if (workItemIds == null || workItemIds.Count == 0)
+            {
+                notFound = new List<int>();
+                return workItems;
+            }
+            var wanted = new HashSet<string>(workItemIds.Select(id => id.ToString()));
+            var selected = workItems.Where(w => wanted.Contains(w.Id)).ToList();
+            var returned = new HashSet<string>(selected.Select(w => w.Id));
+            notFound = workItemIds.Distinct().Where(id => !returned.Contains(id.ToString())).ToList();
+            return selected;
+        }
 
         // Test Case steps reference Shared Steps and Shared Parameters by id, and those references are only remapped
         // when the target item already exists, so migrate them first; otherwise keep the query's order.

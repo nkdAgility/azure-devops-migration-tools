@@ -42,6 +42,10 @@ namespace MigrationTools.Processors
             {
                 errors.Add($"The MaxGracefulFailures on {name} must be zero (no limit) or greater.");
             }
+            if (options.WorkItemIDs != null && options.WorkItemIDs.Any(id => id <= 0))
+            {
+                errors.Add($"The WorkItemIDs on {name} must all be greater than zero.");
+            }
             if (errors.Count > 0)
             {
                 Log.Debug("TfsWorkItemMigrationProcessorOptionsValidator::Validate::Fail");
