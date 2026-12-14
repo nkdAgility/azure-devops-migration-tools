@@ -10,4 +10,4 @@ disableAliases: true
 
 params:
   features:
-    configWizard: false # off until the wizard works (#3261)
+    configWizard: true # the wizard builds itself from the configuration schema

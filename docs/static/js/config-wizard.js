@@ -1,1356 +1,783 @@
 /**
  * Azure DevOps Migration Tools Configuration Wizard
- * Interactive configuration builder for migration tools using JSON Schema
+ *
+ * Builds itself only from the configuration schema (configuration.schema.json): every type name,
+ * property name, description, default and allowed value it shows or writes is the schema's own.
+ * If the schema cannot be loaded, it says so rather than showing other data.
  */
 
+const escapeHtml = (value) =>
+  String(value ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+
+const typesOf = (node) => (Array.isArray(node?.type) ? node.type : node?.type ? [node.type] : []);
+const mainType = (node) => typesOf(node).find((t) => t !== "null") || (node?.properties ? "object" : "string");
+const isNullable = (node) => typesOf(node).includes("null");
+
+// The schema-driven presets. Each names a schema endpoint type and processor type; a preset whose
+// types are not in the schema is not offered.
+const PRESETS = [
+  {
+    key: "workitems",
+    name: "Work Items",
+    icon: "fas fa-tasks",
+    description: "Migrate work items, with their history, attachments and links, from one project to another.",
+    endpointType: "TfsTeamProjectEndpoint",
+    processorType: "TfsWorkItemMigrationProcessor",
+  },
+  {
+    key: "pipelines",
+    name: "Pipelines",
+    icon: "fas fa-code-branch",
+    description: "Migrate build and release pipelines, task groups, variable groups and service connections.",
+    endpointType: "AzureDevOpsEndpoint",
+    processorType: "AzureDevOpsPipelineProcessor",
+  },
+];
+
 class ConfigurationWizard {
-  constructor() {
+  constructor(schemaURL) {
+    this.schemaURL = schemaURL;
+    this.steps = ["Migration Type", "Endpoints", "Processors", "Field Mapping", "Advanced", "Review"];
     this.currentStep = 1;
-    this.totalSteps = 6;
-    this.configuration = {
-      $schema: "https://devopsmigration.io/schema/configuration.schema.json",
-      Serilog: {
-        MinimumLevel: "Information",
-      },
-      MigrationTools: {
-        Version: "16.0",
-        Endpoints: {},
-        Processors: [],
-        CommonTools: {},
-      },
-    };
-    this.selectedMigrationType = null;
-    this.selectedProcessors = [];
-    this.savedAdvancedOptions = null;
     this.schema = null;
-    this.availableProcessors = [];
-    this.availableEndpoints = [];
+    this.schemaText = "";
+    this.endpointTypes = [];
+    this.processorTypes = [];
+    this.state = {
+      migrationType: null,
+      endpoints: [], // { name, type, values }
+      processors: [], // { type, values }
+      settings: {}, // values for Serilog.MinimumLevel, MigrationTools.Version, MigrationTools.UserAgentLabel
+    };
+    this.errors = [];
+    window.wizard = this;
     this.init();
   }
 
+  get app() {
+    return document.getElementById("config-wizard-app");
+  }
+
   async init() {
-    this.render();
-    this.attachEventListeners();
-    await this.loadSchema();
-    this.loadStep1();
-  }
-
-  async loadSchema() {
     try {
-      // Load the JSON schema
-      const schemaURL = window.migrationToolsData?.schemaURL || "/schema/configuration.schema.json";
-      console.log("Loading schema from:", schemaURL);
-
-      const response = await fetch(schemaURL);
-      if (!response.ok) {
-        throw new Error(`Failed to fetch schema: ${response.status} ${response.statusText}`);
-      }
-
-      this.schema = await response.json();
-      console.log("Schema loaded successfully, structure:", {
-        hasProperties: !!this.schema.properties,
-        hasMigrationTools: !!this.schema.properties?.MigrationTools,
-        hasProcessors: !!this.schema.properties?.MigrationTools?.properties?.processors,
-        hasEndpoints: !!this.schema.properties?.MigrationTools?.properties?.endpoints,
-      });
-
-      // Extract processors and endpoints from schema
-      this.extractAvailableOptions();
-
-      console.log("Schema extraction completed:", {
-        processors: this.availableProcessors.length,
-        endpoints: this.availableEndpoints.length,
-      });
+      const response = await fetch(this.schemaURL);
+      if (!response.ok) throw new Error(`${response.status} ${response.statusText}`);
+      this.schemaText = await response.text();
+      this.schema = JSON.parse(this.schemaText);
+      this.readSchema();
     } catch (error) {
-      console.error("Failed to load schema:", error);
-      // Fallback to legacy data if schema loading fails
-      console.log("Falling back to legacy data");
-      this.extractLegacyData();
-    }
-  }
-
-  extractAvailableOptions() {
-    if (!this.schema?.properties?.MigrationTools?.properties) {
-      console.warn("Schema structure not as expected");
+      console.error("Configuration wizard: the schema could not be loaded", error);
+      this.app.innerHTML = `
+        <div class="alert alert-danger">
+          <i class="fas fa-exclamation-triangle me-2"></i>
+          <strong>The configuration wizard could not load the configuration schema</strong>
+          (<code>${escapeHtml(this.schemaURL)}</code>: ${escapeHtml(error.message)}).
+          The wizard builds itself from the schema, so it cannot run without it. Reload the page to try again.
+        </div>`;
       return;
     }
+    this.app.addEventListener("input", (e) => this.onFieldChange(e));
+    this.app.addEventListener("change", (e) => this.onFieldChange(e));
+    this.app.addEventListener("click", (e) => this.onClick(e));
+    this.render();
+  }
 
-    // Extract processors from schema
-    const processorsSchema = this.schema.properties.MigrationTools.properties.processors;
-    if (processorsSchema?.prefixItems?.anyOf) {
-      this.availableProcessors = processorsSchema.prefixItems.anyOf.map((processor) => ({
-        name: processor.title,
-        description: processor.description || "No description available",
-        properties: processor.properties || {},
-        schema: processor,
-      }));
+  // ---------------------------------------------------------------- schema
+
+  readSchema() {
+    const migrationTools = this.schema?.properties?.MigrationTools?.properties;
+    if (!migrationTools) throw new Error("the schema has no MigrationTools section");
+    this.migrationToolsSchema = migrationTools;
+    this.endpointTypes = migrationTools.Endpoints?.additionalProperties?.anyOf || [];
+    this.processorTypes = migrationTools.Processors?.items?.anyOf || [];
+    if (this.endpointTypes.length === 0 || this.processorTypes.length === 0) {
+      throw new Error("the schema lists no endpoint or processor types");
     }
+  }
 
-    // Extract endpoints from schema
-    const endpointsSchema = this.schema.properties.MigrationTools.properties.endpoints;
-    if (endpointsSchema?.properties) {
-      this.availableEndpoints = Object.entries(endpointsSchema.properties).map(([key, endpoint]) => ({
-        name: endpoint.title,
-        key: key,
-        description: endpoint.description || "No description available",
-        properties: endpoint.properties || {},
-        schema: endpoint,
-      }));
-    }
+  endpointSchema(type) {
+    return this.endpointTypes.find((e) => e.title === type);
+  }
 
-    console.log("Schema extraction results:", {
-      processors: this.availableProcessors.length,
-      processorNames: this.availableProcessors.map((p) => p.name),
-      endpoints: this.availableEndpoints.length,
-      endpointNames: this.availableEndpoints.map((e) => e.name),
+  processorSchema(type) {
+    return this.processorTypes.find((p) => p.title === type);
+  }
+
+  // The property that names the type (EndpointType, ProcessorType): a single-value enum equal to the title.
+  discriminator(typeSchema) {
+    return Object.entries(typeSchema?.properties || {}).find(([, p]) => Array.isArray(p.enum) && p.enum.length === 1 && p.enum[0] === typeSchema.title)?.[0];
+  }
+
+  // A property that names an endpoint (SourceName, TargetName): the schema describes it as an `IEndpoint`.
+  isEndpointReference(propSchema) {
+    return /IEndpoint/.test(propSchema?.description || "") && mainType(propSchema) === "string";
+  }
+
+  // The allowed values of a property: its enum, or the names in a case-insensitive enum pattern,
+  // written with the casing the schema itself uses for them.
+  allowedValues(propSchema) {
+    if (Array.isArray(propSchema?.enum)) return propSchema.enum;
+    const match = /\(\?:(.*)\)/.exec(propSchema?.pattern || "");
+    if (!match) return null;
+    const names = match[1]
+      .split("|")
+      .filter((alt) => alt.startsWith("["))
+      .map((alt) => alt.replace(/\[(.)(.)\]/g, "$2"));
+    if (names.length === 0) return null;
+    return names.map((lower) => {
+      const found = this.schemaText.match(new RegExp(`\\b${lower}\\b`, "gi")) || [];
+      return found.find((w) => w !== w.toLowerCase() && w !== w.toUpperCase()) || found.find((w) => w !== w.toLowerCase()) || lower;
     });
   }
 
-  extractLegacyData() {
-    console.log("Using legacy data fallback");
+  // ---------------------------------------------------------------- forms
 
-    // Fallback to existing Hugo data structure
-    if (window.migrationToolsData?.processors) {
-      this.availableProcessors = Object.entries(window.migrationToolsData.processors).map(([key, processor]) => ({
-        name: key,
-        description: processor.description || "No description available",
-        properties: processor.options || {},
-        schema: processor,
-      }));
-      console.log("Legacy processors loaded:", this.availableProcessors.length);
-    }
-
-    if (window.migrationToolsData?.endpoints) {
-      this.availableEndpoints = Object.entries(window.migrationToolsData.endpoints).map(([key, endpoint]) => ({
-        name: key,
-        key: key,
-        description: endpoint.description || "No description available",
-        properties: endpoint.options || {},
-        schema: endpoint,
-      }));
-      console.log("Legacy endpoints loaded:", this.availableEndpoints.length);
-    }
-
-    // If we still don't have processors, create some fallback ones
-    if (this.availableProcessors.length === 0) {
-      console.warn("No processors found in legacy data, creating fallback processors");
-      this.availableProcessors = [
-        {
-          name: "TfsWorkItemMigrationProcessor",
-          description: "Migrates work items from source to target with their history, attachments, and links.",
-          properties: { enabled: { type: "boolean" } },
-          schema: {},
-        },
-        {
-          name: "AzureDevOpsPipelineProcessor",
-          description: "Migrates Azure DevOps pipelines including build and release definitions.",
-          properties: { enabled: { type: "boolean" } },
-          schema: {},
-        },
-        {
-          name: "TfsTeamSettingsProcessor",
-          description: "Migrates team settings including areas and iterations.",
-          properties: { enabled: { type: "boolean" } },
-          schema: {},
-        },
-      ];
-    }
-
-    // If we still don't have endpoints, create some fallback ones
-    if (this.availableEndpoints.length === 0) {
-      console.warn("No endpoints found in legacy data, creating fallback endpoints");
-      this.availableEndpoints = [
-        {
-          name: "TfsTeamProjectEndpoint",
-          key: "tfsTeamProjectEndpoint",
-          description: "Connects to TFS or Azure DevOps for work item and team project operations.",
-          properties: {
-            Collection: { type: "string" },
-            Project: { type: "string" },
-            AccessToken: { type: "string" },
-          },
-          schema: {},
-        },
-        {
-          name: "AzureDevOpsEndpoint",
-          key: "azureDevOpsEndpoint",
-          description: "Connects to Azure DevOps for pipeline and REST API operations.",
-          properties: {
-            Organization: { type: "string" },
-            Project: { type: "string" },
-            AccessToken: { type: "string" },
-          },
-          schema: {},
-        },
-      ];
-    }
-
-    console.log("Final fallback data:", {
-      processors: this.availableProcessors.length,
-      endpoints: this.availableEndpoints.length,
-    });
+  // Renders the fields of an object schema. `path` is where the values live in this.state, as a dotted path.
+  renderFields(objectSchema, values, path, { skip = [], endpointNames = null } = {}) {
+    const props = Object.entries(objectSchema?.properties || {}).filter(([name]) => !skip.includes(name));
+    const required = objectSchema?.required || [];
+    const main = props.filter(([name]) => required.includes(name));
+    const more = props.filter(([name]) => !required.includes(name));
+    const render = ([name, prop]) => this.renderField(name, prop, values?.[name], `${path}.${name}`, required.includes(name), endpointNames);
+    return `
+      ${main.map(render).join("")}
+      ${
+        more.length
+          ? `<details class="wizard-more-options mt-2">
+               <summary>More options (${more.length})</summary>
+               ${more.map(render).join("")}
+             </details>`
+          : ""
+      }`;
   }
+
+  renderField(name, prop, value, path, required, endpointNames) {
+    const type = mainType(prop);
+    const id = `f-${path.replace(/[^A-Za-z0-9]/g, "-")}`;
+    const label = `<label class="wizard-form-label" for="${id}">${escapeHtml(name)}${required ? ' <span class="text-danger">*</span>' : ""}</label>`;
+    const help = prop.description ? `<div class="wizard-form-help">${escapeHtml(prop.description)}</div>` : "";
+    const current = value !== undefined ? value : prop.default;
+    const allowed = this.allowedValues(prop);
+
+    if (type === "object" && prop.properties) {
+      return `
+        <fieldset class="config-subsection wizard-form-group">
+          <legend class="wizard-form-label">${escapeHtml(name)}${required ? ' <span class="text-danger">*</span>' : ""}</legend>
+          ${help}
+          ${this.renderFields({ properties: prop.properties, required: prop.required }, value || {}, path)}
+        </fieldset>`;
+    }
+    if (type === "boolean") {
+      return `
+        <div class="form-check wizard-form-group">
+          <input class="form-check-input" type="checkbox" id="${id}" data-path="${path}" data-kind="boolean" ${current ? "checked" : ""}>
+          <label class="form-check-label" for="${id}">${escapeHtml(name)}</label>
+          ${help}
+        </div>`;
+    }
+    if (endpointNames && this.isEndpointReference(prop)) {
+      return `
+        <div class="wizard-form-group">
+          ${label}
+          <select class="form-select" id="${id}" data-path="${path}" data-kind="string">
+            <option value="">(none)</option>
+            ${endpointNames.map((n) => `<option value="${escapeHtml(n)}" ${n === current ? "selected" : ""}>${escapeHtml(n)}</option>`).join("")}
+          </select>
+          ${help}
+        </div>`;
+    }
+    if (allowed) {
+      return `
+        <div class="wizard-form-group">
+          ${label}
+          <select class="form-select" id="${id}" data-path="${path}" data-kind="string">
+            <option value="">${required ? "(choose)" : "(not set)"}</option>
+            ${allowed.map((v) => `<option value="${escapeHtml(v)}" ${String(current ?? "").toLowerCase() === String(v).toLowerCase() ? "selected" : ""}>${escapeHtml(v)}</option>`).join("")}
+          </select>
+          ${help}
+        </div>`;
+    }
+    if (type === "integer" || type === "number") {
+      return `
+        <div class="wizard-form-group">
+          ${label}
+          <input type="number" class="form-control" id="${id}" data-path="${path}" data-kind="${type}" value="${escapeHtml(current ?? "")}">
+          ${help}
+        </div>`;
+    }
+    if (type === "array" || type === "object") {
+      const text = value !== undefined ? (typeof value === "string" ? value : JSON.stringify(value, null, 2)) : "";
+      const example = prop.default !== undefined ? JSON.stringify(prop.default) : type === "array" ? "[]" : "{}";
+      return `
+        <div class="wizard-form-group">
+          ${label}
+          <textarea class="form-control font-monospace" rows="3" id="${id}" data-path="${path}" data-kind="json" placeholder="${escapeHtml(example)}">${escapeHtml(text)}</textarea>
+          <div class="wizard-form-help">JSON ${type}. ${escapeHtml(prop.description || "")}</div>
+        </div>`;
+    }
+    const multiline = /query|wiql/i.test(name);
+    const secret = /token|password|secret/i.test(name);
+    return `
+      <div class="wizard-form-group">
+        ${label}
+        ${
+          multiline
+            ? `<textarea class="form-control" rows="3" id="${id}" data-path="${path}" data-kind="string">${escapeHtml(current ?? "")}</textarea>`
+            : `<input type="${secret ? "password" : "text"}" class="form-control" id="${id}" data-path="${path}" data-kind="string" value="${escapeHtml(current ?? "")}" autocomplete="off">`
+        }
+        ${help}
+      </div>`;
+  }
+
+  onFieldChange(e) {
+    const el = e.target;
+    const path = el.dataset?.path;
+    if (!path) return;
+    let value;
+    switch (el.dataset.kind) {
+      case "boolean":
+        value = el.checked;
+        break;
+      case "integer":
+      case "number":
+        value = el.value === "" ? undefined : Number(el.value);
+        break;
+      case "json":
+        value = el.value.trim() === "" ? undefined : el.value; // parsed when the configuration is built
+        break;
+      default:
+        value = el.value === "" ? undefined : el.value;
+    }
+    this.setPath(path, value);
+    if (el.dataset.rerender) this.renderStep();
+  }
+
+  setPath(path, value) {
+    const parts = path.split(".");
+    let target = this.state;
+    for (let i = 0; i < parts.length - 1; i++) {
+      const key = parts[i];
+      if (target[key] === undefined || target[key] === null) target[key] = {};
+      target = target[key];
+    }
+    target[parts[parts.length - 1]] = value;
+  }
+
+  // ---------------------------------------------------------------- layout
 
   render() {
-    const app = document.getElementById("config-wizard-app");
-    app.innerHTML = `
+    const percent = Math.round((this.currentStep / this.steps.length) * 100);
+    this.app.innerHTML = `
       <div class="config-wizard">
-        <!-- Progress bar -->
         <div class="wizard-progress">
-          <div class="progress">
-            <div class="progress-bar bg-primary" role="progressbar" style="width: ${(this.currentStep / this.totalSteps) * 100}%"></div>
-          </div>
+          <div class="progress"><div class="progress-bar bg-primary" role="progressbar" style="width: ${percent}%"></div></div>
           <div class="d-flex justify-content-between mt-2">
-            <small class="text-muted">Step ${this.currentStep} of ${this.totalSteps}</small>
-            <small class="text-muted">${Math.round((this.currentStep / this.totalSteps) * 100)}% Complete</small>
+            <small class="text-muted">Step ${this.currentStep} of ${this.steps.length}</small>
+            <small class="text-muted">${percent}% Complete</small>
           </div>
         </div>
-
-        <!-- Step indicators -->
         <ol class="wizard-steps">
-          ${this.renderStepIndicators()}
+          ${this.steps
+            .map((title, i) => {
+              const n = i + 1;
+              const cls = n < this.currentStep ? "completed" : n === this.currentStep ? "active" : "";
+              return `<li class="wizard-step ${cls}"><span class="wizard-step-circle">${n < this.currentStep ? '<i class="fas fa-check"></i>' : n}</span><span class="wizard-step-label">${title}</span></li>`;
+            })
+            .join("")}
         </ol>
-
-        <!-- Wizard content -->
         <div class="wizard-content">
-          <div id="wizard-step-content">
-            <!-- Dynamic content will be loaded here -->
-          </div>
-          
-          <!-- Navigation -->
+          <div id="wizard-errors"></div>
+          <div id="wizard-step-content"></div>
           <div class="wizard-navigation">
-            <button type="button" class="btn btn-outline-secondary wizard-nav-button" id="prevBtn" ${this.currentStep === 1 ? "disabled" : ""}>
+            <button type="button" class="btn btn-outline-secondary wizard-nav-button" data-action="prev" ${this.currentStep === 1 ? "disabled" : ""}>
               <i class="fas fa-arrow-left me-2"></i>Previous
             </button>
-            <div class="text-center">
-              <small class="text-muted">Step ${this.currentStep} of ${this.totalSteps}</small>
-            </div>
-            <button type="button" class="btn btn-primary wizard-nav-button" id="nextBtn">
-              ${this.currentStep === this.totalSteps ? "Finish" : "Next"} <i class="fas fa-arrow-right ms-2"></i>
-            </button>
+            <div class="text-center"><small class="text-muted">Step ${this.currentStep} of ${this.steps.length}</small></div>
+            ${
+              this.currentStep < this.steps.length
+                ? `<button type="button" class="btn btn-primary wizard-nav-button" data-action="next">Next <i class="fas fa-arrow-right ms-2"></i></button>`
+                : `<button type="button" class="btn btn-primary wizard-nav-button" data-action="download"><i class="fas fa-download me-2"></i>Download</button>`
+            }
           </div>
         </div>
-      </div>
-    `;
+      </div>`;
+    this.renderStep();
   }
 
-  renderStepIndicators() {
-    const steps = ["Migration Type", "Endpoints", "Processors", "Field Mapping", "Advanced", "Review"];
+  renderStep() {
+    const content = document.getElementById("wizard-step-content");
+    const loaders = [null, this.step1, this.step2, this.step3, this.step4, this.step5, this.step6];
+    content.innerHTML = loaders[this.currentStep].call(this);
+    this.showErrors();
+  }
 
-    return steps
-      .map((title, index) => {
-        const stepNumber = index + 1;
-        let stepClass = "";
+  showErrors() {
+    const box = document.getElementById("wizard-errors");
+    if (!box) return;
+    box.innerHTML = this.errors.length
+      ? `<div class="alert alert-danger"><i class="fas fa-exclamation-triangle me-2"></i><strong>Fix these to continue:</strong><ul class="mb-0">${this.errors.map((e) => `<li>${escapeHtml(e)}</li>`).join("")}</ul></div>`
+      : "";
+  }
 
-        if (stepNumber < this.currentStep) {
-          stepClass = "completed";
-        } else if (stepNumber === this.currentStep) {
-          stepClass = "active";
-        }
+  onClick(e) {
+    const el = e.target.closest("[data-action]");
+    if (!el) return;
+    const { action, index, value } = el.dataset;
+    switch (action) {
+      case "next":
+        this.errors = this.validateStep(this.currentStep);
+        if (this.errors.length) return this.showErrors();
+        this.currentStep++;
+        return this.render();
+      case "prev":
+        this.errors = [];
+        this.currentStep--;
+        return this.render();
+      case "choose-type":
+        return this.chooseMigrationType(value);
+      case "add-endpoint":
+        return this.addNamedEndpoint();
+      case "remove-endpoint":
+        this.state.endpoints.splice(Number(index), 1);
+        return this.renderStep();
+      case "add-processor":
+        return this.addProcessor();
+      case "remove-processor":
+        this.state.processors.splice(Number(index), 1);
+        return this.renderStep();
+      case "copy":
+        return navigator.clipboard.writeText(document.getElementById("configPreview").textContent).then(() => (el.textContent = "Copied"));
+      case "download":
+        return this.download();
+    }
+  }
 
+  // ---------------------------------------------------------------- step 1: migration type
+
+  availablePresets() {
+    return PRESETS.filter((p) => this.endpointSchema(p.endpointType) && this.processorSchema(p.processorType));
+  }
+
+  preset() {
+    return this.availablePresets().find((p) => p.key === this.state.migrationType) || null;
+  }
+
+  step1() {
+    const options = [
+      ...this.availablePresets().map((p) => ({
+        ...p,
+        badge: '<span class="badge bg-info ms-2">Pre-configured</span>',
+        detail: `<strong>Endpoints:</strong> ${p.endpointType} &nbsp;|&nbsp; <strong>Processor:</strong> ${p.processorType}`,
+      })),
+      {
+        key: "custom",
+        name: "Custom",
+        icon: "fas fa-cogs",
+        description: "Name your own endpoints and add any processors, for migrations that need more than one processor or endpoint.",
+        badge: '<span class="badge bg-success ms-2">Flexible</span>',
+        detail: `Choose from ${this.endpointTypes.length} endpoint types and ${this.processorTypes.length} processors.`,
+      },
+    ];
+    return `
+      <h2 class="text-primary mb-4">Choose Your Migration Type</h2>
+      <p class="lead mb-4">This decides which endpoints and processors the wizard sets up.</p>
+      <div class="config-section">
+        ${options
+          .map(
+            (o) => `
+          <div class="config-option mb-3 ${this.state.migrationType === o.key ? "selected" : ""}" data-action="choose-type" data-value="${o.key}" role="button" tabindex="0">
+            <div class="d-flex align-items-start">
+              <div class="me-3"><i class="${o.icon} text-primary" style="font-size: 2rem;"></i></div>
+              <div class="flex-grow-1">
+                <div class="config-option-title mb-2">${o.name}${o.badge}</div>
+                <div class="config-option-description mb-2">${o.description}</div>
+                <small class="text-muted">${o.detail}</small>
+              </div>
+            </div>
+          </div>`,
+          )
+          .join("")}
+      </div>`;
+  }
+
+  chooseMigrationType(key) {
+    if (this.state.migrationType !== key) {
+      this.state.migrationType = key;
+      this.state.endpoints = [];
+      this.state.processors = [];
+      const preset = this.preset();
+      if (preset) {
+        const processor = this.processorSchema(preset.processorType);
+        const sourceName = processor.properties?.SourceName?.default || "Source";
+        const targetName = processor.properties?.TargetName?.default || "Target";
+        this.state.endpoints = [
+          { name: sourceName, type: preset.endpointType, values: {} },
+          { name: targetName, type: preset.endpointType, values: {} },
+        ];
+        this.state.processors = [{ type: preset.processorType, values: { Enabled: true } }];
+      }
+    }
+    this.errors = [];
+    this.renderStep();
+  }
+
+  // ---------------------------------------------------------------- step 2: endpoints
+
+  step2() {
+    const preset = this.preset();
+    if (preset) {
+      return `
+        <h2 class="text-primary mb-4">Configure ${preset.endpointType}</h2>
+        <p class="lead mb-4">Set up the connections to your source and target projects.</p>
+        <div class="alert alert-info mb-4"><i class="fas fa-lock me-2"></i>${escapeHtml(this.endpointSchema(preset.endpointType).description || "")}</div>
+        <div class="row">
+          ${this.state.endpoints
+            .map(
+              (ep, i) => `
+            <div class="col-lg-6">
+              <div class="config-section">
+                <h3><i class="fas ${i === 0 ? "fa-upload text-success" : "fa-download text-info"} me-2"></i>${escapeHtml(ep.name)}</h3>
+                ${this.renderConstrainedEndpointForm(i)}
+              </div>
+            </div>`,
+            )
+            .join("")}
+        </div>
+        ${this.securityNote()}`;
+    }
+    return `
+      <h2 class="text-primary mb-4">Configure Named Endpoints</h2>
+      <p class="lead mb-4">Add the endpoints your processors read from and write to. Processors refer to them by name.</p>
+      <div class="config-section">
+        <div class="row g-2 align-items-end mb-3">
+          <div class="col-md-4">
+            <label class="wizard-form-label" for="newEndpointName">Name</label>
+            <input type="text" class="form-control" id="newEndpointName" placeholder="${this.state.endpoints.length === 0 ? "Source" : this.state.endpoints.length === 1 ? "Target" : "Name"}">
+          </div>
+          <div class="col-md-5">
+            <label class="wizard-form-label" for="newEndpointType">Endpoint type</label>
+            <select class="form-select" id="newEndpointType">
+              ${this.endpointTypes.map((e) => `<option value="${escapeHtml(e.title)}">${escapeHtml(e.title)}</option>`).join("")}
+            </select>
+          </div>
+          <div class="col-md-3">
+            <button type="button" class="btn btn-primary w-100" data-action="add-endpoint"><i class="fas fa-plus me-2"></i>Add Endpoint</button>
+          </div>
+        </div>
+        <div id="namedEndpointsContainer">${this.renderExistingNamedEndpoints()}</div>
+      </div>
+      ${this.securityNote()}`;
+  }
+
+  securityNote() {
+    return `
+      <div class="alert alert-warning mt-4">
+        <i class="fas fa-shield-alt me-2"></i>
+        <strong>Security note:</strong> everything you type stays in your browser and goes only into the file you download.
+        Prefer <code>EntraId</code> authentication, which keeps no secret in the file.
+      </div>`;
+  }
+
+  // The form for one endpoint of a pre-configured type: the type is fixed, its fields come from the schema.
+  renderConstrainedEndpointForm(index) {
+    const ep = this.state.endpoints[index];
+    const schema = this.endpointSchema(ep.type);
+    return `
+      <div class="alert alert-secondary"><strong>EndpointType:</strong> ${escapeHtml(ep.type)} (locked)</div>
+      ${this.renderFields(schema, ep.values, `endpoints.${index}.values`, { skip: [this.discriminator(schema), "Name"] })}`;
+  }
+
+  addNamedEndpoint() {
+    const nameInput = document.getElementById("newEndpointName");
+    const name = (nameInput.value || nameInput.placeholder).trim();
+    const type = document.getElementById("newEndpointType").value;
+    this.errors = [];
+    if (!name || name === "Name") this.errors.push("Give the endpoint a name.");
+    else if (this.state.endpoints.some((e) => e.name.toLowerCase() === name.toLowerCase())) this.errors.push(`There is already an endpoint named ${name}.`);
+    if (!this.endpointSchema(type)) this.errors.push(`${type} is not an endpoint type in the schema.`);
+    if (!this.errors.length) this.state.endpoints.push({ name, type, values: {} });
+    this.renderStep();
+  }
+
+  renderExistingNamedEndpoints() {
+    if (this.state.endpoints.length === 0) {
+      return '<div class="alert alert-info">No endpoints yet. Name one, choose its type and click "Add Endpoint".</div>';
+    }
+    return this.state.endpoints
+      .map((ep, i) => {
+        const schema = this.endpointSchema(ep.type);
         return `
-        <li class="wizard-step ${stepClass}">
-          <span class="wizard-step-circle">
-            ${stepNumber < this.currentStep ? '<i class="fas fa-check"></i>' : stepNumber}
-          </span>
-          <span class="wizard-step-label">${title}</span>
-        </li>
-      `;
+        <div class="config-subsection mb-3">
+          <div class="d-flex justify-content-between align-items-center mb-2">
+            <h4 class="mb-0">${escapeHtml(ep.name)} <small class="text-muted">${escapeHtml(ep.type)}</small></h4>
+            <button type="button" class="btn btn-sm btn-outline-danger" data-action="remove-endpoint" data-index="${i}"><i class="fas fa-trash me-1"></i>Remove</button>
+          </div>
+          <div class="wizard-form-help mb-2">${escapeHtml(schema?.description || "")}</div>
+          ${this.renderFields(schema, ep.values, `endpoints.${i}.values`, { skip: [this.discriminator(schema), "Name"] })}
+        </div>`;
       })
       .join("");
   }
 
-  attachEventListeners() {
-    document.addEventListener("click", (e) => {
-      if (e.target.id === "nextBtn") {
-        this.nextStep();
-      } else if (e.target.id === "prevBtn") {
-        this.prevStep();
-      }
-    });
-  }
+  // ---------------------------------------------------------------- step 3: processors
 
-  nextStep() {
-    if (this.validateCurrentStep()) {
-      // Save current step data before moving to next step
-      this.saveCurrentStepData();
-
-      if (this.currentStep < this.totalSteps) {
-        this.currentStep++;
-        this.render();
-        this.loadCurrentStep();
-      } else {
-        this.finishWizard();
-      }
+  step3() {
+    const preset = this.preset();
+    if (preset) {
+      return `
+        <h2 class="text-primary mb-4">Configure ${preset.processorType}</h2>
+        <p class="lead mb-4">The processor is set by the migration type; set its options below.</p>
+        <div class="config-section processor-config-form">${this.renderProcessorConfigForm(0)}</div>`;
     }
-  }
-
-  prevStep() {
-    if (this.currentStep > 1) {
-      // Save current step data before moving to previous step
-      this.saveCurrentStepData();
-
-      this.currentStep--;
-      this.render();
-      this.loadCurrentStep();
-    }
-  }
-
-  loadCurrentStep() {
-    switch (this.currentStep) {
-      case 1:
-        this.loadStep1();
-        break;
-      case 2:
-        this.loadStep2();
-        break;
-      case 3:
-        this.loadStep3();
-        break;
-      case 4:
-        this.loadStep4();
-        break;
-      case 5:
-        this.loadStep5();
-        break;
-      case 6:
-        this.loadStep6();
-        break;
-    }
-  }
-
-  saveCurrentStepData() {
-    switch (this.currentStep) {
-      case 5:
-        // Save advanced configuration options
-        this.savedAdvancedOptions = {
-          logLevel: document.getElementById("logLevel")?.value || "Information",
-          batchSize: document.getElementById("batchSize")?.value || "100",
-          pauseAfterEach: document.getElementById("pauseAfterEach")?.checked || false,
-          maxFailures: document.getElementById("maxFailures")?.value || "0",
-          skipInvalidPaths: document.getElementById("skipInvalidPaths")?.checked || true,
-          generateComment: document.getElementById("generateComment")?.checked || true,
-        };
-        break;
-    }
-  }
-
-  loadStep1() {
-    const content = document.getElementById("wizard-step-content");
-
-    // Create migration type options based on the three primary migration types
-    const migrationTypes = this.getMigrationTypes();
-    console.log("Step 1 - Migration types generated:", migrationTypes);
-
-    if (migrationTypes.length === 0) {
-      content.innerHTML = `
-        <h2 class="text-primary mb-4">Choose Your Migration Type</h2>
-        <div class="alert alert-warning">
-          <i class="fas fa-exclamation-triangle me-2"></i>
-          <strong>No migration types available.</strong> 
-          This might be due to a schema loading issue. Please check the browser console for details.
-        </div>
-        <div class="alert alert-info">
-          <strong>Debug Info:</strong>
-          <ul>
-            <li>Available Processors: ${this.availableProcessors.length}</li>
-            <li>Available Endpoints: ${this.availableEndpoints.length}</li>
-            <li>Schema Loaded: ${this.schema ? "Yes" : "No"}</li>
-          </ul>
-        </div>
-      `;
-      return;
-    }
-
-    content.innerHTML = `
-      <h2 class="text-primary mb-4">Choose Your Migration Type</h2>
-      <p class="lead mb-4">Select the type of migration you want to perform. This determines which endpoints and processors will be configured.</p>
-      
-      <div class="config-section">
-        <div class="row">
-          ${migrationTypes
-            .map(
-              (type) => `
-            <div class="col-12 mb-4">
-              <div class="config-option ${type.locked ? "config-option-constrained" : "config-option-flexible"}" data-migration-type="${type.key}">
-                <div class="d-flex align-items-start">
-                  <div class="me-3">
-                    <i class="${type.icon} text-primary" style="font-size: 2rem;"></i>
-                  </div>
-                  <div class="flex-grow-1">
-                    <div class="config-option-title mb-2">
-                      ${type.name}
-                      ${type.locked ? '<span class="badge bg-info ms-2">Pre-configured</span>' : '<span class="badge bg-success ms-2">Flexible</span>'}
-                    </div>
-                    <div class="config-option-description mb-3">
-                      ${type.description}
-                    </div>
-                    <div class="row">
-                      <div class="col-md-6">
-                        <div class="config-option-detail">
-                          <strong>Behavior:</strong> ${type.behavior}
-                        </div>
-                      </div>
-                      <div class="col-md-6">
-                        <div class="config-option-detail">
-                          <strong>Use Case:</strong> ${type.useCase}
-                        </div>
-                      </div>
-                    </div>
-                    <div class="mt-2">
-                      <div class="config-option-processors">
-                        <small class="text-muted">
-                          <strong>Required Endpoint:</strong> ${type.requiredEndpoint || "User configurable"} | 
-                          <strong>Required Processor:</strong> ${type.processors.join(", ") || "User selectable"}
-                        </small>
-                      </div>
-                    </div>
-                  </div>
-                </div>
-              </div>
-            </div>
-          `,
-            )
-            .join("")}
-        </div>
-      </div>
-      
-      <div class="alert alert-info">
-        <i class="fas fa-info-circle me-2"></i>
-        <strong>Migration Type Guide:</strong>
-        <ul class="mb-0">
-          <li><strong>Work Items:</strong> Best for standard work item migrations with minimal configuration needed</li>
-          <li><strong>Pipelines:</strong> Designed specifically for Azure DevOps pipeline migrations</li>
-          <li><strong>Custom:</strong> Maximum flexibility for advanced migration scenarios requiring multiple processors or endpoints</li>
-        </ul>
-      </div>
-    `;
-
-    // Attach click handlers for migration type selection
-    document.querySelectorAll(".config-option[data-migration-type]").forEach((option) => {
-      option.addEventListener("click", () => {
-        // Remove previous selection
-        document.querySelectorAll(".config-option").forEach((opt) => opt.classList.remove("selected"));
-
-        // Mark current selection
-        option.classList.add("selected");
-        this.selectedMigrationType = option.dataset.migrationType;
-
-        // Enable next button
-        const nextBtn = document.getElementById("nextBtn");
-        nextBtn.disabled = false;
-      });
-    });
-  }
-
-  getMigrationTypes() {
-    // Define the three primary migration types with specific endpoint and processor constraints
-    const migrationTypes = [];
-
-    // 1. WorkItems Migration - Locked TfsWorkItemEndpoint + TfsWorkItemMigrationProcessor
-    migrationTypes.push({
-      key: "workitems",
-      name: "Work Items",
-      icon: "fas fa-tasks",
-      description: "Standard work item migration between Azure DevOps organizations or TFS instances. Migrates work items with their history, attachments, and links.",
-      processors: ["TfsWorkItemMigrationProcessor"],
-      requiredEndpoint: "TfsWorkItemEndpoint",
-      locked: true,
-      behavior: "Endpoint and processor are pre-selected. Only processor options are configurable.",
-      useCase: "Standard work item migration between Azure DevOps organizations or TFS instances.",
-    });
-
-    // 2. Pipelines Migration - Locked AzureDevOpsEndpoint + AzureDevOpsPipelineProcessor
-    migrationTypes.push({
-      key: "pipelines",
-      name: "Pipelines",
-      icon: "fas fa-code-branch",
-      description: "Migration of build and release pipelines between Azure DevOps organizations. Includes Build definitions, Release definitions, Task Groups, and Variable Groups.",
-      processors: ["AzureDevOpsPipelineProcessor"],
-      requiredEndpoint: "AzureDevOpsEndpoint",
-      locked: true,
-      behavior: "Endpoint and processor are pre-selected. Only processor options are configurable.",
-      useCase: "Migration of build and release pipelines between Azure DevOps organizations.",
-    });
-
-    // 3. Custom Migration - User can add multiple named endpoints and select any processors
-    migrationTypes.push({
-      key: "custom",
-      name: "Custom",
-      icon: "fas fa-cogs",
-      description: "Advanced scenarios requiring multiple processors, custom field mapping, or specialized migration patterns. Complete freedom to configure complex migration scenarios.",
-      processors: [], // User selectable - will be populated from available processors
-      requiredEndpoint: null, // User can add multiple named endpoints of any valid type
-      locked: false,
-      behavior: "Complete freedom to configure complex migration scenarios with multiple endpoints and processors.",
-      useCase: "Advanced scenarios requiring multiple processors, custom field mapping, or specialized migration patterns.",
-    });
-
-    return migrationTypes;
-  }
-
-  loadStep2() {
-    const content = document.getElementById("wizard-step-content");
-    const migrationTypes = this.getMigrationTypes();
-    const selectedType = migrationTypes.find((t) => t.key === this.selectedMigrationType);
-
-    if (!selectedType) {
-      content.innerHTML = '<div class="alert alert-danger">Please select a migration type first.</div>';
-      return;
-    }
-
-    if (selectedType.locked) {
-      // Constrained mode for WorkItems and Pipelines - endpoint type is pre-selected
-      content.innerHTML = `
-        <h2 class="text-primary mb-4">Configure ${selectedType.requiredEndpoint}</h2>
-        <p class="lead mb-4">Set up connections to your source and target instances using the required endpoint type for ${selectedType.name} migration.</p>
-        
-        <div class="alert alert-info mb-4">
-          <i class="fas fa-lock me-2"></i>
-          <strong>Pre-configured Endpoint:</strong> This migration type requires ${selectedType.requiredEndpoint}. 
-          The endpoint type is locked but you can configure the connection details below.
-        </div>
-        
-        <div class="row">
-          <div class="col-md-6">
-            <div class="config-section">
-              <h3><i class="fas fa-upload text-success me-2"></i>Source Endpoint</h3>
-              <div class="alert alert-secondary">
-                <strong>Endpoint Type:</strong> ${selectedType.requiredEndpoint} (locked)
-              </div>
-              ${this.renderConstrainedEndpointForm("source", selectedType.requiredEndpoint)}
-            </div>
-          </div>
-          <div class="col-md-6">
-            <div class="config-section">
-              <h3><i class="fas fa-download text-info me-2"></i>Target Endpoint</h3>
-              <div class="alert alert-secondary">
-                <strong>Endpoint Type:</strong> ${selectedType.requiredEndpoint} (locked)
-              </div>
-              ${this.renderConstrainedEndpointForm("target", selectedType.requiredEndpoint)}
-            </div>
-          </div>
-        </div>
-      `;
-    } else {
-      // Custom mode - user can add multiple named endpoints
-      content.innerHTML = `
-        <h2 class="text-primary mb-4">Configure Named Endpoints</h2>
-        <p class="lead mb-4">Add multiple named endpoints that your processors can reference. You have complete flexibility in endpoint configuration.</p>
-        
-        <div class="alert alert-success mb-4">
-          <i class="fas fa-cogs me-2"></i>
-          <strong>Custom Configuration:</strong> Add as many endpoints as needed for your migration scenario. 
-          Each endpoint will be given a name that processors can reference.
-        </div>
-        
-        <div class="config-section">
-          <div class="d-flex justify-content-between align-items-center mb-3">
-            <h3>Named Endpoints</h3>
-            <button type="button" class="btn btn-primary" onclick="wizard.addNamedEndpoint()">
-              <i class="fas fa-plus me-2"></i>Add Endpoint
-            </button>
-          </div>
-          <div id="namedEndpointsContainer">
-            ${this.configuration.MigrationTools.Endpoints && Object.keys(this.configuration.MigrationTools.Endpoints).length > 0 ? this.renderExistingNamedEndpoints() : '<div class="alert alert-info">No endpoints configured yet. Click "Add Endpoint" to create your first endpoint.</div>'}
-          </div>
-        </div>
-      `;
-    }
-
-    content.innerHTML += `
-      <div class="alert alert-warning mt-4">
-        <i class="fas fa-shield-alt me-2"></i>
-        <strong>Security Note:</strong> Your credentials are only used to generate the configuration file. 
-        They are not stored or transmitted anywhere.
-      </div>
-    `;
-
-    // Add event handlers for endpoint forms
-    this.attachEndpointFormHandlers();
-  }
-
-  getRecommendedEndpoints() {
-    // Get the migration type and return its recommended endpoints
-    const migrationTypes = this.getMigrationTypes();
-    const selectedType = migrationTypes.find((t) => t.key === this.selectedMigrationType);
-    return selectedType?.recommendedEndpoints || ["TfsTeamProjectEndpoint"];
-  }
-
-  renderEndpointSelection(type, recommendedEndpoints) {
-    // Get available endpoints that match the recommendations
-    const availableEndpoints = this.availableEndpoints.filter((endpoint) => recommendedEndpoints.some((rec) => endpoint.name.includes(rec)));
-
-    // Default to first recommended if no matches found
-    if (availableEndpoints.length === 0 && this.availableEndpoints.length > 0) {
-      availableEndpoints.push(this.availableEndpoints[0]);
-    }
-
     return `
-      <div class="wizard-form-group">
-        <label class="wizard-form-label">Endpoint Type</label>
-        <select class="form-control" id="${type}EndpointType" onchange="wizard.updateEndpointForm('${type}')">
-          ${availableEndpoints
-            .map(
-              (endpoint) => `
-            <option value="${endpoint.name}" ${recommendedEndpoints.includes(endpoint.name) ? "selected" : ""}>
-              ${endpoint.name}
-            </option>
-          `,
-            )
-            .join("")}
-        </select>
-        <div class="wizard-form-help">
-          ${availableEndpoints.find((e) => recommendedEndpoints.includes(e.name))?.description || "Select an endpoint type"}
+      <h2 class="text-primary mb-4">Select and Configure Processors</h2>
+      <p class="lead mb-4">Add processors in the order they should run. Each reads from and writes to the endpoints you named.</p>
+      <div class="config-section">
+        <div class="row g-2 align-items-end mb-3">
+          <div class="col-md-9">
+            <label class="wizard-form-label" for="newProcessorType">Processor</label>
+            <select class="form-select" id="newProcessorType">
+              ${this.processorTypes.map((p) => `<option value="${escapeHtml(p.title)}">${escapeHtml(p.title)}</option>`).join("")}
+            </select>
+          </div>
+          <div class="col-md-3">
+            <button type="button" class="btn btn-primary w-100" data-action="add-processor"><i class="fas fa-plus me-2"></i>Add Processor</button>
+          </div>
         </div>
-      </div>
-      <div id="${type}EndpointForm">
-        ${this.renderEndpointForm(type, availableEndpoints[0]?.name)}
-      </div>
-    `;
+        <div id="selectedProcessorsList">${this.renderSelectedProcessorsConfig()}</div>
+      </div>`;
   }
 
-  updateEndpointForm(type) {
-    const select = document.getElementById(`${type}EndpointType`);
-    const endpointType = select.value;
-    const formContainer = document.getElementById(`${type}EndpointForm`);
-    formContainer.innerHTML = this.renderEndpointForm(type, endpointType);
+  renderProcessorConfigForm(index) {
+    const proc = this.state.processors[index];
+    const schema = this.processorSchema(proc.type);
+    return `
+      <div class="wizard-form-help mb-3">${escapeHtml(schema?.description || "")}</div>
+      ${this.renderFields(schema, proc.values, `processors.${index}.values`, {
+        skip: [this.discriminator(schema)],
+        endpointNames: this.state.endpoints.map((e) => e.name),
+      })}`;
   }
 
-  renderEndpointForm(type, endpointTypeName) {
-    // Find the endpoint schema
-    const endpointSchema = this.availableEndpoints.find((e) => e.name === endpointTypeName);
-    if (!endpointSchema) {
-      return '<p class="text-muted">No configuration required for this endpoint type.</p>';
+  addProcessor() {
+    const type = document.getElementById("newProcessorType").value;
+    const schema = this.processorSchema(type);
+    if (!schema) return;
+    const values = { Enabled: true };
+    // Point the processor at the first two named endpoints, where the schema says it reads and writes endpoints.
+    const names = this.state.endpoints.map((e) => e.name);
+    Object.entries(schema.properties || {}).forEach(([prop, p]) => {
+      if (!this.isEndpointReference(p)) return;
+      const wanted = names.find((n) => n === p.default) ?? (/^Source/i.test(prop) ? names[0] : names[1] ?? names[0]);
+      if (wanted) values[prop] = wanted;
+    });
+    this.state.processors.push({ type, values });
+    this.errors = [];
+    this.renderStep();
+  }
+
+  renderSelectedProcessorsConfig() {
+    if (this.state.processors.length === 0) {
+      return '<div class="alert alert-info"><i class="fas fa-info-circle me-2"></i>No processors yet. Choose one and click "Add Processor".</div>';
     }
+    return this.state.processors
+      .map(
+        (proc, i) => `
+        <div class="config-subsection mb-3">
+          <div class="d-flex justify-content-between align-items-center mb-2">
+            <h4 class="mb-0">${i + 1}. ${escapeHtml(proc.type)}</h4>
+            <button type="button" class="btn btn-sm btn-outline-danger" data-action="remove-processor" data-index="${i}"><i class="fas fa-trash me-1"></i>Remove</button>
+          </div>
+          ${this.renderProcessorConfigForm(i)}
+        </div>`,
+      )
+      .join("");
+  }
 
-    // Generate form fields based on the schema properties
-    const properties = endpointSchema.properties || {};
-    const formFields = [];
+  // ---------------------------------------------------------------- step 4: field maps
 
-    Object.entries(properties).forEach(([propName, propSchema]) => {
-      // Skip internal properties
-      if (propName === "EndpointType" || propName === "enabled") {
+  step4() {
+    return `
+      <h2 class="text-primary mb-4">Field Mapping</h2>
+      <div class="alert alert-info">
+        The wizard does not add field maps yet: the configuration schema does not describe them fully enough to write one the tool can run.
+        Fields are migrated as they are. To change field values during the migration, add field maps to <code>CommonTools.FieldMappingTool</code>
+        in the downloaded file, as described in the <a href="../../reference/tools/fieldmappingtool/">Field Mapping Tool</a> reference.
+      </div>`;
+  }
+
+  // ---------------------------------------------------------------- step 5: advanced
+
+  advancedSchema() {
+    const serilog = this.schema.properties.Serilog?.properties || {};
+    const mt = this.migrationToolsSchema;
+    return {
+      properties: {
+        ...(serilog.MinimumLevel ? { MinimumLevel: serilog.MinimumLevel } : {}),
+        ...(mt.Version ? { Version: mt.Version } : {}),
+        ...(mt.UserAgentLabel ? { UserAgentLabel: mt.UserAgentLabel } : {}),
+      },
+      required: ["MinimumLevel", "Version"].filter((n) => n === "MinimumLevel" ? serilog.MinimumLevel : mt.Version),
+    };
+  }
+
+  step5() {
+    if (this.state.settings.MinimumLevel === undefined) this.state.settings.MinimumLevel = "Information";
+    if (this.state.settings.Version === undefined) this.state.settings.Version = "16.0";
+    return `
+      <h2 class="text-primary mb-4">Advanced Configuration</h2>
+      <p class="lead mb-4">Logging and run settings for the whole configuration.</p>
+      <div class="config-section">${this.renderFields(this.advancedSchema(), this.state.settings, "settings")}</div>`;
+  }
+
+  // ---------------------------------------------------------------- step 6: review
+
+  step6() {
+    let json;
+    try {
+      json = JSON.stringify(this.buildConfiguration(), null, 2);
+    } catch (error) {
+      return `<div class="alert alert-danger">${escapeHtml(error.message)}</div>`;
+    }
+    return `
+      <h2 class="text-primary mb-4">Review and Download Configuration</h2>
+      <div class="config-section">
+        <div class="d-flex justify-content-between align-items-center mb-3">
+          <h3>configuration.json</h3>
+          <div>
+            <button type="button" class="btn btn-outline-primary btn-sm me-2" data-action="copy"><i class="fas fa-copy me-1"></i>Copy</button>
+            <button type="button" class="btn btn-primary btn-sm" data-action="download"><i class="fas fa-download me-1"></i>Download</button>
+          </div>
+        </div>
+        <pre class="config-preview" id="configPreview">${escapeHtml(json)}</pre>
+      </div>
+      <div class="alert alert-success">
+        <i class="fas fa-check-circle me-2"></i><strong>Next steps:</strong>
+        <ol class="mb-0 mt-2">
+          <li>Save the file as <code>configuration.json</code>.</li>
+          <li>Run <code>devopsmigration execute --config configuration.json</code>.</li>
+        </ol>
+      </div>`;
+  }
+
+  // ---------------------------------------------------------------- validation and output
+
+  // Values the user set, cleaned: empty values dropped, JSON fields parsed, nested objects kept only when they hold something.
+  cleanValues(objectSchema, values, label, problems) {
+    const out = {};
+    const required = objectSchema?.required || [];
+    Object.entries(objectSchema?.properties || {}).forEach(([name, prop]) => {
+      let value = values?.[name];
+      // A required value the user left as shown is written as the schema's default.
+      if (value === undefined && required.includes(name) && prop.default !== undefined) value = prop.default;
+      const type = mainType(prop);
+      if (type === "object" && prop.properties) {
+        const nested = this.cleanValues({ properties: prop.properties }, value || {}, `${label} ${name}`, problems);
+        if (Object.keys(nested).length) out[name] = nested;
         return;
       }
-
-      const fieldId = `${type}${propName}`;
-      const fieldType = this.getInputTypeFromSchema(propSchema);
-      const placeholder = this.getPlaceholderFromProperty(propName, type);
-      const description = propSchema.description || "";
-
-      formFields.push(`
-        <div class="wizard-form-group">
-          <label class="wizard-form-label">${this.formatPropertyName(propName)}</label>
-          <input type="${fieldType}" class="form-control" id="${fieldId}" placeholder="${placeholder}" />
-          ${description ? `<div class="wizard-form-help">${description}</div>` : ""}
-        </div>
-      `);
-    });
-
-    return formFields.join("");
-  }
-
-  getInputTypeFromSchema(propSchema) {
-    if (propSchema.type === "string") {
-      const propName = propSchema.description?.toLowerCase() || "";
-      if (propName.includes("url") || propName.includes("organization")) {
-        return "url";
-      }
-      if (propName.includes("token") || propName.includes("password")) {
-        return "password";
-      }
-      if (propName.includes("email")) {
-        return "email";
-      }
-    }
-    return "text";
-  }
-
-  getPlaceholderFromProperty(propName, type) {
-    const lowerName = propName.toLowerCase();
-
-    if (lowerName.includes("organization") || lowerName.includes("organisation")) {
-      return "https://dev.azure.com/yourorg/";
-    }
-    if (lowerName.includes("collection")) {
-      return "https://dev.azure.com/yourorg or https://tfs.company.com/tfs/DefaultCollection";
-    }
-    if (lowerName.includes("project")) {
-      return `${type === "source" ? "Source" : "Target"} project name`;
-    }
-    if (lowerName.includes("token")) {
-      return "Your PAT token";
-    }
-    if (lowerName.includes("url")) {
-      return "https://";
-    }
-
-    return `Enter ${this.formatPropertyName(propName)}`;
-  }
-
-  formatPropertyName(propName) {
-    // Convert camelCase to Title Case
-    return propName
-      .replace(/([A-Z])/g, " $1")
-      .replace(/^./, (str) => str.toUpperCase())
-      .trim();
-  }
-
-  attachEndpointFormHandlers() {
-    // Make the wizard instance globally available for the onchange handlers
-    window.wizard = this;
-  }
-
-  getEndpointTypeForMigration() {
-    switch (this.selectedMigrationType) {
-      case "pipelines":
-        return "AzureDevOpsEndpoint";
-      case "work-items":
-      case "test-plans":
-      case "work-items-test-plans":
-      default:
-        return "TfsTeamProjectEndpoint";
-    }
-  }
-
-  getEndpointDescription() {
-    const endpointType = this.getEndpointTypeForMigration();
-    if (endpointType === "AzureDevOpsEndpoint") {
-      return "AzureDevOpsEndpoint is used for pipeline migrations and provides REST API access to Azure DevOps services.";
-    } else {
-      return "TfsTeamProjectEndpoint is used for work item and test plan migrations, providing access to TFS Object Model functionality.";
-    }
-  }
-
-  renderEndpointForm(type, endpointType) {
-    const isAzureDevOps = endpointType === "AzureDevOpsEndpoint";
-
-    if (isAzureDevOps) {
-      return `
-        <div class="wizard-form-group">
-          <label class="wizard-form-label">Organization URL</label>
-          <input type="url" class="form-control" id="${type}Organization" placeholder="https://dev.azure.com/yourorg" />
-          <div class="wizard-form-help">The URL of your Azure DevOps organization</div>
-        </div>
-        <div class="wizard-form-group">
-          <label class="wizard-form-label">Personal Access Token</label>
-          <input type="password" class="form-control" id="${type}AccessToken" placeholder="Your PAT token" />
-          <div class="wizard-form-help">PAT token with Build & Release permissions</div>
-        </div>
-        <div class="wizard-form-group">
-          <label class="wizard-form-label">Project Name</label>
-          <input type="text" class="form-control" id="${type}Project" placeholder="${type === "source" ? "Source" : "Target"} project name" />
-        </div>
-      `;
-    } else {
-      return `
-        <div class="wizard-form-group">
-          <label class="wizard-form-label">Collection URL</label>
-          <input type="url" class="form-control" id="${type}Collection" placeholder="https://dev.azure.com/yourorg or https://tfs.company.com/tfs/DefaultCollection" />
-          <div class="wizard-form-help">TFS Collection or Azure DevOps organization URL</div>
-        </div>
-        <div class="wizard-form-group">
-          <label class="wizard-form-label">Personal Access Token</label>
-          <input type="password" class="form-control" id="${type}AccessToken" placeholder="Your PAT token" />
-          <div class="wizard-form-help">PAT token with Work Items read/write permissions</div>
-        </div>
-        <div class="wizard-form-group">
-          <label class="wizard-form-label">Project Name</label>
-          <input type="text" class="form-control" id="${type}Project" placeholder="${type === "source" ? "Source" : "Target"} project name" />
-        </div>
-        <div class="wizard-form-group">
-          <label class="wizard-form-label">Authentication Mode</label>
-          <select class="form-select" id="${type}AuthMode">
-            <option value="AccessToken">Personal Access Token</option>
-            <option value="Prompt">Windows Authentication (Prompt)</option>
-          </select>
-          <div class="wizard-form-help">Choose authentication method for TFS/Azure DevOps</div>
-        </div>
-        ${
-          type === "target"
-            ? `
-        <div class="wizard-form-group">
-          <label class="wizard-form-label">Reflected Work Item ID Field</label>
-          <input type="text" class="form-control" id="${type}ReflectedField" value="Custom.ReflectedWorkItemId" />
-          <div class="wizard-form-help">Custom field to track migrated work items</div>
-        </div>
-        `
-            : ""
+      if (value === undefined || value === "") return;
+      if ((type === "array" || type === "object") && typeof value === "string") {
+        try {
+          value = JSON.parse(value);
+        } catch {
+          problems.push(`${label}: ${name} is not valid JSON.`);
+          return;
         }
-      `;
-    }
+      }
+      out[name] = value;
+    });
+    return out;
   }
 
-  loadStep3() {
-    const content = document.getElementById("wizard-step-content");
-    const migrationTypes = this.getMigrationTypes();
-    const selectedType = migrationTypes.find((t) => t.key === this.selectedMigrationType);
+  // Missing required values, by the schema's `required` lists (nested objects included).
+  missingRequired(objectSchema, values, skip, label) {
+    const problems = [];
+    (objectSchema?.required || []).forEach((name) => {
+      if (skip.includes(name)) return;
+      const prop = objectSchema.properties?.[name] || {};
+      const value = values?.[name] ?? prop.default;
+      const empty = value === undefined || value === null || value === "" || (typeof value === "object" && Object.keys(value).length === 0 && mainType(prop) === "object");
+      if (empty) problems.push(`${label}: ${name} is required.`);
+    });
+    return problems;
+  }
 
-    if (!selectedType) {
-      content.innerHTML = '<div class="alert alert-danger">Please select a migration type first.</div>';
-      return;
+  validateStep(step) {
+    const problems = [];
+    if (step === 1 && !this.state.migrationType) problems.push("Choose a migration type.");
+    if (step === 2) {
+      if (this.state.endpoints.length === 0) problems.push("Add at least one endpoint.");
+      this.state.endpoints.forEach((ep) => {
+        const schema = this.endpointSchema(ep.type);
+        const cleaned = this.cleanValues(schema, ep.values, ep.name, problems);
+        problems.push(...this.missingRequired(schema, cleaned, [this.discriminator(schema)], `${ep.name} (${ep.type})`));
+      });
     }
-
-    if (selectedType.locked) {
-      // Constrained modes (WorkItems & Pipelines) - processor is locked, only options are configurable
-      const lockedProcessor = selectedType.processors[0];
-      content.innerHTML = `
-        <h2 class="text-primary mb-4">Configure ${lockedProcessor}</h2>
-        <p class="lead mb-4">Configure the options for your ${selectedType.name} migration processor. The processor type is pre-selected based on your migration type.</p>
-        
-        <div class="alert alert-info mb-4">
-          <i class="fas fa-lock me-2"></i>
-          <strong>Pre-configured Processor:</strong> ${lockedProcessor} is required for ${selectedType.name} migration. 
-          The processor is locked but you can configure its options below.
-        </div>
-        
-        <div class="config-section">
-          <div class="d-flex align-items-center mb-3">
-            <i class="fas fa-cog text-primary me-3" style="font-size: 1.5rem;"></i>
-            <div>
-              <h3 class="mb-1">${lockedProcessor}</h3>
-              <span class="badge bg-info">Locked Processor</span>
-            </div>
-          </div>
-          
-          <div class="processor-config-form">
-            ${this.renderProcessorConfigForm(lockedProcessor)}
-          </div>
-        </div>
-        
-        <div class="alert alert-secondary">
-          <i class="fas fa-info-circle me-2"></i>
-          <strong>Simplified Configuration:</strong> Only processor-specific options are editable. 
-          Common settings like WIQL queries, field mappings, and performance settings can be configured here.
-        </div>
-      `;
-
-      // Ensure the locked processor is selected
-      this.selectedProcessors = [lockedProcessor];
-    } else {
-      // Custom mode - full processor selection with multiple processor support
-      content.innerHTML = `
-        <h2 class="text-primary mb-4">Select and Configure Processors</h2>
-        <p class="lead mb-4">Choose any number of processors for your custom migration scenario. Each processor can reference named endpoints by name.</p>
-        
-        <div class="alert alert-success mb-4">
-          <i class="fas fa-cogs me-2"></i>
-          <strong>Full Processor Selection:</strong> You have complete freedom to add/remove processors and configure complex migration scenarios.
-        </div>
-        
-        <div class="config-section">
-          <div class="d-flex justify-content-between align-items-center mb-3">
-            <h3>Available Processors</h3>
-            <div class="text-muted">
-              <small>Type validation ensures only compatible endpoints appear for each processor</small>
-            </div>
-          </div>
-          
-          <div class="row">
-            ${this.availableProcessors
-              .map(
-                (proc) => `
-              <div class="col-md-6 mb-3">
-                <div class="config-option ${this.selectedProcessors.includes(proc.name) ? "selected" : ""}" data-processor="${proc.name}">
-                  <div class="config-option-title">
-                    <i class="fas fa-plus-circle text-primary me-2"></i>${proc.name}
-                  </div>
-                  <div class="config-option-description">${proc.description}</div>
-                  <div class="config-option-meta">
-                    <small class="text-muted">
-                      Properties: ${Object.keys(proc.properties || {}).length} | 
-                      <strong>Click to ${this.selectedProcessors.includes(proc.name) ? "remove" : "add"}</strong>
-                    </small>
-                  </div>
-                </div>
-              </div>
-            `,
-              )
-              .join("")}
-          </div>
-        </div>
-        
-        <div class="config-section" id="selectedProcessorsConfig" style="${this.selectedProcessors.length > 0 ? "" : "display: none;"}">
-          <h3>Selected Processors Configuration</h3>
-          <div id="selectedProcessorsList">
-            ${this.renderSelectedProcessorsConfig()}
-          </div>
-        </div>
-        
-        ${this.selectedProcessors.length === 0 ? '<div class="alert alert-info"><i class="fas fa-info-circle me-2"></i>Select processors above to configure their options and endpoint associations.</div>' : ""}
-      `;
-
-      // Add click handlers for processor selection
-      content.querySelectorAll(".config-option[data-processor]").forEach((option) => {
-        option.addEventListener("click", () => {
-          const processorName = option.dataset.processor;
-          const index = this.selectedProcessors.findIndex((p) => p === processorName);
-
-          if (index === -1) {
-            // Add processor
-            this.selectedProcessors.push(processorName);
-            option.classList.add("selected");
-            option.querySelector(".config-option-meta small strong").textContent = "Click to remove";
-          } else {
-            // Remove processor
-            this.selectedProcessors.splice(index, 1);
-            option.classList.remove("selected");
-            option.querySelector(".config-option-meta small strong").textContent = "Click to add";
-          }
-
-          // Update the configuration section
-          const configSection = document.getElementById("selectedProcessorsConfig");
-          const configList = document.getElementById("selectedProcessorsList");
-
-          if (this.selectedProcessors.length > 0) {
-            configSection.style.display = "";
-            configList.innerHTML = this.renderSelectedProcessorsConfig();
-          } else {
-            configSection.style.display = "none";
-          }
+    if (step === 3) {
+      if (this.state.processors.length === 0) problems.push("Add at least one processor.");
+      const names = this.state.endpoints.map((e) => e.name);
+      this.state.processors.forEach((proc, i) => {
+        const schema = this.processorSchema(proc.type);
+        const label = `${i + 1}. ${proc.type}`;
+        const cleaned = this.cleanValues(schema, proc.values, label, problems);
+        problems.push(...this.missingRequired(schema, cleaned, [this.discriminator(schema)], label));
+        Object.entries(schema.properties || {}).forEach(([prop, p]) => {
+          if (this.isEndpointReference(p) && cleaned[prop] && !names.includes(cleaned[prop])) problems.push(`${label}: ${prop} names ${cleaned[prop]}, which is not one of your endpoints.`);
         });
       });
     }
-  }
-
-  getProcessorsForMigrationType() {
-    // Get the migration type configuration
-    const migrationTypes = this.getMigrationTypes();
-    const selectedType = migrationTypes.find((t) => t.key === this.selectedMigrationType);
-
-    if (!selectedType) {
-      return { recommended: [], additional: [] };
+    if (step === 5) {
+      problems.push(...this.missingRequired(this.advancedSchema(), this.state.settings, [], "Advanced"));
     }
-
-    // Get recommended processors for this migration type
-    const recommendedProcessorNames = selectedType.processors;
-    const recommended = this.availableProcessors.filter((proc) => recommendedProcessorNames.includes(proc.name));
-
-    // Get additional processors (all others not in recommended)
-    const additional = this.availableProcessors.filter((proc) => !recommendedProcessorNames.includes(proc.name));
-
-    return { recommended, additional };
+    return problems;
   }
 
-  loadStep4() {
-    const content = document.getElementById("wizard-step-content");
-    content.innerHTML = `
-      <h2 class="text-primary mb-4">Field Mapping Configuration</h2>
-      <p class="lead mb-4">Configure how fields should be mapped between source and target.</p>
-      
-      <div class="config-section">
-        <h3>Mapping Strategy</h3>
-        <div class="row">
-          <div class="col-md-6 mb-3">
-            <div class="config-option" data-mapping-strategy="auto">
-              <div class="config-option-title">
-                <i class="fas fa-magic text-primary me-2"></i>Automatic Mapping
-              </div>
-              <div class="config-option-description">
-                Let the tool automatically map fields with the same names and compatible types.
-              </div>
-            </div>
-          </div>
-          <div class="col-md-6 mb-3">
-            <div class="config-option" data-mapping-strategy="manual">
-              <div class="config-option-title">
-                <i class="fas fa-cogs text-primary me-2"></i>Manual Mapping
-              </div>
-              <div class="config-option-description">
-                Define custom field mappings and transformations.
-              </div>
-            </div>
-          </div>
-        </div>
-      </div>
-
-      <div class="config-section" id="custom-mappings" style="display: none;">
-        <h3>Custom Field Mappings</h3>
-        <div class="alert alert-info">
-          <i class="fas fa-lightbulb me-2"></i>
-          You can configure detailed field mappings in the generated configuration file.
-        </div>
-      </div>
-    `;
-
-    // Add mapping strategy selection
-    content.querySelectorAll(".config-option[data-mapping-strategy]").forEach((option) => {
-      option.addEventListener("click", () => {
-        content.querySelectorAll(".config-option").forEach((opt) => opt.classList.remove("selected"));
-        option.classList.add("selected");
-
-        const customMappings = document.getElementById("custom-mappings");
-        if (option.dataset.mappingStrategy === "manual") {
-          customMappings.style.display = "block";
-        } else {
-          customMappings.style.display = "none";
-        }
-      });
+  buildConfiguration() {
+    const problems = [];
+    const typed = (schema, type, values, label) => {
+      const key = this.discriminator(schema);
+      return { ...(key ? { [key]: type } : {}), ...this.cleanValues(schema, values, label, problems) };
+    };
+    const endpoints = {};
+    this.state.endpoints.forEach((ep) => {
+      const schema = this.endpointSchema(ep.type);
+      const { Name, ...rest } = typed(schema, ep.type, ep.values, ep.name);
+      endpoints[ep.name] = rest;
     });
-  }
-
-  loadStep5() {
-    const content = document.getElementById("wizard-step-content");
-    content.innerHTML = `
-      <h2 class="text-primary mb-4">Advanced Configuration</h2>
-      <p class="lead mb-4">Configure advanced options for performance and error handling.</p>
-      
-      <div class="row">
-        <div class="col-md-6">
-          <div class="config-section">
-            <h3><i class="fas fa-tachometer-alt text-primary me-2"></i>Performance</h3>
-            <div class="wizard-form-group">
-              <label class="wizard-form-label">Batch Size</label>
-              <select class="form-select" id="batchSize">
-                <option value="100">100 (Default)</option>
-                <option value="50">50 (Conservative)</option>
-                <option value="200">200 (Aggressive)</option>
-                <option value="500">500 (Large datasets)</option>
-              </select>
-              <div class="wizard-form-help">Number of work items to process in each batch</div>
-            </div>
-            <div class="form-check">
-              <input class="form-check-input" type="checkbox" id="pauseAfterEach">
-              <label class="form-check-label" for="pauseAfterEach">
-                Pause after each work item
-              </label>
-            </div>
-          </div>
-        </div>
-        <div class="col-md-6">
-          <div class="config-section">
-            <h3><i class="fas fa-shield-alt text-primary me-2"></i>Error Handling</h3>
-            <div class="wizard-form-group">
-              <label class="wizard-form-label">Max Graceful Failures</label>
-              <input type="number" class="form-control" id="maxFailures" value="0" min="0" max="100">
-              <div class="wizard-form-help">Number of failures before stopping migration</div>
-            </div>
-            <div class="form-check">
-              <input class="form-check-input" type="checkbox" id="skipInvalidPaths" checked>
-              <label class="form-check-label" for="skipInvalidPaths">
-                Skip items with invalid area/iteration paths
-              </label>
-            </div>
-          </div>
-        </div>
-      </div>
-      
-      <div class="config-section">
-        <h3><i class="fas fa-file-alt text-primary me-2"></i>Logging</h3>
-        <div class="row">
-          <div class="col-md-6">
-            <div class="wizard-form-group">
-              <label class="wizard-form-label">Log Level</label>
-              <select class="form-select" id="logLevel">
-                <option value="Information">Information</option>
-                <option value="Debug">Debug</option>
-                <option value="Warning">Warning</option>
-                <option value="Error">Error</option>
-              </select>
-            </div>
-          </div>
-          <div class="col-md-6">
-            <div class="form-check mt-4">
-              <input class="form-check-input" type="checkbox" id="generateComment" checked>
-              <label class="form-check-label" for="generateComment">
-                Generate migration comments
-              </label>
-            </div>
-          </div>
-        </div>
-      </div>
-    `;
-
-    // Restore saved values if available
-    if (this.savedAdvancedOptions) {
-      const logLevelSelect = document.getElementById("logLevel");
-      const batchSizeSelect = document.getElementById("batchSize");
-      const pauseAfterEachCheck = document.getElementById("pauseAfterEach");
-      const maxFailuresInput = document.getElementById("maxFailures");
-      const skipInvalidPathsCheck = document.getElementById("skipInvalidPaths");
-      const generateCommentCheck = document.getElementById("generateComment");
-
-      if (logLevelSelect) logLevelSelect.value = this.savedAdvancedOptions.logLevel;
-      if (batchSizeSelect) batchSizeSelect.value = this.savedAdvancedOptions.batchSize;
-      if (pauseAfterEachCheck) pauseAfterEachCheck.checked = this.savedAdvancedOptions.pauseAfterEach;
-      if (maxFailuresInput) maxFailuresInput.value = this.savedAdvancedOptions.maxFailures;
-      if (skipInvalidPathsCheck) skipInvalidPathsCheck.checked = this.savedAdvancedOptions.skipInvalidPaths;
-      if (generateCommentCheck) generateCommentCheck.checked = this.savedAdvancedOptions.generateComment;
-    }
-  }
-
-  loadStep6() {
-    this.generateConfiguration();
-    const content = document.getElementById("wizard-step-content");
-    content.innerHTML = `
-      <h2 class="text-primary mb-4">Review and Download Configuration</h2>
-      <p class="lead mb-4">Review your configuration and download the JSON file.</p>
-      
-      <div class="config-section">
-        <div class="d-flex justify-content-between align-items-center mb-3">
-          <h3>Generated Configuration</h3>
-          <div>
-            <button type="button" class="btn btn-outline-primary btn-sm me-2" onclick="copyToClipboard()">
-              <i class="fas fa-copy me-1"></i>Copy
-            </button>
-            <button type="button" class="btn btn-primary btn-sm" onclick="downloadConfig()">
-              <i class="fas fa-download me-1"></i>Download
-            </button>
-          </div>
-        </div>
-        <pre class="config-preview" id="configPreview">${JSON.stringify(this.configuration, null, 2)}</pre>
-      </div>
-      
-      <div class="alert alert-success">
-        <i class="fas fa-check-circle me-2"></i>
-        <strong>Next Steps:</strong>
-        <ol class="mb-0 mt-2">
-          <li>Download or copy the configuration file</li>
-          <li>Save it as <code>configuration.json</code></li>
-          <li>Run the migration tool: <code>devopsmigration execute --config configuration.json</code></li>
-        </ol>
-      </div>
-    `;
-  }
-
-  validateCurrentStep() {
-    switch (this.currentStep) {
-      case 1:
-        if (!this.selectedMigrationType) {
-          alert("Please select a migration type to continue.");
-          return false;
-        }
-        break;
-      case 2:
-        const endpointType = this.getEndpointTypeForMigration();
-        if (endpointType === "AzureDevOpsEndpoint") {
-          const sourceOrg = document.getElementById("sourceOrganization")?.value;
-          const targetOrg = document.getElementById("targetOrganization")?.value;
-          if (!sourceOrg || !targetOrg) {
-            alert("Please fill in both source and target organization URLs.");
-            return false;
-          }
-        } else {
-          const sourceCollection = document.getElementById("sourceCollection")?.value;
-          const targetCollection = document.getElementById("targetCollection")?.value;
-          if (!sourceCollection || !targetCollection) {
-            alert("Please fill in both source and target collection URLs.");
-            return false;
-          }
-        }
-        break;
-      // Add validation for other steps as needed
-    }
-    return true;
-  }
-
-  generateConfiguration() {
-    // Start with base configuration that includes $schema
-    this.configuration = {
+    const processors = this.state.processors.map((proc, i) => typed(this.processorSchema(proc.type), proc.type, proc.values, `${i + 1}. ${proc.type}`));
+    if (problems.length) throw new Error(problems.join(" "));
+    const s = this.state.settings;
+    return {
       $schema: "https://devopsmigration.io/schema/configuration.schema.json",
-      Serilog: {
-        MinimumLevel: this.savedAdvancedOptions?.logLevel || "Information",
-      },
+      Serilog: { MinimumLevel: s.MinimumLevel || "Information" },
       MigrationTools: {
-        Version: "16.0",
-        Endpoints: {},
-        Processors: [],
+        Version: s.Version || "16.0",
+        ...(s.UserAgentLabel ? { UserAgentLabel: s.UserAgentLabel } : {}),
+        Endpoints: endpoints,
+        Processors: processors,
         CommonTools: {},
       },
     };
-
-    // Generate endpoints based on user selections
-    this.generateEndpointsConfiguration();
-
-    // Generate processors based on user selections
-    this.generateProcessorsConfiguration();
   }
 
-  generateEndpointsConfiguration() {
-    const sourceEndpointType = document.getElementById("sourceEndpointType")?.value;
-    const targetEndpointType = document.getElementById("targetEndpointType")?.value;
-
-    // Generate source endpoint
-    if (sourceEndpointType) {
-      this.configuration.MigrationTools.Endpoints.Source = this.generateEndpointConfig("source", sourceEndpointType);
-    }
-
-    // Generate target endpoint
-    if (targetEndpointType) {
-      this.configuration.MigrationTools.Endpoints.Target = this.generateEndpointConfig("target", targetEndpointType);
-    }
-  }
-
-  generateEndpointConfig(type, endpointTypeName) {
-    const endpointSchema = this.availableEndpoints.find((e) => e.name === endpointTypeName);
-    if (!endpointSchema) {
-      return { EndpointType: endpointTypeName };
-    }
-
-    const config = { EndpointType: endpointTypeName };
-    const properties = endpointSchema.properties || {};
-
-    // Generate configuration values from form inputs
-    Object.keys(properties).forEach((propName) => {
-      if (propName === "EndpointType") return;
-
-      const inputElement = document.getElementById(`${type}${propName}`);
-      if (inputElement) {
-        let value = inputElement.value;
-
-        // Redact sensitive information
-        if (propName.toLowerCase().includes("token") || propName.toLowerCase().includes("password")) {
-          value = value ? "**redacted**" : "";
-        }
-
-        // Set the value if provided
-        if (value) {
-          config[propName] = value;
-        }
-      }
-    });
-
-    return config;
-  }
-
-  generateProcessorsConfiguration() {
-    // Generate processor configurations based on selected processors
-    this.configuration.MigrationTools.Processors = this.selectedProcessors.map((processorName) => {
-      const processorSchema = this.availableProcessors.find((p) => p.name === processorName);
-      if (!processorSchema) {
-        return { ProcessorType: processorName, Enabled: true };
-      }
-
-      const config = {
-        ProcessorType: processorName,
-        Enabled: true,
-      };
-
-      // Add default values for processor properties based on schema
-      const properties = processorSchema.properties || {};
-      Object.entries(properties).forEach(([propName, propSchema]) => {
-        if (propName === "ProcessorType" || propName === "Enabled") return;
-
-        // Add default values based on schema
-        if (propSchema.default !== undefined) {
-          config[propName] = propSchema.default;
-        } else {
-          // Generate sensible defaults based on property type
-          config[propName] = this.getDefaultValueForProperty(propName, propSchema);
-        }
-      });
-
-      return config;
-    });
-  }
-
-  getDefaultValueForProperty(propName, propSchema) {
-    const type = propSchema.type;
-    const lowerName = propName.toLowerCase();
-
-    if (type === "boolean") {
-      return lowerName.includes("enabled") ? true : false;
-    } else if (type === "string") {
-      if (lowerName.includes("source")) return "Source";
-      if (lowerName.includes("target")) return "Target";
-      return null;
-    } else if (type === "integer" || type === "number") {
-      return 0;
-    } else if (type === "array") {
-      return [];
-    } else if (type === "object") {
-      return {};
-    }
-
-    return null;
-  }
-
-  getProcessorsForMigrationType() {
-    const processors = {
-      "work-items": {
-        required: [{ id: "TfsWorkItemMigrationProcessor", name: "Work Item Migration", description: "Migrates work items with history, attachments, and links" }],
-        optional: [
-          { id: "TfsWorkItemBulkEditProcessor", name: "Bulk Edit", description: "Bulk edit work items after migration" },
-          { id: "TfsSharedQueryProcessor", name: "Shared Queries", description: "Migrate shared queries" },
-          { id: "TfsTeamSettingsProcessor", name: "Team Settings", description: "Migrate team settings and configurations" },
-        ],
-      },
-      "test-plans": {
-        required: [{ id: "TfsTestPlansAndSuitesMigrationProcessor", name: "Test Plans Migration", description: "Migrates test plans and suites" }],
-        optional: [
-          { id: "TfsTestConfigurationsMigrationProcessor", name: "Test Configurations", description: "Migrate test configurations" },
-          { id: "TfsTestVariablesMigrationProcessor", name: "Test Variables", description: "Migrate test variables" },
-        ],
-      },
-      pipelines: {
-        required: [{ id: "AzureDevOpsPipelineProcessor", name: "Pipeline Migration", description: "Migrates build and release pipelines" }],
-        optional: [{ id: "ProcessDefinitionProcessor", name: "Process Definition", description: "Migrate process definitions" }],
-      },
-      "work-items-test-plans": {
-        required: [
-          { id: "TfsWorkItemMigrationProcessor", name: "Work Item Migration", description: "Migrates work items with history, attachments, and links" },
-          { id: "TfsTestPlansAndSuitesMigrationProcessor", name: "Test Plans Migration", description: "Migrates test plans and suites" },
-        ],
-        optional: [
-          { id: "TfsTestConfigurationsMigrationProcessor", name: "Test Configurations", description: "Migrate test configurations" },
-          { id: "TfsTestVariablesMigrationProcessor", name: "Test Variables", description: "Migrate test variables" },
-          { id: "TfsSharedQueryProcessor", name: "Shared Queries", description: "Migrate shared queries" },
-          { id: "TfsTeamSettingsProcessor", name: "Team Settings", description: "Migrate team settings and configurations" },
-        ],
-      },
-    };
-
-    return processors[this.selectedMigrationType] || processors["work-items"];
-  }
-
-  getSelectedProcessorsConfig() {
-    // This would generate the actual processor configurations
-    // For now, return a basic work item migration processor
-    return [
-      {
-        ProcessorType: "TfsWorkItemMigrationProcessor",
-        Enabled: true,
-        SourceName: "Source",
-        TargetName: "Target",
-        WIQLQuery: "SELECT [System.Id] FROM WorkItems WHERE [System.TeamProject] = @TeamProject AND [System.WorkItemType] NOT IN ('Test Suite', 'Test Plan','Shared Steps','Shared Parameter','Feedback Request') ORDER BY [System.ChangedDate] desc",
-      },
-    ];
-  }
-
-  finishWizard() {
-    // Handle wizard completion
-    console.log("Wizard completed!", this.configuration);
+  download() {
+    const text = JSON.stringify(this.buildConfiguration(), null, 2);
+    const url = URL.createObjectURL(new Blob([text], { type: "application/json" }));
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = "configuration.json";
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
   }
 }
 
-// Global functions for the UI
-window.copyToClipboard = function () {
-  const configText = document.getElementById("configPreview").textContent;
-  navigator.clipboard.writeText(configText).then(() => {
-    alert("Configuration copied to clipboard!");
-  });
-};
-
-window.downloadConfig = function () {
-  const configText = document.getElementById("configPreview").textContent;
-  const blob = new Blob([configText], { type: "application/json" });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = "migration-configuration.json";
-  document.body.appendChild(a);
-  a.click();
-  document.body.removeChild(a);
-  URL.revokeObjectURL(url);
-};
-
-// Initialize the wizard when DOM is ready
-document.addEventListener("DOMContentLoaded", function () {
-  // Check if we have the wizard data available
-  if (typeof window.migrationToolsData !== "undefined") {
-    new ConfigurationWizard();
-  } else {
-    console.error("Migration tools data not available");
-  }
-});
+const startWizard = () => new ConfigurationWizard(window.migrationToolsData?.schemaURL || "/schema/configuration.schema.json");
+if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", startWizard);
+else startWizard();
