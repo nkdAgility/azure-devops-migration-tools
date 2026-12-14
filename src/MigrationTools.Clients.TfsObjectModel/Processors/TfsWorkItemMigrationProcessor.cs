@@ -150,6 +150,11 @@ namespace MigrationTools.Processors
                 Log.LogWarning("WorkItemMigrationContext::InternalExecute: teamSettingsEnricher is disabled!");
             }
 
+            foreach (var warning in EmbeddedHtmlToolSwitches.Warnings(EmbeddedImagesRun, EmbeddedLinksRun, hasFixHtmlAttachmentLinks: true))
+            {
+                Log.LogWarning(warning);
+            }
+
             _itemsInError = new List<string>();
             contextLog.Information("Work items that need review are written as they are found to {ReviewLogPath}", _reviewLog.FilePath);
             _reviewLog.LoadEarlierRuns($"{Source.Options.Collection}{Source.Options.Project} -> {Target.Options.Collection}{Target.Options.Project}");
@@ -861,21 +866,23 @@ namespace MigrationTools.Processors
             fieldMappingTimer.Stop();
         }
 
+        private bool EmbeddedImagesRun => EmbeddedHtmlToolSwitches.Runs(Options.FixHtmlAttachmentLinks, CommonTools.EmbededImages.Enabled);
+
+        private bool EmbeddedLinksRun => EmbeddedHtmlToolSwitches.Runs(Options.FixHtmlAttachmentLinks, CommonTools.WorkItemEmbededLink.Enabled);
+
         private void ProcessHTMLFieldAttachements(WorkItemData targetWorkItem)
         {
-            if (targetWorkItem != null && Options.FixHtmlAttachmentLinks)
-            {
-                _reviewLog.MarkChecked(WorkItemReviewCategory.EmbeddedImageNotMigrated);
-                CommonTools.EmbededImages.FixEmbededImages(this, targetWorkItem);
-            }
+            if (targetWorkItem == null) return;
+            EmbeddedHtmlToolSwitches.FixImages(Options.FixHtmlAttachmentLinks, CommonTools.EmbededImages.Enabled,
+                () => _reviewLog.MarkChecked(WorkItemReviewCategory.EmbeddedImageNotMigrated),
+                () => CommonTools.EmbededImages.FixEmbededImages(this, targetWorkItem));
         }
 
         private void ProcessWorkItemEmbeddedLinks(WorkItemData sourceWorkItem, WorkItemData targetWorkItem)
         {
-            if (sourceWorkItem != null && targetWorkItem != null && Options.FixHtmlAttachmentLinks)
-            {
-                CommonTools.WorkItemEmbededLink.Enrich(this, sourceWorkItem, targetWorkItem);
-            }
+            if (sourceWorkItem == null || targetWorkItem == null) return;
+            EmbeddedHtmlToolSwitches.FixLinks(Options.FixHtmlAttachmentLinks, CommonTools.WorkItemEmbededLink.Enabled,
+                () => CommonTools.WorkItemEmbededLink.Enrich(this, sourceWorkItem, targetWorkItem));
         }
 
         private async Task ProcessWorkItemAsync(WorkItemData sourceWorkItem, ProgressTimer progressTimer, int retryLimit = 5, int retries = 0)
@@ -2211,6 +2218,43 @@ namespace MigrationTools.Processors
         {
             if (string.Equals(sourceState, targetState, StringComparison.Ordinal)) return true;
             return string.Equals(mappedState(), targetState, StringComparison.Ordinal);
+        }
+    }
+
+    /// <summary>
+    /// Decides whether each embedded-HTML tool runs, and the warnings a work item processor logs at the start of a run for each embedded-HTML tool that will not run,
+    /// so the user knows what stays pointing at the source.
+    /// </summary>
+    internal static class EmbeddedHtmlToolSwitches
+    {
+        internal static bool Runs(bool fixHtmlAttachmentLinks, bool toolEnabled) => fixHtmlAttachmentLinks && toolEnabled;
+
+        /// <summary>The review log may record embedded images as checked only when the images tool really ran.</summary>
+        internal static void FixImages(bool fixHtmlAttachmentLinks, bool toolEnabled, Action markChecked, Action fixImages)
+        {
+            if (!Runs(fixHtmlAttachmentLinks, toolEnabled)) return;
+            markChecked?.Invoke();
+            fixImages();
+        }
+
+        internal static void FixLinks(bool fixHtmlAttachmentLinks, bool toolEnabled, Action fixLinks)
+        {
+            if (Runs(fixHtmlAttachmentLinks, toolEnabled)) fixLinks();
+        }
+
+        internal static IReadOnlyList<string> Warnings(bool imagesRun, bool linksRun, bool hasFixHtmlAttachmentLinks)
+        {
+            var orOption = hasFixHtmlAttachmentLinks ? " (or FixHtmlAttachmentLinks is false)" : "";
+            var warnings = new List<string>();
+            if (!imagesRun)
+            {
+                warnings.Add($"Embedded images will not be migrated: TfsEmbededImagesTool is disabled{orOption}. Images in HTML fields will still point at the source.");
+            }
+            if (!linksRun)
+            {
+                warnings.Add($"Embedded mention links will not be fixed: TfsWorkItemEmbededLinkTool is disabled{orOption}. Mentions will still point at source work items and identities.");
+            }
+            return warnings;
         }
     }
 }

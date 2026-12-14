@@ -24,6 +24,10 @@ steps:
   - id: intake
     type: shell
     run: "pwsh -NoProfile -File .specify/extensions/engineering-checks/scripts/intake.ps1 -Text \"{{ inputs.item }}\""
+  # The item is in Refining while it is refined, so WIP counts and staffing see it (ADMT #3472).
+  - id: refining
+    type: shell
+    run: "pwsh -NoProfile -File .specify/extensions/engineering-checks/scripts/advance.ps1 -From Approved -Reason \"started by the workflow run\""
   - id: refine
     type: prompt
     integration: "{{ inputs.integration }}"

@@ -173,6 +173,18 @@ function New-GitHubBoardAdapter {
             if ($list.Count -ge 5000) { throw 'more than 5000 open issues; the inventory would be incomplete' }
             $st = if ($list) { & $statusOf @($list | ForEach-Object { [int]$_.number }) } else { @{} }
             $items = @($list | ForEach-Object { & $toItem $_ $st[[int]$_.number] })
+            # Each item's parent, so the WIP count treats a parent and its items as one slot (an item of a parent
+            # counted on its own filled Building and stopped a WP moving in). A failed read leaves parents unset.
+            $par = @{}; $after = $null
+            do {
+                $cur = if ($after) { ", after:`"$after`"" } else { '' }
+                $raw = gh api graphql -f query="{repository(owner:`"$owner`",name:`"$name`"){issues(states:OPEN,first:100$cur){pageInfo{hasNextPage endCursor} nodes{number parent{number}}}}}" 2>$null
+                if ($LASTEXITCODE -ne 0 -or -not $raw) { break }
+                $pg = ($raw | ConvertFrom-Json).data.repository.issues
+                foreach ($n in @($pg.nodes)) { if ($n.parent) { $par[[int]$n.number] = [int]$n.parent.number } }
+                $after = if ($pg.pageInfo.hasNextPage) { $pg.pageInfo.endCursor } else { $null }
+            } while ($after)
+            foreach ($it in $items) { if ($par.ContainsKey([int]$it.id)) { $it.parent = $par[[int]$it.id] } }
             $cache.items = $items; $cache.at = Get-Date
             $items
         }.GetNewClosure()
@@ -1019,7 +1031,7 @@ function Set-StoredWorktree($Id, [string]$Path) { $s = Read-BoardState; $r = Get
 # ---------------------------------------------------------------- waits
 # An agent never waits silently: every wait is one record in board state (wait.ps1), read by staffing, the stop
 # hooks and the manager. A wait is cleared by the worker when it resumes, or here once its condition is gone.
-$script:WaitKinds = 'operator', 'ci', 'merge-queue', 'manager', 'slot', 'self'
+$script:WaitKinds = 'operator', 'ci', 'merge-queue', 'manager', 'slot', 'self', 'review'
 function Set-StoredWait($Id, [string]$On, [string]$What, [string]$State) {
     $s = Read-BoardState; $r = Get-ItemRecord $s $Id
     $r['wait'] = @{ on = $On; what = $What; state = $State; at = (Get-Date).ToUniversalTime().ToString('o') }; Write-BoardState $s
@@ -1084,7 +1096,7 @@ function Test-OperatorActed($Id, [string]$State) {
     $spec = if ($r['spec'] -and $r['spec'] -is [System.Collections.IDictionary] -and $r['spec']['approval']) { @("$($r['spec']['approval']['at'])") } else { @() }
     [bool](@($ap + $spec | Where-Object { $_ -and (-not $entered -or $_ -gt $entered) }).Count)
 }
-function Format-Wait($Wait) { $who = if ("$($Wait['on'])" -eq 'operator') { 'the operator' } elseif ("$($Wait['on'])" -eq 'self') { 'its own run' } else { "$($Wait['on'])" }; "waiting on ${who}: $($Wait['what'])" }
+function Format-Wait($Wait) { $who = if ("$($Wait['on'])" -eq 'operator') { 'the operator' } elseif ("$($Wait['on'])" -eq 'self') { 'its own run' } elseif ("$($Wait['on'])" -eq 'review') { 'a reviewer (Fable, blind review or a subagent)' } else { "$($Wait['on'])" }; "waiting on ${who}: $($Wait['what'])" }
 
 # ---------------------------------------------------------------- the worker's next step
 # The one next step for an item, read-only: kind 'step' (something to do now), 'wait' (a recorded wait stands) or
@@ -1558,11 +1570,10 @@ function Get-OpenQuestions([string]$Evidence, $Item = $null) {
             }
         }
     }
-    # Only the watch closes a question, from the operator's reply: it writes 'answered: "<reply>" (<who>, <when>)'.
-    # A question closed any other way (a worker marking it answered to pass this check) still waits for the operator.
+    # The operator answers in chat; the worker reconciles his answer into the spec and the files, and removes the
+    # question. Only a question still marked open waits; nothing searches anywhere for an answer.
     $lines = @([regex]::Matches($s, '(?im)^\s*-\s*(Q-\d+)\b([^\n]*)$'))
-    $self = @($lines | Where-Object { $_.Groups[2].Value -notmatch '(?i)\bopen\s*$' -and $_.Groups[2].Value -notmatch '(?i)\banswered:\s*".*"\s*\([^()]+,[^()]+\)\s*$' } |
-        ForEach-Object { @{ id = $_.Groups[1].Value; text = $_.Groups[2].Value.Trim(); why = 'not answered by the operator through the watch'; kind = 'self' } })
+    $self = @()
     # An id names one question: a reused id lets an answer to one close the other.
     $reused = @($lines | Group-Object { $_.Groups[1].Value.ToUpper() } | Where-Object Count -gt 1 |
         ForEach-Object { @{ id = $_.Group[0].Groups[1].Value; text = ''; why = "id used $($_.Count) times"; kind = 'reused' } })
@@ -1690,8 +1701,9 @@ function Get-AssumptionProblem([string]$Text, [switch]$AllowNotValidated) {
     if (-not $s) { return "the Assumptions section is empty (list each assumption, or write None)" }
     if ($s -match '(?i)^none\.?$') { return $null }
     foreach ($line in @($s -split "`n" | ForEach-Object { $_.Trim() } | Where-Object { $_ })) {
-        if ($line -match '(?i)\bNot validated:') { if (-not $AllowNotValidated) { return "an assumption is not validated: $line" } }
-        elseif ($line -notmatch '(?i)\bValidated:') { return "an assumption says neither 'Validated:' nor 'Not validated:': $line" }
+        # "Validated:" and "Validated by <how>:" both say how it was checked (#3427).
+        if ($line -match '(?i)\bNot validated\b[^:\n]{0,40}:') { if (-not $AllowNotValidated) { return "an assumption is not validated: $line" } }
+        elseif ($line -notmatch '(?i)\bValidated\b[^:\n]{0,40}:') { return "an assumption says neither 'Validated:' nor 'Not validated:': $line" }
     }
     $null
 }
@@ -1796,6 +1808,11 @@ function Invoke-WorkflowManager {
         foreach ($cand in @(Get-PullOrder $Config @($all | Where-Object { $_.state -eq $w.name -and $_.tags -notcontains $blocked -and $handedIds -notcontains "$($_.id)" -and -not $grouped.ContainsKey("$($_.id)") }))) {
             # An Expedite item is pulled even into a full state; the others wait for a free slot.
             if ($free -le 0 -and -not (Test-IsExpedited $Config $cand)) { break }
+            # Pulled only once its move into the next state would pass (Specified -> Building needs the spec agreed):
+            # one that would not stays in the queue, and what it lacks is listed for the operator, not pulled.
+            if ($w['pullWhenReady']) { $pt = Test-Move -Config $Config -Item $cand -To $next.name -Adapter $Adapter -Root $Root -AllItems $all }
+            $lack = @(if ($w['pullWhenReady']) { $pt.failures | Where-Object { $_ -notmatch ' is full \(' } })
+            if ($lack.Count) { $report.attention += @{ kind = 'not-ready'; id = $cand.id; state = $w.name; detail = ($lack -join '; ') }; continue }
             # Which worker owns an item is kept in the board state only.
             $owner = Get-StoredWkr $cand.id
             if (-not $owner -and $cand.ContainsKey('parent') -and $cand.parent) { $owner = Get-StoredWkr $cand.parent }
@@ -1856,6 +1873,7 @@ function Format-AttentionList($Report) {
             'question'     { "- #$($a.id) has open question **$($a.question)**." }
             'hung'         { "- #$($a.id) is hung in $($a.state): $($a.detail)." }
             'expedite-unapproved' { "- #$($a.id) is tagged Expedite without the operator's recorded approval; it is pulled in the usual order." }
+            'not-ready'    { "- #$($a.id) waits in $($a.state) and is not pulled until: $($a.detail)." }
             'pull-refused' { "- #$($a.id) could not be pulled from $($a.state): $($a.detail)." }
             default        { "- #$($a.id): $($a.kind)" }
         }

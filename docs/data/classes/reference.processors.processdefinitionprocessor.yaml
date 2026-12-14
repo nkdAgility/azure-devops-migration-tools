@@ -18,8 +18,8 @@ configurationSamples:
     {
       "$type": "ProcessDefinitionProcessorOptions",
       "Enabled": false,
-      "Processes": null,
-      "ProcessMaps": null,
+      "Processes": {},
+      "ProcessMaps": {},
       "UpdateProcessDetails": false,
       "MaxDegreeOfParallelism": 0,
       "SourceName": null,
@@ -44,20 +44,20 @@ options:
   dotNetType: System.Collections.Generic.List`1[[MigrationTools.Enrichers.IProcessorEnricherOptions, MigrationTools, Version=0.0.0.0, Culture=neutral, PublicKeyToken=null]], System.Private.CoreLib, Version=8.0.0.0, Culture=neutral, PublicKeyToken=7cec85d7bea7798e
 - parameterName: MaxDegreeOfParallelism
   type: Int32
-  description: Maximum number of parallel operations to execute simultaneously during process definition migration to optimize performance.
+  description: Maximum number of organisation-level fields synchronised at the same time. Processes themselves are synchronised one at a time, because they share organisation-level fields and work item type state.
   defaultValue: missing XML code comments
   isRequired: false
   dotNetType: System.Int32, System.Private.CoreLib, Version=8.0.0.0, Culture=neutral, PublicKeyToken=7cec85d7bea7798e
 - parameterName: Processes
   type: Dictionary
-  description: Dictionary mapping process names to lists of work item type names to be included in the migration. If null, all work item types will be migrated.
-  defaultValue: missing XML code comments
+  description: Dictionary mapping process names to lists of work item type names to be included in the migration. When omitted or empty, or for the key "*", every custom (inherited) process in the source is migrated; system processes are skipped. A work item type list of "*" means every work item type.
+  defaultValue: '{}'
   isRequired: false
   dotNetType: System.Collections.Generic.Dictionary`2[[System.String, System.Private.CoreLib, Version=8.0.0.0, Culture=neutral, PublicKeyToken=7cec85d7bea7798e],[System.Collections.Generic.List`1[[System.String, System.Private.CoreLib, Version=8.0.0.0, Culture=neutral, PublicKeyToken=7cec85d7bea7798e]], System.Private.CoreLib, Version=8.0.0.0, Culture=neutral, PublicKeyToken=7cec85d7bea7798e]], System.Private.CoreLib, Version=8.0.0.0, Culture=neutral, PublicKeyToken=7cec85d7bea7798e
 - parameterName: ProcessMaps
   type: Dictionary
-  description: Dictionary mapping source process names to target process names for process template transformations during migration.
-  defaultValue: missing XML code comments
+  description: Dictionary mapping source process names to target process names for process template transformations during migration. When omitted or empty, every process keeps its source name.
+  defaultValue: '{}'
   isRequired: false
   dotNetType: System.Collections.Generic.Dictionary`2[[System.String, System.Private.CoreLib, Version=8.0.0.0, Culture=neutral, PublicKeyToken=7cec85d7bea7798e],[System.String, System.Private.CoreLib, Version=8.0.0.0, Culture=neutral, PublicKeyToken=7cec85d7bea7798e]], System.Private.CoreLib, Version=8.0.0.0, Culture=neutral, PublicKeyToken=7cec85d7bea7798e
 - parameterName: RefName

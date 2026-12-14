@@ -41,6 +41,10 @@ So that uploaded images are readable by every user in the target, each image is 
 
 Destroying work items needs the **Permanently delete work items** permission in the target project. If the account cannot destroy a placeholder, the run continues and logs a warning that lists the placeholder IDs so you can remove them manually. A placeholder can also be left behind if the process is killed before the end of the run; search the target for the title above to find it.
 
+### Turning It Off
+
+The tool runs only when its own `Enabled` is `true` and, in `TfsWorkItemMigrationProcessor`, `FixHtmlAttachmentLinks` is also `true`. `TfsWorkItemOverwriteProcessor` checks `Enabled` only. Turn it off where the tool cannot work, for example on an older TFS that lacks the REST APIs it uses: when it is off it makes no REST call. The run then starts with a warning, because embedded images are not migrated and still point at the source.
+
 ### Use Cases
 
 Common scenarios where the TFS Embedded Images Tool is essential:

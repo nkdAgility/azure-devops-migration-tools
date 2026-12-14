@@ -115,3 +115,37 @@ Re-running Plans and Suites into an existing target plan adds the Test Cases mis
 ### sharedsteps-3256
 
 Seeds a Shared Steps, a Shared Parameter and a Test Case that uses both. `config.json` migrates only the Test Case, and `assert.ps1` (default `-Expect Unresolved`, the shape the done-check proof runs) checks that both references keep their source ids and are reported (two warnings, two `reference-left-on-source` review rows, and the summary count). `config-all.json` then migrates all three, and `assert.ps1 -Expect Resolved` checks that the re-run points both references at the target copies. `run.ps1` does all of it in one go (seed, both runs, both assertions, then deletes the scratch projects) and exits 0 only when both pass. (#3256)
+
+### richhtml (#3273, #3427)
+
+A Description with entities, emoji, supplementary-plane letters, links, a work item mention and an embedded image.
+`seed.ps1` takes projects `Src`, `Tgt`, `TgtLinkOff` and `TgtImagesOff`, so the proof runs it in pool projects.
+
+- `config.json` (both embedded-HTML tools on) must exit 0; `assert.ps1` checks the Description arrives exactly, apart
+  from the intended rewrites, with the image a target attachment and the mention pointing at the target item.
+- `config-linkoff.json` (`TfsWorkItemEmbededLinkTool` off) into `TgtLinkOff`: the run warns that mention links will
+  not be fixed, logs no mention-link fixing, leaves the mention at the source and still fixes the image.
+- `config-imagesoff.json` (`TfsEmbededImagesTool` off) into `TgtImagesOff`: the run warns that images will not be
+  migrated, logs no image fixing, leaves the image at the source and still fixes the mention.
+- `config-overwrite.json` runs `TfsWorkItemOverwriteProcessor` over `TgtImagesOff` with the images tool on and the link
+  tool off: it warns only about mention links and turns the image into a target attachment.
+
+## Collections outside Azure DevOps Services
+
+A scenario may point an endpoint at a collection that is not on `dev.azure.com` (an on-premises server, or an unreachable address to prove a failure path) when `-AllowedOrganisation` names it. The harness runs such a collection as named, without a pool lookup; pool labels apply only to Azure DevOps Services endpoints, and `E2EAzDo.psm1` still refuses any Azure DevOps org outside the test orgs (#3434).
+
+## Manual scenarios
+
+### procdef-defaults
+
+`ProcessDefinitionProcessor` with `Processes` or `ProcessMaps` left out (#3454). Run by hand, not by the proof:
+`seed.ps1` (which creates `amt3454-scratch` and `amt3454-scratch2` in the source org), then `Invoke-MigrationE2E.ps1`
+with one of its configs, then `cleanup.ps1` in the same session, or on the seed's machine with `AMTE2E_POOL_OWNER` set
+to the seed's owner (a pool lease is held by machine and owner together). Cleanup releases the pool projects and
+deletes `amt3454-scratch`, `amt3454-scratch2` and `amt3454-scratch-tgt` from both orgs.
+
+- `config.json`: `Processes` names `amt3454-scratch` only, `ProcessMaps` left out. Exits 0, the process created in the target under its own name.
+- `config-processes-omitted.json`: `Processes` left out. Run on `main` only, to show the crash: on a fixed build it
+  would write every custom source process to the shared target.
+- `config-two-processes.json`: `amt3454-scratch` and `amt3454-scratch2`, each with a customised User Story; each reaches the target with its own User Story.
+- `config-both-set.json`: both set, mapping to `amt3454-scratch-tgt`; exits 0 on `main` and on the fix.

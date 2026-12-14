@@ -57,7 +57,7 @@ edits:
     step:
       id: nkda-blind-review-clean
       type: shell
-      run: "pwsh -NoProfile -File .specify/extensions/engineering-checks/scripts/open-findings.ps1 -File .specify/reviews/blind-review.md"
+      run: "pwsh -NoProfile -File .specify/extensions/engineering-checks/scripts/review-done.ps1 -Record"
   - insert_after: test
     step:
       id: nkda-output-confidence

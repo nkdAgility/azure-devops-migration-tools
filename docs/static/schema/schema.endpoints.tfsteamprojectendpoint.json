@@ -124,6 +124,14 @@
         "null"
       ]
     },
+    "ConnectRetries": {
+      "description": "How many times the first connection to the collection is retried after a network failure (a timeout, a refused or dropped connection, a name lookup failure, or the server reporting it is unavailable). A 401 or any other failure is never retried. 0 turns the retry off. Default is 3.",
+      "type": "integer"
+    },
+    "ConnectRetryDelaySeconds": {
+      "description": "Seconds to wait before a connection retry, multiplied by the retry number: with 5, the waits are 5, 10 and 15 seconds. Default is 5.",
+      "type": "integer"
+    },
     "Enabled": {
       "description": "Will be used if enabled",
       "type": "boolean"

@@ -1,0 +1,39 @@
+{
+  "Serilog": {
+    "MinimumLevel": "Information"
+  },
+  "MigrationTools": {
+    "Version": "16.0",
+    "Endpoints": {
+      "Source": {
+        "EndpointType": "AzureDevOpsEndpoint",
+        "AuthenticationMode": "EntraId",
+        "AccessToken": "set-by-harness",
+        "Organisation": "https://dev.azure.com/nkdagility-adomt-source/",
+        "Project": "amt3454-src",
+        "ReflectedWorkItemIdField": "Custom.ReflectedWorkItemId"
+      },
+      "Target": {
+        "EndpointType": "AzureDevOpsEndpoint",
+        "AuthenticationMode": "EntraId",
+        "AccessToken": "set-by-harness",
+        "Organisation": "https://dev.azure.com/nkdagility-adomt-target/",
+        "Project": "amt3454-tgt",
+        "ReflectedWorkItemIdField": "Custom.ReflectedWorkItemId"
+      }
+    },
+    "Processors": [
+      {
+        "ProcessorType": "ProcessDefinitionProcessor",
+        "Enabled": true,
+        "SourceName": "Source",
+        "TargetName": "Target",
+        "UpdateProcessDetails": true,
+        "MaxDegreeOfParallelism": 1,
+        "ProcessMaps": {
+          "amt3454-scratch": "amt3454-scratch-tgt"
+        }
+      }
+    ]
+  }
+}

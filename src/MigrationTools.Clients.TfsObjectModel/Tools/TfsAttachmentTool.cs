@@ -60,12 +60,7 @@ namespace MigrationTools.Tools
                 throw new ArgumentNullException(nameof(target));
             }
             Log.LogInformation("AttachmentMigrationEnricher: Migrating  {AttachmentCount} attachemnts from {SourceWorkItemID} to {TargetWorkItemID}", source.ToWorkItem().Attachments.Count, source.Id, target.Id);
-            _exportWiPath = Path.Combine(Options.ExportBasePath, source.ToWorkItem().Id.ToString());
-            if (Directory.Exists(_exportWiPath))
-            {
-                Directory.Delete(ToExtendedLengthPath(_exportWiPath), true);
-            }
-            Directory.CreateDirectory(_exportWiPath);
+            _exportWiPath = PrepareExportFolder(source.ToWorkItem().Id);
 
             int count = 0;
             foreach (Attachment wia in source.ToWorkItem().Attachments) // TODO#1 Limit to 100 attachements
@@ -109,6 +104,27 @@ namespace MigrationTools.Tools
                 Log.LogInformation("Work iTem now has {AttachmentCount} attachemnts", source.ToWorkItem().Attachments.Count);
                 CleanUpAfterSave();
             }
+        }
+
+        internal string PrepareExportFolder(int sourceWorkItemId)
+        {
+            string folder = Path.Combine(Options.ExportBasePath, sourceWorkItemId.ToString());
+            if (Directory.Exists(folder))
+            {
+                try
+                {
+                    Directory.Delete(ToExtendedLengthPath(folder), true);
+                }
+                catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
+                {
+                    // Nothing in the old folder is needed, and reusing it could upload a stale or locked file.
+                    string fresh = Path.Combine(Options.ExportBasePath, sourceWorkItemId + "-" + Guid.NewGuid().ToString("N").Substring(0, 8));
+                    Log.LogWarning(ex, "AttachmentMigrationEnricher: Unable to delete the attachment working folder {Folder}; exporting to {FreshFolder} instead.", folder, fresh);
+                    folder = fresh;
+                }
+            }
+            Directory.CreateDirectory(folder);
+            return folder;
         }
 
         public void CleanUpAfterSave()

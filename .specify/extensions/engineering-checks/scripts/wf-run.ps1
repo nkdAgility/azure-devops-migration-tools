@@ -6,7 +6,7 @@
 #   pwsh .specify/extensions/engineering-checks/scripts/wf-run.ps1 <workflow> --input key=value ...
 #   pwsh .specify/extensions/engineering-checks/scripts/wf-run.ps1 -Resume <run id> [--input key=value ...]
 [CmdletBinding(PositionalBinding = $false)]
-param([string]$Resume = '', [Parameter(ValueFromRemainingArguments)][string[]]$Rest)
+param([string]$Resume = '', [switch]$ListAllowed, [Parameter(ValueFromRemainingArguments)][string[]]$Rest)
 $ErrorActionPreference = 'Stop'
 $allowed = @(
     'PowerShell(.specify/scripts/powershell/check-prerequisites.ps1 *)'
@@ -35,6 +35,46 @@ $allowed = @(
     'PowerShell(git status *)'
     'PowerShell(git status)'
 )
+# The current item's approved paths (the "paths:" its record's front matter lists, agreed at the WP gate) may be edited
+# too, and nothing else (the operator, 2026-12-09). Read again on every start and resume, so a run that wrote them while
+# refining gets them on its next resume. An item with no paths gets no more than the list above.
+try {
+    Import-Module (Join-Path $PSScriptRoot '..\workflow\Workflow.psm1') -Force
+    if (Test-Path .specify/items/current.json) {
+        $cid = (Get-Content .specify/items/current.json -Raw | ConvertFrom-Json).number
+        $rec = Get-ItemRecordPath '.' $cid
+        if ($rec -and (Test-Path $rec)) {
+            $fm = Get-FrontMatter ((Get-Content $rec -Raw) -replace "`r`n", "`n")
+            if ($fm -and $fm.Contains('paths')) {
+                foreach ($p in @($fm['paths'] | ForEach-Object { "$_".Trim().TrimStart('/').Replace('\', '/') } | Where-Object { $_ -and $_ -notmatch '\.\.' })) { $allowed += "Edit($p)" }
+            }
+        }
+    }
+} catch { [Console]::Error.WriteLine("wf-run: the item's paths could not be read ($_); agent steps may edit only specs/ and .specify/.") }
+# The repo's own build and test commands (.specify/memory/done-checks.json) and its e2e runners (buildCommands in
+# workflow.json) may be run too, so a fix step can build and test its change (the operator, 2026-12-10). Each command
+# is allowed by its program and first word ("dotnet build *"); environment assignments in it are left out.
+try {
+    if (Test-Path .specify/memory/done-checks.json) {
+        $dc = Get-Content .specify/memory/done-checks.json -Raw | ConvertFrom-Json
+        foreach ($k in 'build', 'test') {
+            foreach ($seg in @("$($dc.$k)" -split ';' | ForEach-Object { $_.Trim() } | Where-Object { $_ -and $_ -notmatch '^\$env:' })) {
+                $w = @($seg -split '\s+' | Select-Object -First 2)
+                if ($w.Count) { $allowed += "PowerShell($($w -join ' ') *)"; $allowed += "PowerShell($($w -join ' '))" }
+            }
+        }
+    }
+    if (Test-Path .specify/memory/workflow.json) {
+        $wj = Get-Content .specify/memory/workflow.json -Raw | ConvertFrom-Json
+        foreach ($bc in @($wj.buildCommands | Where-Object { $_ })) {
+            $name = ("$bc" -replace '\\b', '' -replace '\\', '').Trim()
+            if ($name -match '^[\w.\-]+$') { $allowed += "PowerShell(*$name*)" }
+        }
+    }
+} catch { [Console]::Error.WriteLine("wf-run: the repo's build and test commands could not be read ($_); agent steps may not run them.") }
+$allowed = @($allowed | Select-Object -Unique)
+# -ListAllowed prints what agent steps may do, and runs nothing.
+if ($ListAllowed) { $allowed; exit 0 }
 $env:SPECKIT_INTEGRATION_CLAUDE_EXTRA_ARGS = '--allowedTools ' + (($allowed | ForEach-Object { '"' + $_ + '"' }) -join ' ')
 # Marks every agent the run starts as a workflow step, so chat-only hooks leave it alone.
 $env:NKDA_STEP = '1'

@@ -73,6 +73,8 @@ $labels = [ordered]@{}
 foreach ($name in $endpointNames) {
     $endpoint = $endpoints.$name
     if (-not $endpoint.Project) { continue }
+    if (-not (Get-Module E2EAzDo)) { Import-Module (Join-Path $PSScriptRoot "E2EAzDo.psm1") -Force -WarningAction SilentlyContinue }
+    if (-not (Test-E2EAzureDevOpsUrl $(if ($endpoint.Collection) { $endpoint.Collection } else { $endpoint.Organisation }))) { continue }
     $org = ([Uri]$(if ($endpoint.Collection) { $endpoint.Collection } else { $endpoint.Organisation })).Segments[-1].TrimEnd('/')
     if (-not (Get-Module E2EAzDo)) { Import-Module (Join-Path $PSScriptRoot "E2EAzDo.psm1") -Force -WarningAction SilentlyContinue }
     if (-not (Get-E2EProjectOrNull $endpoint.Project $org)) { $labels[$endpoint.Project] = $org }

@@ -47,8 +47,9 @@ if ($other) { Write-Error "#$id already has an open pull request on another bran
 git push -u origin "HEAD:refs/heads/$head"
 if ($LASTEXITCODE -ne 0) { Write-Error "could not push the branch to $head."; exit 1 }
 # A pull request already open from the topic branch, or from this local branch (opened before the topic branch was used).
-$existing = gh pr view $head --json number,body,isDraft 2>$null | ConvertFrom-Json
-if (-not $existing -and -not $Wp) { $existing = gh pr view --json number,body,isDraft 2>$null | ConvertFrom-Json }
+# Only an open one: a merged or closed PR on the same branch is finished, and a follow-up opens a new one (#294).
+$existing = @(gh pr list --head $head --state open --json number,body,isDraft 2>$null | ConvertFrom-Json) | Select-Object -First 1
+if (-not $existing -and -not $Wp) { $existing = @(gh pr view --json number,body,isDraft,state 2>$null | ConvertFrom-Json | Where-Object { $_.state -eq 'OPEN' }) | Select-Object -First 1 }
 if (-not $existing) { "open-pr: creating the draft PR"; $base = (gh repo view --json defaultBranchRef --jq .defaultBranchRef.name); gh pr create --draft --base $base --head $head --title $title --body $body; if ($LASTEXITCODE -ne 0) { exit 1 } }
 else {
     $missing = @($mustClose | Where-Object { "$($existing.body)" -notmatch "(?i)\b(close[sd]?|fix(e[sd])?|resolve[sd]?|refs?)\s*:?\s+#$_\b" })
@@ -61,4 +62,7 @@ else {
 # Always left a draft: it is marked ready only through pr-ready.ps1, once the policies for In review pass (real-system
 # checks included). The draft is opened at the first push, so the work is visible from the start.
 "open-pr: PR $(gh pr view $head --json url --jq .url 2>$null) (draft)"
+# The local branch (agent/...) is not the PR's head (topic/...): a plain git push would make a stray branch of the local
+# name (#278). Later commits reach the PR by running this script again, which pushes HEAD to the topic branch.
+if ("$local" -and "$local" -ne $head) { "open-pr: this branch ($local) is not the PR head ($head); push later commits by running open-pr.ps1 again, never git push." }
 exit 0

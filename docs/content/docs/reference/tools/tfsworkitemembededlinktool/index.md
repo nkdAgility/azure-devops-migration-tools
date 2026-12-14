@@ -43,6 +43,10 @@ The [String Manipulator Tool](/docs/reference/tools/string-manipulator-tool/) do
 
 `IdentityFieldsToCheck` only restricts which identity *fields* the User Mapping Tool rewrites; it does not limit mention mapping.
 
+### Turning It Off
+
+The tool runs only when its own `Enabled` is `true` and, in `TfsWorkItemMigrationProcessor`, `FixHtmlAttachmentLinks` is also `true`. `TfsWorkItemOverwriteProcessor` checks `Enabled` only. When it is off it makes no REST call and does not look up target identities. The run then starts with a warning, because embedded mention links are not fixed and still point at source work items and identities.
+
 ### Use Cases
 
 Common scenarios where the TFS Work Item Embedded Link Tool is essential:

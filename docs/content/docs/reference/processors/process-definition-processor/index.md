@@ -18,6 +18,8 @@ discussionId: 2798
 
 For each source process in `Processes`, the processor finds the target process by `ProcessMaps` (or by the same name) and then syncs behaviors and work item types into it.
 
+When `Processes` is left out, is empty, or has the key `*`, every custom (inherited) process in the source is migrated, each under its own name or its `ProcessMaps` name. System processes such as Agile or Scrum cannot be changed, so they are skipped. The work item type list under `*` applies to each of those processes; a process named on its own uses its own list. When `ProcessMaps` is left out, every process keeps its source name.
+
 - **Process:** if the target process does not exist, it is created with the name from `ProcessMaps`, or with the source name when there is no map.
 - **Behaviors:** custom behaviors are created or updated. Inherited behaviors, such as *Stories* once *User Story* is customised, already exist in every derived process, so they are only updated. System behaviors are skipped.
 - **Work item types:** types that are not customised in the source are skipped. If the source type is inherited and the target only has the locked system type, the processor first creates an inherited copy of it in the target.
