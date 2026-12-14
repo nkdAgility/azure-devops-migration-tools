@@ -46,7 +46,7 @@ params:
   menu_image_light: "/images/logo-wide-transparent-light.png"
   menu_image_dark: "/images/logo-wide-transparent-dark.png"
   features:
-    configWizard: false # Enable or disable the configuration wizard feature
+    configWizard: true # the wizard builds itself from the configuration schema
 
 # Enable sitemap and robots.txt
 sitemap:
