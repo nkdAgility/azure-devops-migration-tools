@@ -10,13 +10,11 @@ aliases:
 - /wizard/
 - /configure/
 layout: config-wizard
-# The wizard does not work (#3261). It must not be live until it does, so it is
-# never rendered or listed in any environment. Keep the source for the later fix.
 
 ---
 Use this interactive wizard to build your Azure DevOps Migration Tools configuration. The wizard supports three primary migration types:
 
-- **Work Items**: Standard work item migration with pre-configured TfsWorkItemEndpoint and TfsWorkItemMigrationProcessor
+- **Work Items**: Standard work item migration with pre-configured TfsTeamProjectEndpoint and TfsWorkItemMigrationProcessor
 - **Pipelines**: Pipeline migration with pre-configured AzureDevOpsEndpoint and AzureDevOpsPipelineProcessor
 - **Custom**: Advanced scenarios with complete flexibility to configure multiple endpoints and processors
 
