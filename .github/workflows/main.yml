@@ -86,7 +86,7 @@ jobs:
           # Get Branch Name
           Write-Output "::group::Get Branch Name"
           Write-Output "-------------------------------------------"
-          $branchName = "${{ github.head_ref || github.ref_name }}"
+          $branchName = if ($env:GITHUB_HEAD_REF) { $env:GITHUB_HEAD_REF } else { $env:GITHUB_REF_NAME }
           Write-Output "We are running on: $branchName!"
           $branchSafeName = $branchName.Replace("/", "-")
           Write-Output "branchSafeName: $branchSafeName!"
@@ -223,7 +223,7 @@ jobs:
           # Get Branch Name
           Write-Output "::group::Get Branch Name"
           Write-Output "-------------------------------------------"
-          $branchName = "${{ github.head_ref || github.ref_name }}"
+          $branchName = if ($env:GITHUB_HEAD_REF) { $env:GITHUB_HEAD_REF } else { $env:GITHUB_REF_NAME }
           Write-Output "We are running on: $branchName!"
           $branchSafeName = $branchName.Replace("/", "-")
           Write-Output "branchSafeName: $branchSafeName!"

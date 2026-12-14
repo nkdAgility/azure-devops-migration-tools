@@ -10,9 +10,6 @@ permissions:
 jobs:
   pr_cleanup:
     runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      pull-requests: write
     if: ${{ !(github.event.pull_request.head.repo.fork) }}
     # Same group as the DocsRelease job in main.yml: a deploy still running for this pull request finishes first,
     # so this close removes the preview it created rather than running before it.
