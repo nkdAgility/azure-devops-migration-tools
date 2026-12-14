@@ -18,3 +18,7 @@ The layouts use no deprecated Hugo API. A build on the newest Hugo at `--logLeve
 
 When a new Hugo release deprecates something these layouts use, the layouts are changed to the
 current form; the Hugo version is not held back.
+
+## Configuration wizard page
+
+The `config-wizard` layout passes only the schema URL to the wizard (`window.migrationToolsData = { schemaURL }`); the wizard builds itself from the configuration schema and reads no `hugo.Data`. The page is published when `params.features.configWizard` is true, which it is in every environment.
