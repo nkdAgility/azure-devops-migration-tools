@@ -15,6 +15,15 @@ prose is written by hand and changes with the behaviour it describes.
 
 The behaviour behind these pages is in `platform/specs/tfs-object-model/rerun.md`.
 
+## Work item IDs
+
+- `reference/processors/tfs-workitem-migration-processor/index.md` and the `WorkItemIDs` option description in
+  `docs/data/` and `docs/static/schema/` (from `TfsWorkItemMigrationProcessorOptions`) say that the IDs narrow the
+  `WIQLQuery` result, that a listed ID the query did not return is warned about, and that the run stops when none is
+  returned (#3388).
+
+The behaviour behind this page is in `platform/specs/tfs-object-model/work-item-ids.md`.
+
 ## Embedded images and mention links
 
 - `reference/tools/tfsembededimagestool/index.md` and `reference/tools/tfsworkitemembededlinktool/index.md` each have a
