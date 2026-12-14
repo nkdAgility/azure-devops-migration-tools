@@ -47,8 +47,9 @@ if ($other) { Write-Error "#$id already has an open pull request on another bran
 git push -u origin "HEAD:refs/heads/$head"
 if ($LASTEXITCODE -ne 0) { Write-Error "could not push the branch to $head."; exit 1 }
 # A pull request already open from the topic branch, or from this local branch (opened before the topic branch was used).
-$existing = gh pr view $head --json number,body,isDraft 2>$null | ConvertFrom-Json
-if (-not $existing -and -not $Wp) { $existing = gh pr view --json number,body,isDraft 2>$null | ConvertFrom-Json }
+# Only an open one: a merged or closed PR on the same branch is finished, and a follow-up opens a new one (#294).
+$existing = @(gh pr list --head $head --state open --json number,body,isDraft 2>$null | ConvertFrom-Json) | Select-Object -First 1
+if (-not $existing -and -not $Wp) { $existing = @(gh pr view --json number,body,isDraft,state 2>$null | ConvertFrom-Json | Where-Object { $_.state -eq 'OPEN' }) | Select-Object -First 1 }
 if (-not $existing) { "open-pr: creating the draft PR"; $base = (gh repo view --json defaultBranchRef --jq .defaultBranchRef.name); gh pr create --draft --base $base --head $head --title $title --body $body; if ($LASTEXITCODE -ne 0) { exit 1 } }
 else {
     $missing = @($mustClose | Where-Object { "$($existing.body)" -notmatch "(?i)\b(close[sd]?|fix(e[sd])?|resolve[sd]?|refs?)\s*:?\s+#$_\b" })
