@@ -51,6 +51,28 @@ try {
         }
     }
 } catch { [Console]::Error.WriteLine("wf-run: the item's paths could not be read ($_); agent steps may edit only specs/ and .specify/.") }
+# The repo's own build and test commands (.specify/memory/done-checks.json) and its e2e runners (buildCommands in
+# workflow.json) may be run too, so a fix step can build and test its change (the operator, 2026-12-10). Each command
+# is allowed by its program and first word ("dotnet build *"); environment assignments in it are left out.
+try {
+    if (Test-Path .specify/memory/done-checks.json) {
+        $dc = Get-Content .specify/memory/done-checks.json -Raw | ConvertFrom-Json
+        foreach ($k in 'build', 'test') {
+            foreach ($seg in @("$($dc.$k)" -split ';' | ForEach-Object { $_.Trim() } | Where-Object { $_ -and $_ -notmatch '^\$env:' })) {
+                $w = @($seg -split '\s+' | Select-Object -First 2)
+                if ($w.Count) { $allowed += "PowerShell($($w -join ' ') *)"; $allowed += "PowerShell($($w -join ' '))" }
+            }
+        }
+    }
+    if (Test-Path .specify/memory/workflow.json) {
+        $wj = Get-Content .specify/memory/workflow.json -Raw | ConvertFrom-Json
+        foreach ($bc in @($wj.buildCommands | Where-Object { $_ })) {
+            $name = ("$bc" -replace '\\b', '' -replace '\\', '').Trim()
+            if ($name -match '^[\w.\-]+$') { $allowed += "PowerShell(*$name*)" }
+        }
+    }
+} catch { [Console]::Error.WriteLine("wf-run: the repo's build and test commands could not be read ($_); agent steps may not run them.") }
+$allowed = @($allowed | Select-Object -Unique)
 # -ListAllowed prints what agent steps may do, and runs nothing.
 if ($ListAllowed) { $allowed; exit 0 }
 $env:SPECKIT_INTEGRATION_CLAUDE_EXTRA_ARGS = '--allowedTools ' + (($allowed | ForEach-Object { '"' + $_ + '"' }) -join ' ')
