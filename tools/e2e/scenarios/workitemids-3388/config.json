@@ -6,7 +6,7 @@
       "Source": {
         "EndpointType": "TfsTeamProjectEndpoint",
         "Collection": "https://dev.azure.com/nkdagility-adomt-source/",
-        "Project": "amte2e-3388-ids-src",
+        "Project": "amt3388-isrc",
         "ReflectedWorkItemIdField": "Custom.ReflectedWorkItemId",
         "AllowCrossProjectLinking": false,
         "Authentication": { "AuthenticationMode": "EntraId" },
@@ -15,7 +15,7 @@
       "Target": {
         "EndpointType": "TfsTeamProjectEndpoint",
         "Collection": "https://dev.azure.com/nkdagility-adomt-target/",
-        "Project": "amte2e-3388-ids-tgt",
+        "Project": "amt3388-itgt",
         "ReflectedWorkItemIdField": "Custom.ReflectedWorkItemId",
         "AllowCrossProjectLinking": false,
         "Authentication": { "AuthenticationMode": "EntraId" },
@@ -25,8 +25,8 @@
     "CommonTools": {
       "TfsNodeStructureTool": {
         "Enabled": true,
-        "Areas": { "Filters": [], "Mappings": [ { "Match": "^amte2e-3388-ids-src([\\\\]?.*)$", "Replacement": "amte2e-3388-ids-tgt$1" } ] },
-        "Iterations": { "Filters": [], "Mappings": [ { "Match": "^amte2e-3388-ids-src([\\\\]?.*)$", "Replacement": "amte2e-3388-ids-tgt$1" } ] },
+        "Areas": { "Filters": [], "Mappings": [ { "Match": "^amt3388-isrc([\\\\]?.*)$", "Replacement": "amt3388-itgt$1" } ] },
+        "Iterations": { "Filters": [], "Mappings": [ { "Match": "^amt3388-isrc([\\\\]?.*)$", "Replacement": "amt3388-itgt$1" } ] },
         "ShouldCreateMissingRevisionPaths": true,
         "ReplicateAllExistingNodes": true
       },

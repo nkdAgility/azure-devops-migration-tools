@@ -132,13 +132,12 @@ A Description with entities, emoji, supplementary-plane letters, links, a work i
 
 ### workitemids-3388
 
-`seed.ps1` creates four source work items (A to D) and prints the `MigrationTools__Processors__0__WorkItemIDs__n`
-environment variables that list A, B and an ID that does not exist (2147480000).
+`seed.ps1` takes `Src`, `Tgt` and `IdsTgt` and seeds four User Stories (A to D) in `Src`.
 
-- `config.json` (default `WIQLQuery` plus those IDs) must exit 0; `assert.ps1` checks that only A and B reach the target,
-  C and D do not, and the log warns about the missing ID.
-- `config-notfound.json` lists only an ID that does not exist, into its own target: the run must exit non-zero and
-  migrate nothing. (#3388)
+- `config.json` (no `WorkItemIDs`) into `Tgt` must exit 0 with all four stories migrated, as before the change.
+- `assert.ps1` then runs two more migrations into `IdsTgt` with `WorkItemIDs` set in a copy of the config: only an ID
+  that does not exist (2147480000) must exit non-zero and migrate nothing; A, B and that ID must exit 0, migrate only A
+  and B, warn about the missing ID and report a selection of 2. `-BuildOutput` runs main's build. (#3388)
 
 ## Collections outside Azure DevOps Services
 
