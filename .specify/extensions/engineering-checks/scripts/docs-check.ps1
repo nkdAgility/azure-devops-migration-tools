@@ -29,6 +29,10 @@ $changed = foreach ($d in @(@('--name-only', "$Base...HEAD"), @('--name-only'), 
     if ($LASTEXITCODE -ne 0) { Write-Error "git diff $($d -join ' ') failed; the changed files are not known."; exit 1 }
     $out
 }
+# New files count too: a workflow run step writes docs it may not stage or commit.
+$new = @(git ls-files --others --exclude-standard)
+if ($LASTEXITCODE -ne 0) { Write-Error "git ls-files failed; the new files are not known."; exit 1 }
+$changed = @($changed) + $new
 $changed = @($changed | Where-Object { $_ } | Sort-Object -Unique)
 
 if (-not (Test-Path "$root/systems.md")) { $failures.Add("$root/systems.md is missing: the repo has not listed its systems") }
