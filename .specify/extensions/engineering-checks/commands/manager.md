@@ -53,6 +53,8 @@ A check-in that finds no change is never the whole report. For each item that ha
 
 ## Status
 
+When the operator says "status" (alone, or with punctuation), produce exactly this, every time. Draw the cards with the visualize tool (load `mcp__visualize__show_widget` and its `read_me` first). A text answer is not a status.
+
 When the operator asks for status, show one card per worker: its WKR id, its system, and a one-line summary of its items. Under it, one row per item: the issue number, a plain title, how long it has been open (in hours, or days once past a day), its state as read from the board, how long it has been in that state, and where it stands (the next step, or what it waits on). For a worker on a parent, show the parent's row, then each child item indented with its own state and where it stands. Then the worker's open PRs, one row each. End with a card for items no worker holds. Check each row against the board and the worker's latest turns, and say so where a worker's account disagrees with the facts. Never show a row as not checked: check that worker first. Draw it as visual cards in the chat, one rendered card per worker with the state colours below, never as text, a list or a table. Build them fresh each time from what is true now:
 
 - the workers, and the items each one holds, from your linked worker sessions;
@@ -61,7 +63,7 @@ When the operator asks for status, show one card per worker: its WKR id, its sys
 - how long each item has been open and in its state, from the board and the move records;
 - where each item stands, from that worker's latest turn.
 
-Colour each state the same way every time: Validating blue, Approved green, Specifying and Refining amber, and Refined, Closed, Removed and Draft grey. Under the cards, say in one sentence where the states and notes came from.
+Colour each state the same way every time: Proposed and Approved green; Refining, Refined, Specifying and Specified amber; Ready and Building purple; In review and Validating blue; Closed, Removed and Draft grey. Under the cards, say in one sentence where the states and notes came from.
 
 ## New work from the operator
 
