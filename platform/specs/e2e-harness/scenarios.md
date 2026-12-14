@@ -130,6 +130,16 @@ A Description with entities, emoji, supplementary-plane letters, links, a work i
 - `config-overwrite.json` runs `TfsWorkItemOverwriteProcessor` over `TgtImagesOff` with the images tool on and the link
   tool off: it warns only about mention links and turns the image into a target attachment.
 
+### workitemids-3388
+
+`seed.ps1` creates four source work items (A to D) and prints the `MigrationTools__Processors__0__WorkItemIDs__n`
+environment variables that list A, B and an ID that does not exist (2147480000).
+
+- `config.json` (default `WIQLQuery` plus those IDs) must exit 0; `assert.ps1` checks that only A and B reach the target,
+  C and D do not, and the log warns about the missing ID.
+- `config-notfound.json` lists only an ID that does not exist, into its own target: the run must exit non-zero and
+  migrate nothing. (#3388)
+
 ## Collections outside Azure DevOps Services
 
 A scenario may point an endpoint at a collection that is not on `dev.azure.com` (an on-premises server, or an unreachable address to prove a failure path) when `-AllowedOrganisation` names it. The harness runs such a collection as named, without a pool lookup; pool labels apply only to Azure DevOps Services endpoints, and `E2EAzDo.psm1` still refuses any Azure DevOps org outside the test orgs (#3434).
