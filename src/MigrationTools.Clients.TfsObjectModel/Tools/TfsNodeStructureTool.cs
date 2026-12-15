@@ -28,6 +28,32 @@ namespace MigrationTools.Tools
         Iteration
     }
 
+    internal enum ResolvedPathKind
+    {
+        /// <summary>A mapping in the options matched the path.</summary>
+        Mapped,
+
+        /// <summary>No mapping matched; the source project name became the target project name.</summary>
+        ProjectRenamed,
+
+        /// <summary>The path is gone from the source and is placed under the historical path.</summary>
+        Historical
+    }
+
+    internal sealed class ResolvedTargetPath
+    {
+        public ResolvedTargetPath(string sourcePath, string targetUserPath, ResolvedPathKind kind)
+        {
+            SourcePath = sourcePath;
+            TargetUserPath = targetUserPath;
+            Kind = kind;
+        }
+
+        public string SourcePath { get; }
+        public string TargetUserPath { get; }
+        public ResolvedPathKind Kind { get; }
+    }
+
     public struct TfsNodeStructureToolSettings
     {
         public string SourceProjectName;
@@ -90,6 +116,7 @@ namespace MigrationTools.Tools
             if (Options.Enabled)
             {
                 List<NodeStructureItem> nodeStructureMissingItems = GetMissingRevisionNodes(processor, sourceWorkItems);
+                LogHistoricalCounts();
                 if (ValidateTargetNodesExist(nodeStructureMissingItems))
                 {
                     Log.LogError("Missing Iterations in Target preventing progress, check log for list. To continue you MUST configure IterationMaps or AreaMaps that matches the missing paths..");
@@ -139,6 +166,100 @@ namespace MigrationTools.Tools
             }
 
             return Regex.Replace(sourceNodePath, lastResortRule.Key, lastResortRule.Value, RegexOptions.IgnoreCase);
+        }
+
+        // User paths (project name first, no Area or Iteration segment) of every node in the source project, per structure type,
+        // read once from the source and compared without case.
+        private readonly Dictionary<TfsNodeStructureType, HashSet<string>> _sourceTreePaths = new Dictionary<TfsNodeStructureType, HashSet<string>>();
+
+        private readonly HashSet<string> _placedUnderHistorical = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        private readonly HashSet<string> _resolvedToExisting = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        private int _historicalNodesCreated;
+
+        /// <summary>Distinct source paths placed under the historical path in this run, whether the node was created or already there.</summary>
+        internal int PlacedUnderHistorical => _placedUnderHistorical.Count;
+
+        /// <summary>Distinct source paths that resolved to a node the target already had.</summary>
+        internal int ResolvedToExisting => _resolvedToExisting.Count;
+
+        /// <summary>Nodes this run created under the historical path.</summary>
+        internal int HistoricalNodesCreated => _historicalNodesCreated;
+
+        /// <summary>
+        /// Decides where a revision's area or iteration path lands on the target. It depends on the mappings, the options and the
+        /// source tree only, never on what the target holds, so the check and the save step always agree.
+        /// </summary>
+        internal ResolvedTargetPath ResolveTargetPath(string sourcePath, TfsNodeStructureType nodeType)
+        {
+            if (!Options.Enabled)
+            {
+                return new ResolvedTargetPath(sourcePath, GetNewNodeName(sourcePath, nodeType), ResolvedPathKind.ProjectRenamed);
+            }
+            foreach (var mapper in GetMaps(nodeType) ?? [])
+            {
+                if (Regex.IsMatch(sourcePath, mapper.Match, RegexOptions.IgnoreCase))
+                {
+                    return new ResolvedTargetPath(sourcePath, GetNewNodeName(sourcePath, nodeType), ResolvedPathKind.Mapped);
+                }
+            }
+            if (Options.RemovedPaths == RemovedPathsHandling.StopRun)
+            {
+                return new ResolvedTargetPath(sourcePath, GetNewNodeName(sourcePath, nodeType), ResolvedPathKind.ProjectRenamed);
+            }
+
+            var segments = sourcePath.Split(new[] { '\\' }, StringSplitOptions.RemoveEmptyEntries);
+            bool anchored = segments.Length > 0 && string.Equals(segments[0], _sourceProjectName, StringComparison.OrdinalIgnoreCase);
+            if (anchored && IsInSourceTree(string.Join("\\", segments), nodeType))
+            {
+                return new ResolvedTargetPath(sourcePath, GetNewNodeName(sourcePath, nodeType), ResolvedPathKind.ProjectRenamed);
+            }
+            var kept = anchored ? segments.Skip(1) : segments;
+            var historical = string.Join("\\", new[] { _targetProjectName, Options.HistoricalPath }.Concat(kept));
+            return new ResolvedTargetPath(sourcePath, historical, ResolvedPathKind.Historical);
+        }
+
+        /// <summary>Gives the tool the nodes of the source tree, as user paths, instead of reading them from the source.</summary>
+        internal void UseSourceTree(TfsNodeStructureType nodeType, IEnumerable<string> userPaths)
+        {
+            _sourceTreePaths[nodeType] = new HashSet<string>(userPaths.Select(NormalisePath), StringComparer.OrdinalIgnoreCase);
+        }
+
+        internal void UseLanguageMaps(TfsLanguageMapOptions source, TfsLanguageMapOptions target)
+        {
+            _sourceLanguageMaps = source;
+            _targetLanguageMaps = target;
+        }
+
+        private static string NormalisePath(string path) => string.Join("\\", path.Split(new[] { '\\' }, StringSplitOptions.RemoveEmptyEntries));
+
+        private bool IsInSourceTree(string userPath, TfsNodeStructureType nodeType)
+        {
+            if (!_sourceTreePaths.TryGetValue(nodeType, out var paths))
+            {
+                paths = ReadSourceTree(nodeType);
+                _sourceTreePaths[nodeType] = paths;
+            }
+            return paths.Contains(userPath);
+        }
+
+        private HashSet<string> ReadSourceTree(TfsNodeStructureType nodeType)
+        {
+            var structureName = GetLocalizedNodeStructureTypeName(nodeType, _sourceLanguageMaps);
+            var rootPath = ("\\" + _sourceProjectName + "\\" + structureName);
+            var root = _sourceRootNodes.FirstOrDefault(n => string.Equals(n.Path, rootPath, StringComparison.OrdinalIgnoreCase))
+                ?? throw new InvalidOperationException($"Unable to read the source {nodeType} tree: no node at {rootPath}.").AsMigrationToolsException(MigrationToolsException.ExceptionSource.Configuration);
+            var tree = _sourceCommonStructureService.GetNodesXml(new[] { root.Uri }, true);
+            var paths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (XmlElement node in tree.SelectNodes("//Node").OfType<XmlElement>())
+            {
+                var systemPath = node.GetAttribute("Path");
+                if (!string.IsNullOrEmpty(systemPath))
+                {
+                    paths.Add(NormalisePath(GetUserFriendlyPath(systemPath)));
+                }
+            }
+            Log.LogInformation(" Read the source {nodeType} tree once: {count} nodes", nodeType, paths.Count);
+            return paths;
         }
 
         private KeyValuePair<string, string> GetLastResortRemappingRule()
@@ -395,8 +516,9 @@ namespace MigrationTools.Tools
             if (Options.Enabled)
             {
                 EntryForProcessorType(processor);
-                Log.LogDebug("TfsNodeStrictureTool: ReplicateAllExistingNodes={ReplicateAllExistingNodes}", Options.ReplicateAllExistingNodes);
-                if (Options.ReplicateAllExistingNodes)
+                LogObsoleteOptionNames();
+                Log.LogDebug("TfsNodeStrictureTool: CopyAllSourceNodes={CopyAllSourceNodes}", Options.CopyAllSourceNodesEnabled);
+                if (Options.CopyAllSourceNodesEnabled)
                 {
                     Log.LogInformation("Migrating all Nodes before the Processor run.");
                     ObjectModelStepGuard.Run("Node structure migration", processor.Target.Options.Collection?.ToString(), MigrateAllNodeStructures);
@@ -410,6 +532,14 @@ namespace MigrationTools.Tools
             else
             {
                 Log.LogWarning("TfsNodeStructureTool: TfsNodeStructureTool is disabled! This may cause work item migration errors! ");
+            }
+        }
+
+        internal void LogObsoleteOptionNames()
+        {
+            foreach (var warning in Options.ObsoleteNameWarnings())
+            {
+                Log.LogWarning("{warning}", warning);
             }
         }
 
@@ -594,7 +724,7 @@ namespace MigrationTools.Tools
 
             LoadTargetTree(structureParent);
 
-            if (Options.MigrateRootNodes)
+            if (Options.IncludeRootNodeEnabled)
             {
                 XmlElement mainNode = sourceTree.ChildNodes.OfType<XmlElement>().First();
                 CreateNewRootNode(mainNode, nodeStructureType);
@@ -691,6 +821,11 @@ namespace MigrationTools.Tools
         public List<NodeStructureItem> CheckForMissingPaths(TfsProcessor processor, List<WorkItemData> workItems, TfsNodeStructureType nodeType)
         {
             EntryForProcessorType(processor);
+            return CheckForMissingPaths(workItems, nodeType, processor.Target.Options.Collection?.ToString());
+        }
+
+        internal List<NodeStructureItem> CheckForMissingPaths(List<WorkItemData> workItems, TfsNodeStructureType nodeType, string targetCollection)
+        {
             Log.LogDebug("TfsNodeStructureTool:CheckForMissingPaths");
             _targetCommonStructureService.ClearProjectInfoCache();
 
@@ -711,9 +846,11 @@ namespace MigrationTools.Tools
                 Log.LogDebug("TfsNodeStructureTool:CheckForMissingPaths:Checking::{sourceSystemPath}", missingItem.sourceSystemPath);
                 Log.LogTrace("TfsNodeStructureTool:CheckForMissingPaths:Checking::{@missingItem}", missingItem);
                 bool keepProcessing = true;
+                ResolvedTargetPath resolved = null;
                 try
                 {
-                    missingItem.targetPath = GetNewNodeName(missingItem.sourcePath, nodeType);
+                    resolved = ResolveTargetPath(missingItem.sourcePath, nodeType);
+                    missingItem.targetPath = resolved.TargetUserPath;
                     Log.LogTrace("TfsNodeStructureTool:CheckForMissingPaths:GetNewNodeName::{@missingItem}", missingItem);
                 }
                 catch (NodePathNotAnchoredException)
@@ -734,20 +871,26 @@ namespace MigrationTools.Tools
                 {
                     missingItem.targetSystemPath = GetSystemPath(missingItem.targetPath, nodeType, _targetLanguageMaps);
                     missingItem.sourceSystemPath = GetSystemPath(missingItem.sourcePath, nodeType, _sourceLanguageMaps);
+                    if (resolved.Kind == ResolvedPathKind.Historical)
+                    {
+                        PlaceUnderHistorical(missingItem, targetCollection);
+                        continue;
+                    }
                     PopulateIterationDatesFronSource(missingItem);
                     try
                     {
                         Log.LogDebug("TfsNodeStructureTool:CheckForMissingPaths:CheckTarget::{targetSystemPath}", missingItem.targetSystemPath);
                         FindTargetNode(missingItem.targetSystemPath);
+                        _resolvedToExisting.Add(missingItem.sourcePath);
                         Log.LogTrace("TfsNodeStructureTool:CheckForMissingPaths:CheckTarget::FOUND::{@missingItem}::FOUND", missingItem);
                     }
                     catch
                     {
                         Log.LogDebug("TfsNodeStructureTool:CheckForMissingPaths:CheckTarget::NOTFOUND:{targetSystemPath}", missingItem.targetSystemPath);
-                        if (Options.ShouldCreateMissingRevisionPaths && ShouldCreateNode(missingItem.targetSystemPath, nodeType))
+                        if (Options.CreateMissingPathsEnabled && ShouldCreateNode(missingItem.targetSystemPath, nodeType))
                         {
 
-                            ObjectModelStepGuard.Run("Creating missing area and iteration paths", processor.Target.Options.Collection?.ToString(),
+                            ObjectModelStepGuard.Run("Creating missing area and iteration paths", targetCollection,
                                 () => GetOrCreateNode(missingItem.targetSystemPath, missingItem.startDate, missingItem.finishDate));
                         }
                         else
@@ -763,11 +906,46 @@ namespace MigrationTools.Tools
                     }
                 }
             }
-            if (Options.ShouldCreateMissingRevisionPaths)
+            if (Options.CreateMissingPathsEnabled || _historicalNodesCreated > 0)
             {
                 _targetCommonStructureService.ClearProjectInfoCache();
             }
             return missingPaths;
+        }
+
+        private void PlaceUnderHistorical(NodeStructureItem item, string targetCollection)
+        {
+            bool existed = true;
+            try
+            {
+                FindTargetNode(item.targetSystemPath);
+            }
+            catch
+            {
+                existed = false;
+            }
+            if (!existed)
+            {
+                try
+                {
+                    ObjectModelStepGuard.Run("Creating historical area and iteration paths", targetCollection,
+                        () => GetOrCreateNode(item.targetSystemPath, null, null));
+                }
+                catch (Exception ex)
+                {
+                    throw new MigrationRunStoppedException(
+                        $"Could not create the historical node '{item.targetSystemPath}' on the target for the source path '{item.sourcePath}': {ex.Message}", ex);
+                }
+                _historicalNodesCreated++;
+                Log.LogInformation(" Created historical {nodeType} node {targetSystemPath} for source path {sourcePath}", item.nodeType, item.targetSystemPath, item.sourcePath);
+            }
+            _placedUnderHistorical.Add(item.nodeType + ":" + item.sourcePath);
+        }
+
+        private void LogHistoricalCounts()
+        {
+            Log.LogInformation("Paths placed under {historicalPath}: {placed}; paths resolved to an existing target node: {existing}; nodes created under {historicalPath}: {created}",
+                Options.HistoricalPath, PlacedUnderHistorical, ResolvedToExisting, HistoricalNodesCreated);
         }
 
         private void PopulateIterationDatesFronSource(NodeStructureItem missingItem)

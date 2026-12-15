@@ -138,7 +138,7 @@ _NOTE: You need `\\` to escape a `\` in the pattern, and `\\` to escape a `\` in
 }
 ```
 
-This maps all `OldProjectName` area or iterations to a similar new node, preserving the entire path structure. If you have `ShouldCreateMissingRevisionPaths` enabled, it will create missing nodes automatically.
+This maps all `OldProjectName` area or iterations to a similar new node, preserving the entire path structure. If you have `CreateMissingPaths` enabled, it will create missing nodes automatically.
 
 ### Project Rename to Root Only
 
@@ -243,9 +243,30 @@ Here's a complete example showing the TfsNodeStructureTool configuration with bo
       }
     ]
   },
-  "ShouldCreateMissingRevisionPaths": true,
-  "ReplicateAllExistingNodes": true
+  "CreateMissingPaths": true,
+  "CopyAllSourceNodes": true
 }
 ```
+
+The old names `ShouldCreateMissingRevisionPaths`, `ReplicateAllExistingNodes` and `MigrateRootNodes` still work and log one warning each; rename them to `CreateMissingPaths`, `CopyAllSourceNodes` and `IncludeRootNode`.
+
+## Paths with no mapping: the Historical node
+
+Work items keep their history, and old revisions can use area or iteration paths that no longer exist in the source project (deleted or renamed teams and sprints, or paths from another project). You do not need to write a mapping for each of them. By default (`"RemovedPaths": "PlaceUnderHistorical"`) the tool creates each such path under a `Historical` node on the target and saves the revision on it:
+
+| Source path | Target path |
+|---|---|
+| `SrcProj\Team A\Old` | `TgtProj\Historical\Team A\Old` |
+| `OtherProj\Area51\Team` | `TgtProj\Historical\OtherProj\Area51\Team` |
+
+- A path that a mapping matches always goes where the mapping says, and a path that still exists in the source project is never placed under `Historical`.
+- The nodes are created while the run validates, before any work item is migrated, and are left in place if the run later stops. They have no iteration dates. A second run finds and reuses them.
+- The run log lists each node it creates and ends validation with a count of paths placed under `Historical`.
+- `"HistoricalPath"` changes where they go, for example `"Archive\\Before2025"`.
+- `"RemovedPaths": "StopRun"` restores the earlier behaviour: the run stops and lists the paths that have no mapping and are not on the target.
+
+**Check what is under an existing `Historical` node before you delete it.** If the target already has a node of that name, the tool reuses it and does not tell it apart from the nodes it created.
+
+The tool does not clean up. When you no longer need the nodes, delete `Historical` in Azure DevOps (Project settings, then Project configuration, Areas or Iterations); Azure DevOps asks which node to move the work items on it to.
 
 For more detailed information and advanced configuration options, refer to the complete [TFS Node Structure Tool documentation]({{< ref "docs/reference/tools/tfsnodestructuretool" >}}).

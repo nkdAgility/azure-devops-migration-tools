@@ -122,8 +122,8 @@
             }
           ]
         },
-        "ShouldCreateMissingRevisionPaths": true,
-        "ReplicateAllExistingNodes": true
+        "CreateMissingPaths": true,
+        "CopyAllSourceNodes": true
       },
       "TfsRevisionManagerTool": {
         "Enabled": true,

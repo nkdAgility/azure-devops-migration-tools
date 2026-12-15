@@ -853,8 +853,8 @@ namespace MigrationTools.Processors
             if (CommonTools.NodeStructure.Enabled)
             {
 
-                newWorkItem.AreaPath = CommonTools.NodeStructure.GetNewNodeName(oldWorkItem.AreaPath, TfsNodeStructureType.Area);
-                newWorkItem.IterationPath = CommonTools.NodeStructure.GetNewNodeName(oldWorkItem.IterationPath, TfsNodeStructureType.Iteration);
+                newWorkItem.AreaPath = CommonTools.NodeStructure.ResolveTargetPath(oldWorkItem.AreaPath, TfsNodeStructureType.Area).TargetUserPath;
+                newWorkItem.IterationPath = CommonTools.NodeStructure.ResolveTargetPath(oldWorkItem.IterationPath, TfsNodeStructureType.Iteration).TargetUserPath;
             }
             else
             {
