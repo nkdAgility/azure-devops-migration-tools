@@ -35,10 +35,11 @@ The tool is typically run before work item migration to ensure target project st
 
 > **IMPORTANT**: It is NOT possible to migrate a work item if the Area or Iteration path does not exist in the target project. Work items are created with the same Area and Iteration paths as the source work item. If the path does not exist, the work item creation will fail.
 
-You have two options to solve this problem:
+Paths that are gone from the source project are placed under `Historical` by default (see [Removed paths and Historical](#RemovedPaths)). For paths still in the source project that are missing on the target, you have these options:
 
-1. **Manual Creation**: Manually create the missing nodes in the target project (suitable for small numbers of missing nodes)
-2. **Path Mapping**: Use `Areas.Mappings` and `Iterations.Mappings` to remap nodes to existing paths in the target project
+1. **Create them**: set `CreateMissingPaths` or `CopyAllSourceNodes`
+2. **Manual Creation**: Manually create the missing nodes in the target project (suitable for small numbers of missing nodes)
+3. **Path Mapping**: Use `Areas.Mappings` and `Iterations.Mappings` to remap nodes to existing paths in the target project
 
 ### Use Cases
 
@@ -338,10 +339,35 @@ This will prepend a bucket to the area and iteration paths. This is useful when 
       }
     ]
   },
-  "ShouldCreateMissingRevisionPaths": true,
-  "ReplicateAllExistingNodes": true
+  "CreateMissingPaths": true,
+  "CopyAllSourceNodes": true
 }
 ```
+
+## <a name="RemovedPaths"></a>Removed paths and `Historical`
+
+A work item's history often uses area and iteration paths that no longer exist in the source project: teams that were renamed, sprints that were deleted, or paths from another project the work item once lived in. By default (`"RemovedPaths": "PlaceUnderHistorical"`) the tool creates each such path under `HistoricalPath` on the target and saves the revision there, so the run carries on without a mapping for every old path.
+
+| Source path | Target path (`HistoricalPath` = `Historical`, target project `TgtProj`) |
+|---|---|
+| `SrcProj\Team A\Old` | `TgtProj\Historical\Team A\Old` |
+| `OtherProj\Area51\Team` | `TgtProj\Historical\OtherProj\Area51\Team` |
+
+- Only paths that are gone from the source project and that no mapping matches go there. A path still in the source project is never placed under `Historical`, so every batch of a multi-part migration places it the same way.
+- Iterations created under `Historical` have no start or finish dates.
+- The run log lists each node created and ends with a count.
+- Set `"RemovedPaths": "StopRun"` to keep the earlier behaviour: the run stops before migrating and lists the missing paths for you to map.
+- After cut-over you can delete `Historical` in Azure DevOps, which asks which node to move its work items to. Check what is under an existing `Historical` node first: the tool reuses a node of that name if one is already there.
+
+### Renamed options
+
+| Old name (still accepted, logs a warning) | New name |
+|---|---|
+| `ShouldCreateMissingRevisionPaths` | `CreateMissingPaths` |
+| `ReplicateAllExistingNodes` | `CopyAllSourceNodes` |
+| `MigrateRootNodes` | `IncludeRootNode` |
+
+If a configuration sets both names, the new name wins.
 
 ## <a name="Filters"></a>Filters
 
