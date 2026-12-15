@@ -71,7 +71,7 @@ $allowed = @($allowed | Select-Object -Unique)
 # -ListAllowed prints what agent steps may do, and runs nothing.
 if ($ListAllowed) { $allowed; exit 0 }
 # A .ps1 run directly always needs approval, whatever the allow list says, so steps run scripts through pwsh -File (#354).
-$scriptRule = 'Run every .ps1 script as pwsh -NoProfile -File <script> <arguments>, never directly (.specify/...ps1, & ..., .\...).'
+$scriptRule = 'Run every .ps1 script as pwsh -NoProfile -File <script> <arguments>, never directly (.specify/...ps1, & ..., .\...). Make that call a command on its own, with nothing else in it: no ;, no if, no pipe.'
 $env:SPECKIT_INTEGRATION_CLAUDE_EXTRA_ARGS = '--allowedTools ' + (($allowed | ForEach-Object { '"' + $_ + '"' }) -join ' ') + " --append-system-prompt '$scriptRule'"
 # Marks every agent the run starts as a workflow step, so chat-only hooks leave it alone.
 $env:NKDA_STEP = '1'

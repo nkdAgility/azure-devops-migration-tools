@@ -15,6 +15,8 @@ $dirty = @(git -C $Root status --porcelain --untracked-files=no 2>$null | Where-
 if ($dirty.Count) { Write-Error "uncommitted changes ($(@($dirty | Select-Object -First 3) -join '; ')): the proof does not stand for a commit, so it is not recorded. Commit, then run the proof again."; exit 1 }
 $sha = "$(git -C $Root rev-parse HEAD)".Trim()
 $full = (Resolve-Path $Root).Path
+# A targeted run (proof-targeted.ps1) ran only some tests: proof-targeted.ps1 keeps it as a targeted run, never as the proof.
+if ($env:NKDA_PROOF_TARGETED) { "targeted run on $($sha.Substring(0, 8)): not recorded as the proof"; exit 0 }
 & (Get-Module Workflow) { param($r, $i, $h, $m) $script:StoreRoot = $r; Set-StoredProof $i $h $m } $full $Id $sha $Summary
 "end-to-end proof recorded for #$Id on $($sha.Substring(0, 8))"
 exit 0

@@ -25,7 +25,7 @@ if ($Record) {
 $fail = [System.Collections.Generic.List[string]]::new()
 if (-not $kept) { $fail.Add('the blind review was never recorded (review-done.ps1 -Record runs right after the reviewer writes it)') }
 elseif ("$($kept['hash'])" -ne $hash) { $fail.Add('blind-review.md differs from the file the reviewer wrote: it was edited afterwards') }
-elseif ("$($kept['head'])" -ne $head) { $fail.Add("the blind review is of $("$($kept['head'])".Substring(0,7)), not the current commit $($head.Substring(0,7)): review the latest code again") }
+elseif ("$($kept['head'])" -ne $head -and -not (Test-NoCodeChange $Root "$($kept['head'])" $head (Get-WorkflowConfig))) { $fail.Add("the blind review is of $("$($kept['head'])".Substring(0,7)), not the current commit $($head.Substring(0,7)): review the latest code again") }
 & pwsh -NoProfile -File (Join-Path $PSScriptRoot 'open-findings.ps1') -File $review 2>&1 | Out-Null
 if ($LASTEXITCODE -ne 0) { $fail.Add('the blind review has open findings') }
 if (-not (Test-Path $report) -or -not "$(Get-Content $report -Raw)".Trim()) { $fail.Add('no completion report: .specify/reviews/completion-report.md') }
