@@ -21,7 +21,7 @@ $cur0 = Join-Path $Root '.specify/items/current.json'
 $id0 = if (Test-Path $cur0) { "$((Get-Content $cur0 -Raw | ConvertFrom-Json).number)" } else { '' }
 if ($id0) {
     $p0 = & (Get-Module Workflow) { param($r, $i) $script:StoreRoot = $r; Get-StoredProof $i } (Resolve-Path $Root).Path $id0
-    if ($p0 -and "$($p0['sha'])") {
+    if ($p0 -and "$($p0['sha'])" -and -not ($p0.Contains('full') -and -not $p0['full'])) {
         $said = & pwsh -NoProfile -File (Join-Path $PSScriptRoot 'code-changed.ps1') -From "$($p0['sha'])" -To $head0 -Root $Root 2>&1
         if ($LASTEXITCODE -eq 0) { "end-to-end proof for #$id0 stands: $said"; exit 0 }
         "$said"
