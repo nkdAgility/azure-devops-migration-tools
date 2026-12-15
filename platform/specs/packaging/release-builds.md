@@ -17,3 +17,9 @@ runs and merge-queue runs are never releases.
 
 A forced release does not promise a new version. On a commit with no new commits since its tag, GitVersion gives the
 same version: the GitHub release is updated in place and Chocolatey refuses to push a version it already has.
+
+## Untrusted values and token scope in the workflows
+
+A pull request from a fork chooses its own file names and branch name, so those values never reach a workflow script through `${{ }}`: GitHub expands that before the shell reads the script, which would let a crafted name run as code. `main.yml` hands them to its PowerShell steps as environment variables instead (the changed-file lists as `FILTER_*`, the branch name from `GITHUB_HEAD_REF` or `GITHUB_REF_NAME`), which the shell reads only as data.
+
+Every workflow declares its own `permissions:`, so its token never depends on the repository default. Where a workflow needs no more than read access, it sets `contents: read`.
