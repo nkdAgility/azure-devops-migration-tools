@@ -944,8 +944,8 @@ namespace MigrationTools.Tools
 
         private void LogHistoricalCounts()
         {
-            ContextLog.Information("Paths placed under {historicalPath}: {placed}; paths resolved to an existing target node: {existing}; nodes created under {historicalPath}: {created}",
-                Options.HistoricalPath, PlacedUnderHistorical, ResolvedToExisting, HistoricalNodesCreated);
+            ContextLog.Information("Paths placed under {historicalPath}: {placed}; paths resolved to an existing target node: {existing}; nodes created under {historicalPathAgain}: {created}",
+                Options.HistoricalPath, PlacedUnderHistorical, ResolvedToExisting, Options.HistoricalPath, HistoricalNodesCreated);
         }
 
         private void PopulateIterationDatesFronSource(NodeStructureItem missingItem)
