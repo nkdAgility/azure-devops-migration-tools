@@ -44,4 +44,9 @@ if ($env:SPECKIT_INTEGRATION_CLAUDE_EXTRA_ARGS) {
 Push-Location $Root
 try { & pwsh -NoProfile -Command $cmd; $code = $LASTEXITCODE } finally { Pop-Location }
 if ($code -ne 0) { Write-Error "the end-to-end proof failed (exit $code): fix the change and run the step again"; exit 1 }
+# A proof command that does not record itself (GameKnights' Build.ps1, say) is recorded here, so it stands until code changes.
+if ($id0) {
+    $p1 = & (Get-Module Workflow) { param($r, $i) $script:StoreRoot = $r; Get-StoredProof $i } (Resolve-Path $Root).Path $id0
+    if (-not $p1 -or "$($p1['sha'])" -ne $head0) { & pwsh -NoProfile -File (Join-Path $PSScriptRoot 'record-proof.ps1') -Id $id0 -Summary "run-proof.ps1: $cmd passed" -Root $Root }
+}
 exit 0
