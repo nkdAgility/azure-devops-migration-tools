@@ -1018,11 +1018,88 @@ function Set-StoredProof($Id, [string]$Sha, [string]$Summary) {
 }
 function Get-StoredProof($Id) { $s = Read-BoardState; $k = "$Id"; if ($s.ContainsKey($k)) { $s[$k]['e2eProof'] } else { $null } }
 # Why the item has no end-to-end proof for $Sha, or $null when it has one (or the repo names no proof command).
-function Get-E2EProofProblem($Config, $Id, [string]$Sha) {
+# Is this a code change? A changed file is code unless it is documentation, text or a record: .md, .txt, .rst, .adoc
+# and image files anywhere, and anything under docs/, specs/ or .specify/ (the repo adds its own with nonCodePaths in
+# workflow.json). A proof or review of $From still stands for $To when no file between them is code, and an item
+# whose whole change is non-code needs no proof (the operator, 2026-12-15). Unknown commits count as code.
+function Test-CodeFile([string]$Path, $Config) {
+    $rel = $Path.Replace('\', '/').TrimStart('/')
+    if ($rel -match '(?i)\.(md|markdown|txt|rst|adoc|png|jpe?g|gif|svg|webp)$') { return $false }
+    $non = @('docs/', 'specs/', '.specify/')
+    if ($Config -is [System.Collections.IDictionary]) { if ($Config.Contains('nonCodePaths') -and $Config['nonCodePaths']) { $non += @($Config['nonCodePaths']) } }
+    elseif ($Config -and $Config.PSObject.Properties['nonCodePaths'] -and $Config.nonCodePaths) { $non += @($Config.nonCodePaths) }
+    foreach ($p in $non) {
+        $p = "$p".Replace('\', '/').TrimStart('/')
+        if ($p.EndsWith('/')) { if ($rel.StartsWith($p, [StringComparison]::OrdinalIgnoreCase)) { return $false } }
+        elseif ($rel -ieq $p -or $rel.StartsWith("$p/", [StringComparison]::OrdinalIgnoreCase)) { return $false }
+    }
+    $true
+}
+# A source file's code with its comments and whitespace removed, strings kept as written: two versions that differ
+# only in comments (doc comments included) or layout give the same text. Comment styles go by extension; a file
+# type with none known returns its text unchanged, so any change to it counts.
+function Get-CodeOnly([string]$Text, [string]$Path) {
+    if ($null -eq $Text) { return $null }
+    $ext = [IO.Path]::GetExtension($Path).ToLowerInvariant()
+    $slash = $ext -in '.cs', '.ts', '.tsx', '.js', '.jsx', '.mjs', '.cjs', '.java', '.go', '.c', '.h', '.cpp', '.hpp', '.css', '.scss', '.less', '.swift', '.kt', '.rs', '.razor', '.cshtml', '.bicep', '.json', '.jsonc'
+    $hash = $ext -in '.ps1', '.psm1', '.psd1', '.py', '.sh', '.yml', '.yaml', '.toml', '.rb', '.tf', '.dockerfile'
+    $xml = $ext -in '.xml', '.csproj', '.props', '.targets', '.config', '.resx', '.xaml', '.html', '.htm', '.svg'
+    if (-not ($slash -or $hash -or $xml)) { return $Text }
+    $sb = [System.Text.StringBuilder]::new(); $i = 0; $n = $Text.Length
+    while ($i -lt $n) {
+        $c = $Text[$i]; $d = if ($i + 1 -lt $n) { $Text[$i + 1] } else { [char]0 }
+        if ($xml -and $c -eq '<' -and $Text.Substring($i).StartsWith('<!--')) { $e = $Text.IndexOf('-->', $i + 4); $i = if ($e -lt 0) { $n } else { $e + 3 }; continue }
+        if ($slash -and $c -eq '/' -and $d -eq '/') { $e = $Text.IndexOf("`n", $i); $i = if ($e -lt 0) { $n } else { $e }; continue }
+        if ($slash -and $c -eq '/' -and $d -eq '*') { $e = $Text.IndexOf('*/', $i + 2); $i = if ($e -lt 0) { $n } else { $e + 2 }; continue }
+        if ($hash -and $c -eq '<' -and $d -eq '#' -and $ext -in '.ps1', '.psm1', '.psd1') { $e = $Text.IndexOf('#>', $i + 2); $i = if ($e -lt 0) { $n } else { $e + 2 }; continue }
+        if ($hash -and $c -eq '#') { $e = $Text.IndexOf("`n", $i); $i = if ($e -lt 0) { $n } else { $e }; continue }
+        if (-not $xml -and ($c -eq '"' -or $c -eq "'" -or $c -eq '`')) {
+            # A string is kept whole, so a // or # inside it is not taken for a comment.
+            $verbatim = $c -eq '"' -and $i -gt 0 -and $Text[$i - 1] -eq '@'
+            $j = $i + 1
+            while ($j -lt $n) {
+                if ($Text[$j] -eq '\' -and -not $verbatim -and $ext -notin '.ps1', '.psm1', '.psd1') { $j += 2; continue }
+                if ($Text[$j] -eq $c) { if ($verbatim -and $j + 1 -lt $n -and $Text[$j + 1] -eq '"') { $j += 2; continue }; break }
+                $j++
+            }
+            [void]$sb.Append($Text, $i, [Math]::Min($j + 1, $n) - $i); $i = $j + 1; continue
+        }
+        if (-not [char]::IsWhiteSpace($c)) { [void]$sb.Append($c) }
+        $i++
+    }
+    $sb.ToString()
+}
+# True when nothing between $From and $To changes code: changed files are all non-code (above), or code files whose
+# only changes are comments, doc comments or whitespace.
+function Test-NoCodeChange([string]$Root, [string]$From, [string]$To, $Config) {
+    if (-not $From -or -not $To) { return $false }
+    if ($From -eq $To) { return $true }
+    $names = @(git -C $Root diff --name-only "$From" "$To" 2>$null)
+    if ($LASTEXITCODE -ne 0) { return $false }
+    foreach ($f in @($names | Where-Object { $_ -and (Test-CodeFile $_ $Config) })) {
+        $a = (git -C $Root show "${From}:$f" 2>$null) -join "`n"; $aOk = $LASTEXITCODE -eq 0
+        $b = (git -C $Root show "${To}:$f" 2>$null) -join "`n"; $bOk = $LASTEXITCODE -eq 0
+        if (-not $aOk -or -not $bOk) { return $false }
+        if ((Get-CodeOnly $a $f) -cne (Get-CodeOnly $b $f)) {
+            # A fresh review of the diff (code-changed.ps1) may have found it changes nothing the software does.
+            $v = Get-StoredCodeVerdict $From $To
+            return ($v -and -not $v['code'])
+        }
+    }
+    $true
+}
+# Verdicts from code-changed.ps1, one per commit pair: whether the change from $From to $To changes code, and why.
+function Get-StoredCodeVerdict([string]$From, [string]$To) { $s = Read-BoardState; if ($s.ContainsKey('codeVerdicts')) { $s['codeVerdicts']["$From..$To"] } else { $null } }
+function Set-StoredCodeVerdict([string]$From, [string]$To, [bool]$Code, [string]$Reason) {
+    $s = Read-BoardState; if (-not $s.ContainsKey('codeVerdicts')) { $s['codeVerdicts'] = @{} }
+    $s['codeVerdicts']["$From..$To"] = @{ code = $Code; reason = $Reason; at = (Get-Date).ToUniversalTime().ToString('o') }; Write-BoardState $s
+}function Get-E2EProofProblem($Config, $Id, [string]$Sha, [string]$Root = '.') {
     if (-not $Config -or -not $Config.ContainsKey('e2eProof') -or -not "$($Config.e2eProof)") { return $null }
+    $base = "$(git -C $Root merge-base origin/main $Sha 2>$null)".Trim()
+    if ($base -and (Test-NoCodeChange $Root $base $Sha $Config)) { return $null }
     $p = Get-StoredProof $Id
     if (-not $p -or -not "$($p['sha'])") { return "no end-to-end proof is recorded for #${Id}: run at least one relevant end-to-end scenario on the head commit with $($Config.e2eProof)" }
-    if ("$($p['sha'])" -ne $Sha) { return "#$Id's end-to-end proof ran on $("$($p['sha'])".Substring(0, [Math]::Min(8, "$($p['sha'])".Length))), not on the head commit $($Sha.Substring(0, [Math]::Min(8, $Sha.Length))): run $($Config.e2eProof) again" }
+    if ("$($p['sha'])" -ne $Sha -and -not (Test-NoCodeChange $Root "$($p['sha'])" $Sha $Config)) { return "#$Id's end-to-end proof ran on $("$($p['sha'])".Substring(0, [Math]::Min(8, "$($p['sha'])".Length))), and code has changed since, up to the head commit $($Sha.Substring(0, [Math]::Min(8, $Sha.Length))): run $($Config.e2eProof) again" }
     $null
 }
 function Get-StoredWorktree($Id) { $s = Read-BoardState; $k = "$Id"; if ($s.ContainsKey($k)) { $s[$k]['worktree'] } else { $null } }
@@ -1315,7 +1392,7 @@ function Test-Check {
         'e2eProof'        {
             # A harness proof for the commit the item's branch is on now (#266); passes in a repo with no e2eProof command.
             $head = try { "$(git -C $Root rev-parse HEAD 2>$null)".Trim() } catch { '' }
-            -not (Get-E2EProofProblem $Config $Item.id $head)
+            -not (Get-E2EProofProblem $Config $Item.id $head $Root)
         }
         'confidence'      {
             $s = Get-Section $Evidence $Check.name
@@ -1888,6 +1965,6 @@ function Test-IsFixedApprovalPhrase([string]$Words) {
     $w -match '^(?:(?:yes|ok|okay|sure)\s)?(?:yes|y|ok|okay|sure|lgtm|go|go ahead|proceed|continue|confirm(?:ed)?|approve[ds]?|accept(?:ed)?|agree[ds]?)(?:\s(?:it|this|that|all|now|the\s)?\s?(?:revised\s)?(?:spec|plan|package|work package|wp|changes?)?(?:\s?as written|\sas is|\sand build)?)?$'
 }
 
-Export-ModuleMember -Function Get-E2EProofProblem, Get-StoredProof, Set-StoredProof, Get-RecordTermsHash, Test-GateVerdict, Get-StoredGate, Set-StoredGate, Test-OperatorActed, Get-OperatorQuestions, Test-QuestionsNeedReview, Set-StoredWait, Clear-StoredWait, Get-StoredWait, Get-WaitGone, Get-ItemWait, Format-Wait, Get-NextStep, Get-ItemWorktrees, Get-StaffingRows, Get-StaffingActions, Test-OperatorSaid, Get-ItemOutstandingWork, Get-BuildState, Test-BeforeBuilding, Test-IsFixedApprovalPhrase, Get-WorkerPrefix, Get-RouteMismatch, Get-OtherItemPrs, Get-TitleWords, Get-DuplicateCandidates, Test-IsSyncedPath, Get-SyncedChangeRefusal, New-ManagerDir, Set-StoredApproval, Get-StoredConfidence, Set-StoredConfidence, Get-BuildCommands, Get-EvidenceItem, Get-TopicBranch, Get-SupportedState, Get-AdoptionPlan, Format-AdoptionPlan, Invoke-AdoptionApply, Test-IsParent, Get-ItemOrder, Get-WorkflowConfig, Get-WorkflowConfigProblem, Get-OperatorOnlyMatch, Get-StateIndex, Get-PullOrder, Test-IsExpedited, Get-AssumptionProblem, Get-SharedDriftAt, Get-SliceLayers, Get-SliceProblem, Get-CategoryState, Get-EntryState, Test-StateFlag, Test-IsFinished, Get-StateDef, New-FileBoardAdapter, New-GitHubBoardAdapter, Get-BoardAdapter,
+Export-ModuleMember -Function Get-E2EProofProblem, Test-NoCodeChange, Test-CodeFile, Get-CodeOnly, Get-StoredCodeVerdict, Set-StoredCodeVerdict, Get-StoredProof, Set-StoredProof, Get-RecordTermsHash, Test-GateVerdict, Get-StoredGate, Set-StoredGate, Test-OperatorActed, Get-OperatorQuestions, Test-QuestionsNeedReview, Set-StoredWait, Clear-StoredWait, Get-StoredWait, Get-WaitGone, Get-ItemWait, Format-Wait, Get-NextStep, Get-ItemWorktrees, Get-StaffingRows, Get-StaffingActions, Test-OperatorSaid, Get-ItemOutstandingWork, Get-BuildState, Test-BeforeBuilding, Test-IsFixedApprovalPhrase, Get-WorkerPrefix, Get-RouteMismatch, Get-OtherItemPrs, Get-TitleWords, Get-DuplicateCandidates, Test-IsSyncedPath, Get-SyncedChangeRefusal, New-ManagerDir, Set-StoredApproval, Get-StoredConfidence, Set-StoredConfidence, Get-BuildCommands, Get-EvidenceItem, Get-TopicBranch, Get-SupportedState, Get-AdoptionPlan, Format-AdoptionPlan, Invoke-AdoptionApply, Test-IsParent, Get-ItemOrder, Get-WorkflowConfig, Get-WorkflowConfigProblem, Get-OperatorOnlyMatch, Get-StateIndex, Get-PullOrder, Test-IsExpedited, Get-AssumptionProblem, Get-SharedDriftAt, Get-SliceLayers, Get-SliceProblem, Get-CategoryState, Get-EntryState, Test-StateFlag, Test-IsFinished, Get-StateDef, New-FileBoardAdapter, New-GitHubBoardAdapter, Get-BoardAdapter,
     Get-ItemEvidence, Get-Section, Get-ItemMoves, Get-StateSince, Test-Check, Test-Move, Move-WorkItem, Invoke-WorkflowManager, Format-AttentionList, Get-OpenQuestions, Sync-ItemWatch,
     Get-SpecAgreed, Get-SpecApprovalProblem, Get-SpecApproval, Get-StoredSpec, Set-StoredSpecPresented, Set-StoredSpecApproval, Add-StoredSpecFix, Get-CurrentItemId, Get-StoredApproval,Resolve-SpecPath, Get-SharedSource, Get-RetroNote, Get-TextHash, Test-TextHash, Get-ItemFolder, Get-ItemRecordPath, New-ItemFolder, Get-ItemDocsMode, Get-ArtifactName, Get-ItemArtifacts, Get-ItemArtifactText, Get-ItemArtifactVersions, Get-ItemDocFiles, Publish-ItemDocs, Get-ItemDocsDrift, Restore-ItemDocs, Get-ItemDocsRepoArgs, Get-LastActivity, Get-StoredWkr, Get-ItemRoot, Get-StoredWorktree, Set-StoredWorktree, Get-FrontMatter, Get-SkillText, Get-SkillCopies, Resolve-SkillsFolder, Get-SharedDrift
