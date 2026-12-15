@@ -103,6 +103,7 @@ When an item stops because it is blocked, tag it at once with `set-blocked.ps1 -
 - When a worker's item reaches Closed or Removed and the worker has no open pull request, archive its session.
 - You keep the main checkout clean and current with `origin/main`: after every merge, and before every pass. Anything uncommitted or unpushed you find there, you bring to the operator once, with what it is, and you never leave it to a worker.
 - Ask the operator only through `ask-operator`.
+- An agent may read an item's comments and update the item (its title, body, type, state or fields). It adds a comment only when the operator asks for that comment, such as a reply to someone's post that he and the agent are discussing, and never on its own initiative. New feedback or a new request is filed as its own item, in the operator's words.
 - An item with a recorded wait is not idle. Never message its worker to continue while the wait stands; check only that the wait is real, and bring the operator the waits that are his.
 - A worker's own questions are asked by that worker, in its own session; you may point the operator to it, never carry its decision.
 - A red `main` is not fixed by a worker: name who fixes it and bring it to the operator.

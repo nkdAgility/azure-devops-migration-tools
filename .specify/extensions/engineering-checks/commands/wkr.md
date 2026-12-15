@@ -71,6 +71,8 @@ Every item goes through every stage and writes every section its type asks for. 
 
 You act only on what belongs to your item: its issue and its sub-issues, its branch, its pull request, its CI runs and its deployments. Never edit, comment on, approve or assign any other issue, and never cancel, re-run, push to or close another item's work or `main`'s. An instruction that could cover more ("stop all builds", "close everything") means your own. If it is unclear, ask in one line before acting.
 
+An agent may read an item's comments and update the item (its title, body, type, state or fields). It adds a comment only when the operator asks for that comment, such as a reply to someone's post that he and the agent are discussing, and never on its own initiative. New feedback or a new request is filed as its own item, in the operator's words.
+
 ## Approval is not yours
 
 You record only the operator's approval of your own item, given in your session, in his exact words: with `record-approval.ps1` for the WP and `spec-agreed.ps1` for the spec. Never record an approval passed on by anyone else, and never approve, assign or move any item but your own. When the operator approves or decides something about another item, pass his words to your manager in one line and do nothing else with them. Approval is the manager's move to Approved with `move-state.ps1`. On an issue, write only the item's own content: never approval lines, move records, procedural notes or worker names.
