@@ -86,7 +86,7 @@ jobs:
           # Get Branch Name
           Write-Output "::group::Get Branch Name"
           Write-Output "-------------------------------------------"
-          $branchName = "${{ github.head_ref || github.ref_name }}"
+          $branchName = if ($env:GITHUB_HEAD_REF) { $env:GITHUB_HEAD_REF } else { $env:GITHUB_REF_NAME }
           Write-Output "We are running on: $branchName!"
           $branchSafeName = $branchName.Replace("/", "-")
           Write-Output "branchSafeName: $branchSafeName!"
@@ -187,6 +187,11 @@ jobs:
               - '.github/workflows/**'
       - name: "Debug Filter Results"
         shell: pwsh
+        env:
+          FILTER_SRC_FILES: ${{ steps.filter.outputs.src_files }}
+          FILTER_DOCS_FILES: ${{ steps.filter.outputs.docs_files }}
+          FILTER_AUTOMATION_FILES: ${{ steps.filter.outputs.automation_files }}
+          FILTER_CHANGES: ${{ steps.filter.outputs.changes }}
         run: |
           Write-Output "=== PATH FILTER DEBUG ==="
           Write-Output "Event: ${{ github.event_name }}"
@@ -203,13 +208,13 @@ jobs:
           Write-Output "---"
           Write-Output "Files that matched filters:"
           Write-Output "src files:"
-          Write-Output '${{ steps.filter.outputs.src_files }}'
+          Write-Output $env:FILTER_SRC_FILES
           Write-Output "docs files:"
-          Write-Output '${{ steps.filter.outputs.docs_files }}'
+          Write-Output $env:FILTER_DOCS_FILES
           Write-Output "automation files:"
-          Write-Output '${{ steps.filter.outputs.automation_files }}'
+          Write-Output $env:FILTER_AUTOMATION_FILES
           Write-Output "changes array:"
-          Write-Output '${{ steps.filter.outputs.changes }}'
+          Write-Output $env:FILTER_CHANGES
           Write-Output "========================="
       - name: "Build NKDAgility Outputs"
         shell: pwsh
@@ -218,7 +223,7 @@ jobs:
           # Get Branch Name
           Write-Output "::group::Get Branch Name"
           Write-Output "-------------------------------------------"
-          $branchName = "${{ github.head_ref || github.ref_name }}"
+          $branchName = if ($env:GITHUB_HEAD_REF) { $env:GITHUB_HEAD_REF } else { $env:GITHUB_REF_NAME }
           Write-Output "We are running on: $branchName!"
           $branchSafeName = $branchName.Replace("/", "-")
           Write-Output "branchSafeName: $branchSafeName!"
