@@ -4,8 +4,9 @@
 #  2. the target has Area\Historical\Gone3509 and Iteration\Historical\Sprint Gone3509, the iteration without dates;
 #  3. story 1's revisions are saved on those Historical paths;
 #  4. Keep3509, still in the source tree, is created at the top of the target's areas and not under Historical;
-#  5. a re-run exits 0 and creates no node under Historical;
-#  6. with RemovedPaths: StopRun into Tgt2, the run exits non-zero, names the missing paths and creates no Historical node.
+#  5. a mapped removed path goes to its mapping, and another project's path keeps its project name after Historical;
+#  6. a re-run exits 0 and creates no node under Historical;
+#  7. with RemovedPaths: StopRun into Tgt2, the run exits non-zero, names the missing paths and creates no Historical node.
 # -BuildOutput runs another build (for example main's), as Invoke-MigrationE2E.ps1 takes it.
 param([string]$OutFile, [string]$BuildOutput)
 $ErrorActionPreference = "Stop"
@@ -65,6 +66,17 @@ $keepHist = Find-Node $areas "\$($s.Tgt)\Area\Historical\Keep3509"
 $t2 = Find-E2ETargetItem $s.Tgt $s.Keep
 $t2Area = if ($t2) { (Invoke-E2ERest "_apis/wit/workitems/$($t2.id)?fields=System.AreaPath" -Org $org).fields.'System.AreaPath' }
 $r += New-E2EResult "a path still in the source tree is not placed under Historical" ($null -ne $keep -and $null -eq $keepHist -and $t2Area -ieq "$($s.Tgt)\Keep3509") "Keep3509 node: $($keep.path); under Historical: $($keepHist.path); story 2 area: $t2Area"
+
+$renamed = Find-Node $areas "\$($s.Tgt)\Area\Renamed3509"
+$mappedHist = Find-Node $areas "\$($s.Tgt)\Area\Historical\Mapped3509"
+$t3 = Find-E2ETargetItem $s.Tgt $s.Mapped
+$t3Areas = @(if ($t3) { Get-E2ERevisions $t3.id -Org $org | ForEach-Object { $_.fields.'System.AreaPath' } })
+$r += New-E2EResult "a mapped removed path goes where the mapping says, not under Historical" ($null -ne $renamed -and $null -eq $mappedHist -and $t3Areas -contains "$($s.Tgt)\Renamed3509") "Renamed3509 node: $($renamed.path); under Historical: $($mappedHist.path); story 3 areas: $($t3Areas -join '; ')"
+
+$otherHist = Find-Node $areas "\$($s.Tgt)\Area\Historical\$($s.Src2)\Other3509"
+$t4 = Find-E2ETargetItem $s.Tgt $s.Other
+$t4Areas = @(if ($t4) { Get-E2ERevisions $t4.id -Org $org | ForEach-Object { $_.fields.'System.AreaPath' } })
+$r += New-E2EResult "another project's path keeps its project name after Historical" ($null -ne $otherHist -and $t4Areas -contains "$($s.Tgt)\Historical\$($s.Src2)\Other3509") "node: $($otherHist.path); story 4 areas: $($t4Areas -join '; ')"
 
 $b = Invoke-Run $cfg "rerun"
 $created0 = @($b.Log | Where-Object { $_ -match 'nodes created under Historical: 0' })

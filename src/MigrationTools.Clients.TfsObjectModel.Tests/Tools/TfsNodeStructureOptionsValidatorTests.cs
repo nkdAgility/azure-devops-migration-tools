@@ -73,7 +73,7 @@ namespace MigrationTools.Tests.Tools
         [TestMethod, TestCategory("L0")]
         public void HistoricalPath_TooManyLevels_Rejected()
         {
-            // Project, Area or Iteration, then HistoricalPath: at most 13 levels in all.
+            // Azure DevOps allows 14 levels: project, Area or Iteration, HistoricalPath, and at least one source level.
             string Levels(int n) => string.Join("\\", Enumerable.Repeat("x", n));
             Assert.IsTrue(Validate(Levels(11)).Succeeded);
             Assert.IsTrue(Validate(Levels(12)).Failed);

@@ -25,7 +25,7 @@
     "CommonTools": {
       "TfsNodeStructureTool": {
         "Enabled": true,
-        "Areas": { "Filters": [], "Mappings": [] },
+        "Areas": { "Filters": [], "Mappings": [ { "Match": "^amte2e-3509-src\\\\Mapped3509$", "Replacement": "amte2e-3509-tgt\\Renamed3509" } ] },
         "Iterations": { "Filters": [], "Mappings": [] },
         "CreateMissingPaths": true,
         "CopyAllSourceNodes": false,

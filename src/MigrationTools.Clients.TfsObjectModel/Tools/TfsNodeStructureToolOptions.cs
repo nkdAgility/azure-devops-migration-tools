@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Text.RegularExpressions;
@@ -201,8 +201,8 @@ namespace MigrationTools.Tools
 
         private const int MaxNodeNameLength = 255;
 
-        // Azure DevOps allows fewer than 14 levels: project, Area or Iteration, and then the node levels.
-        private const int MaxHistoricalPathLevels = 13 - 2;
+        // Azure DevOps allows 14 levels: the project, Area or Iteration, the HistoricalPath levels and at least one source path level.
+        private const int MaxHistoricalPathLevels = 14 - 2 - 1;
 
         private static readonly char[] InvalidNodeNameCharacters = { '/', ':', '*', '?', '"', '<', '>', '|', '#', '$', '&', '+' };
 
@@ -226,7 +226,7 @@ namespace MigrationTools.Tools
             var segments = path.Split('\\');
             if (segments.Length > MaxHistoricalPathLevels)
             {
-                return $"HistoricalPath '{path}' has {segments.Length} levels; at most {MaxHistoricalPathLevels} are allowed because the project, Area or Iteration, and the source path levels share the 13 levels Azure DevOps allows.";
+                return $"HistoricalPath '{path}' has {segments.Length} levels; at most {MaxHistoricalPathLevels} are allowed so that the project, Area or Iteration, and at least one source path level still fit in the 14 levels Azure DevOps allows.";
             }
             foreach (var segment in segments)
             {
