@@ -17,6 +17,8 @@ if ($bad.Count) { $bad | ForEach-Object { Write-Error "workflow.json: $_" -Error
 $cfg = Get-WorkflowConfig
 $nwo = if ($cfg.board['repo']) { $cfg.board.repo } else { (gh repo view --json nameWithOwner | ConvertFrom-Json).nameWithOwner }
 $r = if ($cfg.board['repo']) { @('-R', $cfg.board.repo) } else { @() }
+$ownerType = gh api "repos/$nwo" --jq .owner.type 2>$null
+$where = if ($ownerType -eq 'User') { @{ fields = 'github.com/settings/issue-fields'; types = 'the account owner must add them at github.com/settings/issue-types' } } else { @{ fields = 'Organization settings > Planning > Issue fields'; types = 'an org admin must add them' } }
 if ($cfg.board.adapter -ne 'github') { Write-Error "adopt-board sets up a GitHub board; board.adapter is '$($cfg.board.adapter)'."; exit 1 }
 $ad = Get-BoardAdapter $cfg
 $statuses = @(& $ad.GetStatuses)
@@ -25,7 +27,7 @@ $missingStatus = @($needStatus | Where-Object { $_ -notin $statuses } | Select-O
 if ($cfg.board['stateField']) {
     $opts = @(gh api graphql -f query="{repository(owner:`"$($nwo.Split('/')[0])`",name:`"$($nwo.Split('/')[1])`"){issueFields(first:30){nodes{... on IssueFieldSingleSelect{name options{name}}}}}}" --jq ".data.repository.issueFields.nodes[] | select(.name==`"$($cfg.board.stateField)`") | .options[].name")
     $missingOptions = @($cfg.states.name | Where-Object { $_ -notin $opts })
-    if (-not $opts) { "the issue field '$($cfg.board.stateField)' is missing or is not single-select; add it in Organization settings > Planning > Issue fields"; exit 1 }
+    if (-not $opts) { "the issue field '$($cfg.board.stateField)' is missing or is not single-select; add it in $($where.fields)"; exit 1 }
     if ($missingOptions) { "'$($cfg.board.stateField)' is missing options: $($missingOptions -join ', ')"; exit 1 }
 }
 foreach ($t in @($cfg.tags.expedite, $cfg.tags.blocked, 'class-c-approved', 'evidence-waived')) { gh label create $t @r --force | Out-Null; if ($LASTEXITCODE -ne 0) { Write-Error "could not create the tag '$t'."; exit 1 } }
@@ -37,6 +39,6 @@ $want = @('Product Backlog Item', 'Bug', 'Feedback')
 $missing = @($want | Where-Object { $_ -notin $have })
 New-Item -ItemType Directory -Force .specify/adopt | Out-Null
 @{ missingTypes = $missing; otherTypes = @($have | Where-Object { $_ -notin $want }); missingStatuses = $missingStatus } | ConvertTo-Json | Set-Content .specify/adopt/board.json -Encoding utf8
-if ($missing) { "missing work item types (an org admin must add them): $($missing -join ', ')" }
+if ($missing) { "missing work item types ($($where.types)): $($missing -join ', ')" }
 if ($missingStatus -or $missing) { exit 1 }
 exit 0

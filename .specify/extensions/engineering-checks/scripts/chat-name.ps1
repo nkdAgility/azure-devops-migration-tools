@@ -31,7 +31,9 @@ function Send-Nudge([string]$Root, [string]$Session, [string]$Step) {
     $dir = Join-Path $main '.specify/manager/stop-nudge'
     $sid = if ($Session -match '^[\w-]+$') { $Session } else { 'unknown' }
     $f = Join-Path $dir "$sid.json"
-    if ((Test-Path $f) -and "$((Get-Content $f -Raw | ConvertFrom-Json).step)" -eq $Step) { exit 0 }
+    # The same step is let through once per hour, not once per session: a worker that stops on it again later, with
+    # still no recorded wait, is sent back again (unrecorded waits, #3388 retro). stop_hook_active stops a loop.
+    if (Test-Path $f) { $prev = Get-Content $f -Raw | ConvertFrom-Json; if ("$($prev.step)" -eq $Step -and ((Get-Date).ToUniversalTime() - [datetime]::Parse("$($prev.at)").ToUniversalTime()).TotalMinutes -lt 60) { exit 0 } }
     New-ManagerDir (Join-Path $main '.specify/manager'); New-Item -ItemType Directory -Force $dir | Out-Null
     @{ step = $Step; at = (Get-Date).ToUniversalTime().ToString('o') } | ConvertTo-Json -Compress | Set-Content $f -Encoding utf8
     [Console]::Error.WriteLine("Your item has a next step and no recorded wait: $Step. Do it, or record why with wait.ps1.")

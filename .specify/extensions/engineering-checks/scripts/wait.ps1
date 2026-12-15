@@ -43,4 +43,9 @@ if ($read) {
 & (Get-Module Workflow) { param($r, $i, $o, $w, $s) $script:StoreRoot = $r; Set-StoredWait $i $o $w $s } $full $Id $On $What.Trim() $state
 if ($note) { [Console]::Error.WriteLine("#$Id$note") }
 Format-Wait @{ on = $On; what = $What.Trim() }
+# Nothing in the harness wakes a worker when CI finishes, a pull request merges, a slot frees or another item closes
+# (#332): for those, the worker starts wake.ps1 in the background before ending its turn.
+if ($On -in 'ci', 'merge-queue', 'slot' -or $On -match '^item') {
+    [Console]::Error.WriteLine("Before ending your turn, start in the background (run_in_background): pwsh .specify/extensions/engineering-checks/scripts/wake.ps1 -Id $Id ; you are woken when it exits.")
+}
 exit 0
