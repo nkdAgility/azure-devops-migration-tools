@@ -2,10 +2,11 @@
 # manager and the worker know what needs doing:
 #   spec-reconcile-required  the agreed spec cannot be met as written; the worker revises it for the operator's approval
 #   more-information-needed  waiting for an answer the worker cannot find itself
-# -Clear removes `blocked` and the reason tag once the cause is settled.
+# -Clear removes `blocked` and the reason tag once the cause is settled; with no -Why it removes every reason.
 #   set-blocked.ps1 -Why spec-reconcile-required [-Id 123]
-#   set-blocked.ps1 -Why spec-reconcile-required -Clear [-Id 123]
-param([Parameter(Mandatory)][ValidateSet('spec-reconcile-required', 'more-information-needed')][string]$Why, [switch]$Clear, [int]$Id)
+#   set-blocked.ps1 -Clear [-Why spec-reconcile-required] [-Id 123]
+param([ValidateSet('spec-reconcile-required', 'more-information-needed')][string]$Why, [switch]$Clear, [int]$Id)
+if (-not $Why -and -not $Clear) { Write-Error "Say why it is blocked: -Why spec-reconcile-required or -Why more-information-needed."; exit 1 }
 $ErrorActionPreference = 'Stop'
 Import-Module (Join-Path $PSScriptRoot '..\workflow\Workflow.psm1') -Force
 $cfg = Get-WorkflowConfig
@@ -13,7 +14,9 @@ $ad = Get-BoardAdapter $cfg
 if (-not $Id) { $Id = (Get-Content .specify/items/current.json -Raw | ConvertFrom-Json).number }
 $item = & $ad.GetItem $Id
 if (-not $item) { Write-Error "Item $Id not found."; exit 1 }
-& $ad.SetTag $item $Why (-not $Clear)
+$targets = if ($Why) { @($Why) } else { @($cfg.blockedReasons | Where-Object { $item.tags -contains $_ }) }
+foreach ($t in $targets) { & $ad.SetTag $item $t (-not $Clear) }
+if (-not $Why) { $Why = if ($targets) { $targets -join ', ' } else { 'nothing' } }
 $item = & $ad.GetItem $Id
 $reasons = @($cfg.blockedReasons | Where-Object { $item.tags -contains $_ })
 # `blocked` stays while any reason remains.
