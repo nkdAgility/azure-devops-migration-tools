@@ -10,6 +10,23 @@ $ErrorActionPreference = 'Stop'
 $wf = Join-Path $Root '.specify/memory/workflow.json'
 $cmd = if (Test-Path $wf) { $j = Get-Content $wf -Raw | ConvertFrom-Json; if ($j.PSObject.Properties['e2eProof']) { "$($j.e2eProof)" } else { '' } } else { '' }
 if (-not $cmd) { 'no e2eProof command in this repo: nothing to run'; exit 0 }
+# Only a code change needs a proof: an item whose whole change is docs, text or records has none to run.
+Import-Module (Join-Path $PSScriptRoot '..\workflow\Workflow.psm1') -Force
+$head0 = "$(git -C $Root rev-parse HEAD 2>$null)".Trim()
+$base0 = "$(git -C $Root merge-base origin/main $head0 2>$null)".Trim()
+if ($base0 -and (Test-NoCodeChange $Root $base0 $head0 $j)) { 'no code changed on this branch (only docs, text, records, comments or layout): no end-to-end proof needed'; exit 0 }
+# A proof already recorded stands while no code has changed since it; code-changed.ps1 decides, asking a fresh agent
+# when the deterministic check cannot tell.
+$cur0 = Join-Path $Root '.specify/items/current.json'
+$id0 = if (Test-Path $cur0) { "$((Get-Content $cur0 -Raw | ConvertFrom-Json).number)" } else { '' }
+if ($id0) {
+    $p0 = & (Get-Module Workflow) { param($r, $i) $script:StoreRoot = $r; Get-StoredProof $i } (Resolve-Path $Root).Path $id0
+    if ($p0 -and "$($p0['sha'])") {
+        $said = & pwsh -NoProfile -File (Join-Path $PSScriptRoot 'code-changed.ps1') -From "$($p0['sha'])" -To $head0 -Root $Root 2>&1
+        if ($LASTEXITCODE -eq 0) { "end-to-end proof for #$id0 stands: $said"; exit 0 }
+        "$said"
+    }
+}
 if ($env:SPECKIT_INTEGRATION_CLAUDE_EXTRA_ARGS) {
     $cur = Join-Path $Root '.specify/items/current.json'
     $id = if (Test-Path $cur) { "$((Get-Content $cur -Raw | ConvertFrom-Json).number)" } else { '' }
@@ -20,7 +37,7 @@ if ($env:SPECKIT_INTEGRATION_CLAUDE_EXTRA_ARGS) {
         $full = (Resolve-Path $Root).Path
         $p = & (Get-Module Workflow) { param($r, $i) $script:StoreRoot = $r; Get-StoredProof $i } $full $id
     }
-    if ($p -and "$($p['sha'])" -eq $sha) { "end-to-end proof already recorded for #$id on $($sha.Substring(0, 8))"; exit 0 }
+    if ($p -and ("$($p['sha'])" -eq $sha -or (Test-NoCodeChange $Root "$($p['sha'])" $sha $j))) { "end-to-end proof recorded for #$id on $("$($p['sha'])".Substring(0, 8)); no code has changed since"; exit 0 }
     Write-Error "the end-to-end scenarios are the worker's: a run step has not got its sign-ins. In the worker's session, sign in (az login), commit, run: $cmd ; then resume this run with wf-run.ps1 -Resume <run id>"
     exit 1
 }
