@@ -258,7 +258,7 @@ namespace MigrationTools.Tools
                     paths.Add(NormalisePath(GetUserFriendlyPath(systemPath)));
                 }
             }
-            Log.LogInformation(" Read the source {nodeType} tree once: {count} nodes", nodeType, paths.Count);
+            ContextLog.Information(" Read the source {nodeType} tree once: {count} nodes", nodeType, paths.Count);
             return paths;
         }
 
@@ -539,7 +539,7 @@ namespace MigrationTools.Tools
         {
             foreach (var warning in Options.ObsoleteNameWarnings())
             {
-                Log.LogWarning("{warning}", warning);
+                ContextLog.Warning("{warning}", warning);
             }
         }
 
@@ -937,14 +937,14 @@ namespace MigrationTools.Tools
                         $"Could not create the historical node '{item.targetSystemPath}' on the target for the source path '{item.sourcePath}': {ex.Message}", ex);
                 }
                 _historicalNodesCreated++;
-                Log.LogInformation(" Created historical {nodeType} node {targetSystemPath} for source path {sourcePath}", item.nodeType, item.targetSystemPath, item.sourcePath);
+                ContextLog.Information(" Created historical {nodeType} node {targetSystemPath} for source path {sourcePath}", item.nodeType, item.targetSystemPath, item.sourcePath);
             }
             _placedUnderHistorical.Add(item.nodeType + ":" + item.sourcePath);
         }
 
         private void LogHistoricalCounts()
         {
-            Log.LogInformation("Paths placed under {historicalPath}: {placed}; paths resolved to an existing target node: {existing}; nodes created under {historicalPath}: {created}",
+            ContextLog.Information("Paths placed under {historicalPath}: {placed}; paths resolved to an existing target node: {existing}; nodes created under {historicalPath}: {created}",
                 Options.HistoricalPath, PlacedUnderHistorical, ResolvedToExisting, HistoricalNodesCreated);
         }
 

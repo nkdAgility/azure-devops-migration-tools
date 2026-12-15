@@ -141,6 +141,7 @@ namespace MigrationTools.ConsoleDataGenerator
                 optionsItem.ParameterName = property.Name;
                 optionsItem.Type = property.PropertyType.Name.Replace("`1", "").Replace("`2", "").Replace("`", "");
                 optionsItem.DotNetType = property.PropertyType;
+                optionsItem.IsObsolete = property.IsDefined(typeof(ObsoleteAttribute), true);
                 optionsItem.Description = codeDocs.GetPropertyData(item.GetType(), joptions, tempJProperty, "summary");
                 string shippedDefault = shippedDefaults != null && shippedDefaults.Exists() ? shippedDefaults[property.Name] : null;
                 string xmlDefault = codeDocs.GetPropertyData(item.GetType(), joptions, tempJProperty, "default");

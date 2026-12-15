@@ -19,7 +19,11 @@ Set-E2EOrg $org
 
 function New-Config([string]$Tgt, [string]$RemovedPaths) {
     $cfg = Join-Path ([IO.Path]::GetTempPath()) "amte2e-3509-$Tgt-$RemovedPaths.json"
-    (Get-Content (Join-Path $PSScriptRoot "config.json") -Raw).Replace("amte2e-3509-src", $s.Src).Replace("amte2e-3509-tgt", $Tgt).Replace('"PlaceUnderHistorical"', "`"$RemovedPaths`"") | Set-Content $cfg -Encoding utf8
+    $text = (Get-Content (Join-Path $PSScriptRoot "config.json") -Raw).Replace("amte2e-3509-src", $s.Src).Replace("amte2e-3509-tgt", $Tgt).Replace('"PlaceUnderHistorical"', "`"$RemovedPaths`"")
+    # StopRun is the behaviour before #3509: with CreateMissingPaths on, that created the old path under the target
+    # project and carried on, so the strict stop needs CreateMissingPaths off as well.
+    if ($RemovedPaths -eq "StopRun") { $text = $text.Replace('"CreateMissingPaths": true', '"CreateMissingPaths": false') }
+    $text | Set-Content $cfg -Encoding utf8
     $cfg
 }
 function Invoke-Run([string]$Cfg, [string]$Name) {

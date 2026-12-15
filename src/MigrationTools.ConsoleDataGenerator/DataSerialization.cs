@@ -501,7 +501,12 @@ namespace MigrationTools.ConsoleDataGenerator
 
         private static JSchema BuildPropertySchema(OptionsItem option)
         {
-            return AllowNullForReferenceTypes(BuildPropertySchemaCore(option), option.DotNetType);
+            var schema = AllowNullForReferenceTypes(BuildPropertySchemaCore(option), option.DotNetType);
+            if (option.IsObsolete)
+            {
+                schema.ExtensionData["deprecated"] = true;
+            }
+            return schema;
         }
 
         /// <summary>

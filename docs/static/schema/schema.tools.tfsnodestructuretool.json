@@ -134,6 +134,7 @@
     },
     "MigrateRootNodes": {
       "description": "Old name of `IncludeRootNode`.",
+      "deprecated": true,
       "type": [
         "boolean",
         "null"
@@ -147,6 +148,7 @@
     },
     "ReplicateAllExistingNodes": {
       "description": "Old name of `CopyAllSourceNodes`.",
+      "deprecated": true,
       "type": [
         "boolean",
         "null"
@@ -154,6 +156,7 @@
     },
     "ShouldCreateMissingRevisionPaths": {
       "description": "Old name of `CreateMissingPaths`.",
+      "deprecated": true,
       "type": [
         "boolean",
         "null"
