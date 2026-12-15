@@ -1031,6 +1031,8 @@ function Get-StoredProof($Id) { $s = Read-BoardState; $k = "$Id"; if ($s.Contain
 function Test-CodeFile([string]$Path, $Config) {
     $rel = $Path.Replace('\', '/').TrimStart('/')
     if ($rel -match '(?i)\.(md|markdown|txt|rst|adoc|png|jpe?g|gif|svg|webp)$') { return $false }
+    # Repo housekeeping files never change what the code does.
+    if ($rel -match '(?i)(^|/)(\.gitignore|\.gitattributes|\.editorconfig|\.markdownlint[^/]*|CODEOWNERS|LICENSE)$') { return $false }
     $non = @('docs/', 'specs/', '.specify/')
     if ($Config -is [System.Collections.IDictionary]) { if ($Config.Contains('nonCodePaths') -and $Config['nonCodePaths']) { $non += @($Config['nonCodePaths']) } }
     elseif ($Config -and $Config.PSObject.Properties['nonCodePaths'] -and $Config.nonCodePaths) { $non += @($Config.nonCodePaths) }
