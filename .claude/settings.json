@@ -73,7 +73,8 @@
       "PowerShell(az * list*)",
       "Bash(az * list*)",
       "PowerShell(az * show*)",
-      "Bash(az * show*)"
+      "Bash(az * show*)",
+      "PowerShell(pwsh *.specify/extensions/engineering-checks/scripts/wake.ps1*)"
     ],
     "deny": [
       "PowerShell(gh pr merge *)",
