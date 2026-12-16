@@ -97,6 +97,10 @@
           "Filters": [],
           "Mappings": [
             {
+              "Match": "^amte2e-qt-src\\\\Team A(.*)$",
+              "Replacement": "amte2e-qt-tgt\\Squad B$1"
+            },
+            {
               "Match": "^amte2e-qt-src([\\\\]?.*)$",
               "Replacement": "amte2e-qt-tgt$1"
             }
@@ -105,6 +109,10 @@
         "Iterations": {
           "Filters": [],
           "Mappings": [
+            {
+              "Match": "^amte2e-qt-src\\\\Sprint 3(.*)$",
+              "Replacement": "amte2e-qt-tgt\\Sprint Three$1"
+            },
             {
               "Match": "^amte2e-qt-src([\\\\]?.*)$",
               "Replacement": "amte2e-qt-tgt$1"
@@ -128,6 +136,35 @@
         "SaveAfterEachLinkIsAdded": false,
         "Enabled": true,
         "FilterIfLinkCountMatches": true
+      },
+      "FieldMappingTool": {
+        "Enabled": true,
+        "FieldMaps": [
+          {
+            "FieldMapType": "FieldValueMap",
+            "ApplyTo": [ "*" ],
+            "sourceField": "System.State",
+            "targetField": "System.State",
+            "defaultValue": "",
+            "valueMapping": { "Resolved": "Active" }
+          },
+          {
+            "FieldMapType": "FieldValueMap",
+            "ApplyTo": [ "User Story" ],
+            "sourceField": "System.State",
+            "targetField": "System.State",
+            "defaultValue": "",
+            "valueMapping": { "Closed": "Removed" }
+          },
+          {
+            "FieldMapType": "FieldValueMap",
+            "ApplyTo": [ "Task" ],
+            "sourceField": "System.State",
+            "targetField": "System.State",
+            "defaultValue": "",
+            "valueMapping": { "Closed": "Closed" }
+          }
+        ]
       },
       "TfsUserMappingTool": {
         "Enabled": false

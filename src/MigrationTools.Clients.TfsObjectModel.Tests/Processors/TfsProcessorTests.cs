@@ -111,6 +111,8 @@ namespace MigrationTools.Processors.Tests
             services.AddSingleton<IExportWorkItemMappingTool, MockExportWorkItemMappingTool>();
             services.AddSingleton<IStringManipulatorTool, StringManipulatorTool>();
             services.TryAddScoped<IWorkItemQueryBuilderFactory, WorkItemQueryBuilderFactory>();
+            services.AddMigrationToolServicesForClientTfs_Tools(new Microsoft.Extensions.Configuration.ConfigurationBuilder().Build());
+            services.AddSingleton(new Moq.Mock<IMigrationEngine>().Object);
 
             services.AddSingleton<TfsSharedQueryProcessor>();
 

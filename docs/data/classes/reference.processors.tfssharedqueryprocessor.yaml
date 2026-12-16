@@ -43,7 +43,9 @@ options:
   dotNetType: System.Collections.Generic.List`1[[MigrationTools.Enrichers.IProcessorEnricherOptions, MigrationTools, Version=0.0.0.0, Culture=neutral, PublicKeyToken=null]], System.Private.CoreLib, Version=8.0.0.0, Culture=neutral, PublicKeyToken=7cec85d7bea7798e
 - parameterName: PrefixProjectToNodes
   type: Boolean
-  description: Do we add the source project name into the folder path
+  description: >-
+    Adds the source project name as a folder level under the shared folder, and as the first node under the target
+     project in the area and iteration paths of each query, once per path.
   defaultValue: false
   isRequired: false
   dotNetType: System.Boolean, System.Private.CoreLib, Version=8.0.0.0, Culture=neutral, PublicKeyToken=7cec85d7bea7798e
@@ -67,7 +69,9 @@ options:
   dotNetType: System.String, System.Private.CoreLib, Version=8.0.0.0, Culture=neutral, PublicKeyToken=7cec85d7bea7798e
 - parameterName: SourceToTargetFieldMappings
   type: Dictionary
-  description: Mapping of the source to the target
+  description: >-
+    Field reference names to replace in the query text, source name to target name. Only the names change;
+     compared values follow the `FieldValueMap` entries of the `FieldMappingTool`.
   defaultValue: missing XML code comments
   isRequired: false
   dotNetType: System.Collections.Generic.Dictionary`2[[System.String, System.Private.CoreLib, Version=8.0.0.0, Culture=neutral, PublicKeyToken=7cec85d7bea7798e],[System.String, System.Private.CoreLib, Version=8.0.0.0, Culture=neutral, PublicKeyToken=7cec85d7bea7798e]], System.Private.CoreLib, Version=8.0.0.0, Culture=neutral, PublicKeyToken=7cec85d7bea7798e

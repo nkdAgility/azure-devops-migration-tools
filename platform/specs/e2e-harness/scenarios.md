@@ -76,6 +76,19 @@ A re-run passes a work item whose State a field map changed (#3404). See `platfo
   on the unchanged re-run.
 - `-BuildOutput` runs the assert's migrations with another build, as for rerun-3326.
 
+### queries
+
+Shared queries follow the area and iteration path mappings and the field value maps (#3385). See
+`platform/specs/tfs-object-model/shared-queries.md`.
+
+- **Seed**: area `Team A`, iteration `Sprint 3` (no team uses it: team settings ignore iteration mappings, #3525) and
+  a User Story in them moved to Resolved; queries "mapped area", "mapped iteration", "mapped state" and
+  "conflicting state" beside the team-macro queries.
+- **Config**: maps `Team A` to `Squad B` and `Sprint 3` to `Sprint Three`; a `FieldValueMap` on `System.State` for
+  every type maps Resolved to Active, and two per-type maps disagree on Closed (the failure path).
+- **Assert**: all 7 queries migrate; the mapped queries name the target paths and 'Active' and return the story;
+  "conflicting state" keeps 'Closed' as written. `main` before #3385 failed 2 queries and kept 'Resolved'.
+
 ## Not poolable
 
 A scenario that cannot run in a pool project is listed here with its reason (at most 3).

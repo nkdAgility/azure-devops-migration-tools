@@ -247,6 +247,8 @@ namespace MigrationTools.Tests.Tools
             return GetTfsNodeStructureTool(options, settings);
         }
 
+        internal static TfsNodeStructureTool GetEnabledTfsNodeStructureTool() => GetTfsNodeStructureTool();
+
         private static TfsNodeStructureTool GetTfsNodeStructureTool()
         {
             var options = new TfsNodeStructureToolOptions() { Enabled = true, Areas = new NodeOptions(), Iterations = new NodeOptions() };

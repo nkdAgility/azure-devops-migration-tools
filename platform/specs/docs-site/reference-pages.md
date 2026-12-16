@@ -41,3 +41,12 @@ The behaviour behind these pages is in `platform/specs/tfs-object-model/work-ite
   `docs/static/schema/` come from `ProcessDefinitionProcessorOptions`.
 
 The behaviour behind this page is in `platform/specs/rest-client/process-definition-processor.md`.
+
+## Shared query processor
+
+- `reference/processors/tfs-shared-query-processor/index.md` says that quoted area and iteration paths in a query go
+  through `TfsNodeStructureTool`'s mappings and other compared values through `FieldMappingTool`'s `FieldValueMap`
+  entries, and that a value it cannot resolve is kept and warned about (#3385). The option descriptions in
+  `docs/data/` and `docs/static/schema/` come from `TfsSharedQueryProcessorOptions`.
+
+The behaviour behind this page is in `platform/specs/tfs-object-model/shared-queries.md`.

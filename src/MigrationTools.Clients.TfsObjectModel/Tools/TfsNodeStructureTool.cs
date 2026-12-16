@@ -553,6 +553,78 @@ namespace MigrationTools.Tools
             return warnings.Count;
         }
 
+        /// <summary>
+        /// Readies the tool to resolve paths for a processor that is not a <see cref="TfsProcessor"/>, such as the shared query
+        /// processor. State already set by an earlier work item processor in the same run is kept.
+        /// </summary>
+        public void PrepareForQueries(TfsEndpoint source, TfsEndpoint target)
+        {
+            PrepareForQueries(
+                source.Options.Project,
+                target.Options.Project,
+                () => (ICommonStructureService4)source.TfsCollection.GetService(typeof(ICommonStructureService4)),
+                source.Options.LanguageMaps,
+                () => (ICommonStructureService4)target.TfsCollection.GetService(typeof(ICommonStructureService4)),
+                target.Options.LanguageMaps);
+        }
+
+        internal void PrepareForQueries(string sourceProject, string targetProject, Func<ICommonStructureService4> sourceService, TfsLanguageMapOptions sourceLanguageMaps, Func<ICommonStructureService4> targetService, TfsLanguageMapOptions targetLanguageMaps)
+        {
+            // State from an earlier processor is kept only for the same project pair; another pair starts afresh, so its
+            // paths are never resolved against the earlier source tree or target root.
+            if ((_sourceProjectName != null && !string.Equals(_sourceProjectName, sourceProject, StringComparison.OrdinalIgnoreCase))
+                || (_targetProjectName != null && !string.Equals(_targetProjectName, targetProject, StringComparison.OrdinalIgnoreCase)))
+            {
+                ResetProjectState();
+            }
+            _sourceProjectName ??= sourceProject;
+            _targetProjectName ??= targetProject;
+            if (_sourceCommonStructureService is null)
+            {
+                _sourceCommonStructureService = sourceService();
+                _sourceProjectInfo = _sourceCommonStructureService.GetProjectFromName(_sourceProjectName);
+                _sourceRootNodes = _sourceCommonStructureService.ListStructures(_sourceProjectInfo.Uri);
+            }
+            _sourceLanguageMaps ??= sourceLanguageMaps;
+            _targetCommonStructureService ??= targetService();
+            _targetLanguageMaps ??= targetLanguageMaps;
+            _preparedForQueries = true;
+        }
+
+        private bool _preparedForQueries;
+
+        /// <summary>
+        /// Drops the state a shared query processor installed, so a later processor that creates nodes reads its own
+        /// endpoints and never writes through the query processor's connection.
+        /// </summary>
+        internal void ReleaseQueryState()
+        {
+            if (_preparedForQueries)
+            {
+                ResetProjectState();
+            }
+        }
+
+        private void ResetProjectState()
+        {
+            _sourceProjectName = null;
+            _targetProjectName = null;
+            _lastResortRemapRule = null;
+            _sourceCommonStructureService = null;
+            _targetCommonStructureService = null;
+            _sourceProjectInfo = null;
+            _sourceRootNodes = null;
+            _sourceLanguageMaps = null;
+            _targetLanguageMaps = null;
+            _pathToKnownNodeMap.Clear();
+            _loadedTargetRoots.Clear();
+            _preloadedNotVisited.Clear();
+            _sourceTreePaths.Clear();
+            _placedUnderHistorical.Clear();
+            _resolvedToExisting.Clear();
+            _preparedForQueries = false;
+        }
+
         protected void EntryForProcessorType(TfsProcessor processor)
         {
             if (processor is null)
@@ -561,6 +633,7 @@ namespace MigrationTools.Tools
             }
             else
             {
+                ReleaseQueryState();
                 if (_sourceCommonStructureService is null)
                 {
                     _sourceCommonStructureService = (ICommonStructureService4)processor.Source.GetService<ICommonStructureService4>();
