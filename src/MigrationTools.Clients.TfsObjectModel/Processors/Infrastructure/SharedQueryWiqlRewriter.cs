@@ -68,7 +68,7 @@ namespace MigrationTools.Processors.Infrastructure
             var replacements = new List<(int Start, int Length, string Text)>();
             foreach (var site in literals.Sites)
             {
-                var resolution = resolver.Resolve(site, literals.NamedWorkItemTypes);
+                var resolution = resolver.Resolve(site, literals.TypesFor(site));
                 finalValues[site] = site.Value;
                 if (resolution.IsKept)
                 {
@@ -126,7 +126,8 @@ namespace MigrationTools.Processors.Infrastructure
         private static string PrefixProject(string path, string sourceProject, string targetProject)
         {
             var targetRoot = targetProject + "\\";
-            if (!path.StartsWith(targetRoot, StringComparison.OrdinalIgnoreCase) || path.StartsWith(targetRoot + sourceProject + "\\", StringComparison.OrdinalIgnoreCase))
+            if (!path.StartsWith(targetRoot, StringComparison.OrdinalIgnoreCase) || path.StartsWith(targetRoot + sourceProject + "\\", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(path, targetRoot + sourceProject, StringComparison.OrdinalIgnoreCase))
             {
                 return path;
             }

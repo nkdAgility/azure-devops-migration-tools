@@ -60,12 +60,20 @@ namespace MigrationTools.Processors.Infrastructure
 
     internal sealed class WiqlLiterals
     {
-        public WiqlLiterals(IReadOnlyList<LiteralSite> sites, IReadOnlyList<LiteralList> lists, IReadOnlyCollection<string> namedWorkItemTypes)
+        public WiqlLiterals(IReadOnlyList<LiteralSite> sites, IReadOnlyList<LiteralList> lists, IReadOnlyCollection<string> namedWorkItemTypes, ISet<int> historicalStarts = null)
         {
             Sites = sites;
             Lists = lists;
             NamedWorkItemTypes = namedWorkItemTypes;
+            HistoricalStarts = historicalStarts ?? new HashSet<int>();
         }
+
+        /// <summary>The starts of the literals compared with <c>EVER</c> or <c>WAS EVER</c>: they can match a revision of any type.</summary>
+        public ISet<int> HistoricalStarts { get; }
+
+        /// <summary>The types to resolve a literal against: none, meaning every type, for a historical comparison.</summary>
+        public IReadOnlyCollection<string> TypesFor(LiteralSite site) =>
+            HistoricalStarts.Contains(site.Start) ? (IReadOnlyCollection<string>)new string[0] : NamedWorkItemTypes;
 
         public IReadOnlyList<LiteralSite> Sites { get; }
         public IReadOnlyList<LiteralList> Lists { get; }
@@ -159,6 +167,7 @@ namespace MigrationTools.Processors.Infrastructure
             var sites = new List<LiteralSite>();
             var lists = new List<LiteralList>();
             var namedTypes = new List<string>();
+            var historicalStarts = new HashSet<int>();
 
             for (var i = 0; i < tokens.Count; i++)
             {
@@ -211,6 +220,10 @@ namespace MigrationTools.Processors.Infrastructure
                 {
                     var site = Site(field, kind, tokens[operandIndex]);
                     sites.Add(site);
+                    if (tokens[i + 1].Is(WiqlTokenKind.Word, "EVER") || tokens[i + 1].Is(WiqlTokenKind.Word, "WAS"))
+                    {
+                        historicalStarts.Add(site.Start);
+                    }
                     AddNamedTypes(field, kind, IsCurrentType(tokens, i + 1), new[] { site }, namedTypes);
                     i = operandIndex;
                 }
@@ -222,19 +235,28 @@ namespace MigrationTools.Processors.Infrastructure
                 namedTypes.Clear();
             }
             // A NOT before a field negates that one comparison (the server stores NOT UNDER as NOT [field] UNDER); a NOT
-            // before a group negates everything, so every literal is then treated as negative. A negated literal never takes
-            // a map's default, and a negated type comparison narrows nothing.
+            // before a group negates every comparison inside that group, up to its closing parenthesis. A negated literal never
+            // takes a map's default, and a negated type comparison narrows nothing.
             var negatedStarts = new HashSet<int>();
-            var groupNegated = false;
             for (var k = 0; k + 1 < tokens.Count; k++)
             {
                 if (!tokens[k].Is(WiqlTokenKind.Word, "NOT")) continue;
                 var after = tokens[k + 1];
                 if (after.Is(WiqlTokenKind.Punctuation, "("))
                 {
-                    negatedStarts.UnionWith(sites.Select(s => s.Start));
-                    groupNegated = true;
-                    break;
+                    var close = int.MaxValue;
+                    for (int m = k + 2, depth = 0; m < tokens.Count; m++)
+                    {
+                        if (tokens[m].Is(WiqlTokenKind.Punctuation, "(")) depth++;
+                        else if (tokens[m].Is(WiqlTokenKind.Punctuation, ")") && depth-- == 0) { close = tokens[m].Start; break; }
+                    }
+                    var inGroup = sites.Where(s => s.Start > after.Start && s.Start < close).ToList();
+                    negatedStarts.UnionWith(inGroup.Select(s => s.Start));
+                    foreach (var s in inGroup.Where(s => string.Equals(s.Field, WorkItemTypeField, StringComparison.OrdinalIgnoreCase)))
+                    {
+                        namedTypes.RemoveAll(n => string.Equals(n, s.Value, StringComparison.OrdinalIgnoreCase));
+                    }
+                    continue;
                 }
                 if (after.Kind == WiqlTokenKind.Field || (after.Kind == WiqlTokenKind.Word && !Keywords.Contains(after.Value)))
                 {
@@ -253,12 +275,8 @@ namespace MigrationTools.Processors.Infrastructure
                 var negated = sites.ToDictionary(s => s.Start, s => negatedStarts.Contains(s.Start) ? new LiteralSite(s.Field, LiteralComparisonKind.Negative, s.Start, s.Length, s.Value) : s);
                 sites = sites.Select(s => negated[s.Start]).ToList();
                 lists = lists.Select(l => new LiteralList(l.Sites.Select(s => negated[s.Start]).ToList(), l.OnlyStrings)).ToList();
-                if (groupNegated)
-                {
-                    namedTypes.Clear();
-                }
             }
-            literals = new WiqlLiterals(sites, lists, namedTypes.Distinct(StringComparer.OrdinalIgnoreCase).ToList());
+            literals = new WiqlLiterals(sites, lists, namedTypes.Distinct(StringComparer.OrdinalIgnoreCase).ToList(), historicalStarts);
             return true;
         }
 

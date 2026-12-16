@@ -54,8 +54,19 @@ namespace MigrationTools.Processors
             Stopwatch stopwatch = Stopwatch.StartNew();
             //////////////////////////////////////////////////
 
-            CommonTools.NodeStructure.PrepareForQueries(Source, Target);
-            Resolver = QueryLiteralResolver.Create(CommonTools.NodeStructure, CommonTools.FieldMappingTool, Log);
+            var nodeStructure = CommonTools.NodeStructure;
+            try
+            {
+                nodeStructure.PrepareForQueries(Source, Target);
+            }
+            catch (Exception ex)
+            {
+                // The source tree is needed only to follow path mappings; without it the queries still migrate, with paths
+                // renamed by project as before.
+                Log.LogWarning(ex, "The source area and iteration trees could not be read, so shared query paths only have their project renamed and do not follow the TfsNodeStructureTool mappings");
+                nodeStructure = null;
+            }
+            Resolver = QueryLiteralResolver.Create(nodeStructure, CommonTools.FieldMappingTool, Log);
 
             var sourceQueryHierarchy = Source.TfsProject.QueryHierarchy;
             var targetQueryHierarchy = Target.TfsProject.QueryHierarchy;

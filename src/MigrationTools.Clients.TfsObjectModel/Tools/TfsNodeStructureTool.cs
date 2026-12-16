@@ -588,6 +588,21 @@ namespace MigrationTools.Tools
             _sourceLanguageMaps ??= sourceLanguageMaps;
             _targetCommonStructureService ??= targetService();
             _targetLanguageMaps ??= targetLanguageMaps;
+            _preparedForQueries = true;
+        }
+
+        private bool _preparedForQueries;
+
+        /// <summary>
+        /// Drops the state a shared query processor installed, so a later processor that creates nodes reads its own
+        /// endpoints and never writes through the query processor's connection.
+        /// </summary>
+        internal void ReleaseQueryState()
+        {
+            if (_preparedForQueries)
+            {
+                ResetProjectState();
+            }
         }
 
         private void ResetProjectState()
@@ -607,6 +622,7 @@ namespace MigrationTools.Tools
             _sourceTreePaths.Clear();
             _placedUnderHistorical.Clear();
             _resolvedToExisting.Clear();
+            _preparedForQueries = false;
         }
 
         protected void EntryForProcessorType(TfsProcessor processor)
@@ -617,6 +633,7 @@ namespace MigrationTools.Tools
             }
             else
             {
+                ReleaseQueryState();
                 if (_sourceCommonStructureService is null)
                 {
                     _sourceCommonStructureService = (ICommonStructureService4)processor.Source.GetService<ICommonStructureService4>();

@@ -42,14 +42,15 @@ whose `sourceField` is that field. Value lookup is case-sensitive, as for work i
 | the node structure tool cannot resolve the path | kept | warning: query, field, literal | yes |
 | value not in map, no default | kept | none | no |
 | value not in map, default set, positive form | default | information | no |
-| value not in map, default set, negative form (`<>`, `NOT IN`, `NOT UNDER`, or under a prefix `NOT`) | kept | warning | yes |
+| value not in map, default set, negative form (`<>`, `NOT IN`, `NOT UNDER`, or under a prefix `NOT`, which reaches only its own comparison or parenthesised group) | kept | warning | yes |
 | the types the literal can select end with different values | kept | warning: maps conflict | yes |
 | query cannot be tokenised | literals not mapped; project and team rewrite as before | warning | yes |
 
 Per-type maps: each type the literal can select gets the value its maps give a work item, as `FieldMappingTool`
 applies them: the `*` maps, then that type's maps, each looking up the source value, the last write winning; a type whose maps do not match keeps the value. The types
 are those the query compares `System.WorkItemType` with by `=` or `IN` (not `EVER`, `WAS EVER` or a negated comparison), but only when the query is a plain AND (no `OR`, not a link
-query with `MODE`); otherwise every type with its own map for the field, plus every other type (`*` maps only). The
+query with `MODE`), and only for a value compared by a current-value operator; a value compared by `EVER` or `WAS EVER`
+can match a revision of any type, so it, like every value in any other query, is resolved against every type with its own map for the field, plus every other type (`*` maps only). The
 literal is rewritten only when all those types end with the same value (#3385 review). None of these outcomes fail the
 run or change the exit code.
 

@@ -187,6 +187,20 @@ namespace MigrationTools.Processors.Tests
             Assert.AreEqual(@"WHERE [System.AreaPath] UNDER 'TgtProj\SrcProj\Team B' AND [System.IterationPath] = 'TgtProj\SrcProj\Iteration 1'", result.Text);
         }
 
+        private sealed class FixedResolver : IQueryLiteralResolver
+        {
+            private readonly string _value;
+            public FixedResolver(string value) => _value = value;
+            public LiteralResolution Resolve(LiteralSite site, IReadOnlyCollection<string> namedWorkItemTypes) => new LiteralResolution(_value, LiteralOutcome.Mapped);
+        }
+
+        [TestMethod, TestCategory("L0")]
+        public void PrefixProjectToNodes_MappedToThePrefixedRoot_IsNotPrefixedAgain()
+        {
+            var result = Run(@"WHERE [System.AreaPath] UNDER 'SrcProj'", new FixedResolver(@"TgtProj\SrcProj"), prefix: true);
+            Assert.AreEqual(@"WHERE [System.AreaPath] UNDER 'TgtProj\SrcProj'", result.Text);
+        }
+
         [TestMethod, TestCategory("L0")]
         public void PrefixProjectToNodes_EqualNames_MatchesTheOldOutput()
         {
@@ -308,6 +322,25 @@ namespace MigrationTools.Processors.Tests
             var map = new FieldValueMapOptions { sourceField = "System.State", targetField = "System.State", defaultValue = "New", valueMapping = new Dictionary<string, string> { { "Closed", "Done" } } };
             var result = Run("WHERE [System.State] = 'Doing' AND NOT [System.Title] CONTAINS 'x'", ValueResolver(("*", map)));
             Assert.AreEqual("WHERE [System.State] = 'New' AND NOT [System.Title] CONTAINS 'x'", result.Text);
+        }
+
+        [TestMethod, TestCategory("L0")]
+        public void NegatedGroup_LeavesTheComparisonAfterItPositive()
+        {
+            var map = new FieldValueMapOptions { sourceField = "System.State", targetField = "System.State", defaultValue = "New", valueMapping = new Dictionary<string, string> { { "Closed", "Done" } } };
+            var result = Run("WHERE NOT ([System.Title] = 'x') AND [System.State] = 'Doing'", ValueResolver(("*", map)));
+            Assert.AreEqual("WHERE NOT ([System.Title] = 'x') AND [System.State] = 'New'", result.Text);
+            Assert.AreEqual(0, result.KeptUnresolved);
+        }
+
+        [DataTestMethod, TestCategory("L0")]
+        [DataRow("WHERE [System.WorkItemType] = 'Bug' AND [System.State] WAS EVER 'Doing'")]
+        [DataRow("WHERE [System.WorkItemType] = 'Bug' AND [System.State] EVER 'Doing'")]
+        public void HistoricalValue_IsNotNarrowedToTheCurrentType(string wiql)
+        {
+            var result = Run(wiql, ValueResolver(("Bug", StateMap(null, "System.State", "Doing", "Active")), ("Task", StateMap(null, "System.State", "Doing", "In Progress"))));
+            Assert.AreEqual(wiql, result.Text);
+            Assert.AreEqual(1, result.KeptUnresolved);
         }
 
         [DataTestMethod, TestCategory("L0")]

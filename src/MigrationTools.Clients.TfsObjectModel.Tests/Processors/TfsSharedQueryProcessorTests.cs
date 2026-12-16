@@ -122,6 +122,20 @@ namespace MigrationTools.Processors.Tests
             other.Verify(s => s.GetProjectFromName("OtherSrc"), Times.Once);
         }
 
+        [TestMethod(DisplayName = "TfsSharedQueryProcessorTests_ReleaseQueryState_DropsTheQueryConnections"), TestCategory("L0")]
+        public void ReleaseQueryState_ALaterProcessorReadsItsOwnEndpoints()
+        {
+            var tool = GetTfsSharedQueryProcessor().CommonTools.NodeStructure;
+            var source = new Mock<ICommonStructureService4>();
+            source.Setup(s => s.GetProjectFromName("SrcProj")).Returns(new ProjectInfo { Uri = "uri:SrcProj", Name = "SrcProj" });
+            source.Setup(s => s.ListStructures("uri:SrcProj")).Returns(new NodeInfo[0]);
+            var maps = new TfsLanguageMapOptions { AreaPath = "Area", IterationPath = "Iteration" };
+            tool.PrepareForQueries("SrcProj", "TgtProj", () => source.Object, maps, () => new Mock<ICommonStructureService4>().Object, maps);
+            tool.ReleaseQueryState();
+            tool.PrepareForQueries("SrcProj", "TgtProj", () => source.Object, maps, () => new Mock<ICommonStructureService4>().Object, maps);
+            source.Verify(s => s.GetProjectFromName("SrcProj"), Times.Exactly(2));
+        }
+
         [TestMethod(DisplayName = "TfsSharedQueryProcessorTests_PrepareForQueries_NewTargetRebuildsFallback"), TestCategory("L0")]
         public void PrepareForQueries_SameSourceNewTarget_RenamesToTheNewTarget()
         {
