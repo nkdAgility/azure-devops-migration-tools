@@ -40,7 +40,7 @@
       "NodeBasePaths": [],
       "AreaMaps": {},
       "IterationMaps": {},
-      "ShouldCreateMissingRevisionPaths": false
+      "CreateMissingPaths": false
     }
   ],
   "Processors": [

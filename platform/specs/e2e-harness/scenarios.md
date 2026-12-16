@@ -22,6 +22,16 @@ recorded making (`AMTE2E_CREATED_LOG`), checked by id.
 
 Before its closing lines the proof prints how long the run and each scenario took, by phase and with its waiting shown apart, and writes the same as `proof-timings.json`: see [timings.md](timings.md).
 
+### historical-3509
+
+#3509: revisions on area and iteration paths deleted from the source go under `<TargetProject>\Historical\{old path}`.
+The seed creates two User Stories, one on Area `Gone3509` and Iteration `Sprint Gone3509` (both then deleted, so only
+the story's history uses them) and one on Area `Keep3509`, which stays. The assert checks that the removed paths are
+created under `Historical`, the iteration without dates, with the story's early revisions on them; that `Keep3509` is
+not placed under `Historical`; that a removed path with a mapping (`Mapped3509` to `Renamed3509`) goes where the
+mapping says; that a story moved from a second source project keeps that project's name after `Historical`; that a re-run logs `nodes created under Historical: 0`; and that `RemovedPaths: StopRun`
+with `CreateMissingPaths` off into a second target exits non-zero, names the missing paths and creates no `Historical` node.
+
 ### rerun-3326
 
 Re-run repairs on already migrated items (#3326). See `platform/specs/tfs-object-model/rerun.md`.

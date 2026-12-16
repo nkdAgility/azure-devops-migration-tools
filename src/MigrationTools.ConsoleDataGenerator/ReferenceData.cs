@@ -44,6 +44,9 @@ namespace MigrationTools.ConsoleDataGenerator.ReferenceData
         public bool IsRequired { get; set; } // Add this property to track required fields
     // Holds the actual System.Type for richer schema generation (not serialized to YAML/JSON samples directly)
     public Type DotNetType { get; internal set; }
+        /// <summary>The property carries [Obsolete]: an old option name still accepted. Marks it deprecated in the schema only.</summary>
+        [YamlDotNet.Serialization.YamlIgnore]
+        public bool IsObsolete { get; internal set; }
     }
 
     public class ConfigurationSample

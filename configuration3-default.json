@@ -89,8 +89,8 @@
           "^Skypoint Cloud([\\\\]?.*)$": "MigrationTest5$1",
           "^7473924d-c47f-4089-8f5c-077c728b576e([\\\\]?.*)$": "MigrationTest5$1"
         },
-        "ShouldCreateMissingRevisionPaths": true,
-        "ReplicateAllExistingNodes": true
+        "CreateMissingPaths": true,
+        "CopyAllSourceNodes": true
       },
       "TfsRevisionManager": {
         "Enabled": true,
