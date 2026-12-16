@@ -204,14 +204,14 @@ namespace MigrationTools.Processors.Infrastructure
                     }
                     sites.AddRange(listSites);
                     lists.Add(new LiteralList(listSites, onlyStrings));
-                    AddNamedTypes(field, kind, listSites, namedTypes);
+                    AddNamedTypes(field, kind, IsCurrentType(tokens, i + 1), listSites, namedTypes);
                     i = j;
                 }
                 else if (operandIndex < tokens.Count && tokens[operandIndex].Kind == WiqlTokenKind.String)
                 {
                     var site = Site(field, kind, tokens[operandIndex]);
                     sites.Add(site);
-                    AddNamedTypes(field, kind, new[] { site }, namedTypes);
+                    AddNamedTypes(field, kind, IsCurrentType(tokens, i + 1), new[] { site }, namedTypes);
                     i = operandIndex;
                 }
             }
@@ -221,13 +221,54 @@ namespace MigrationTools.Processors.Infrastructure
             {
                 namedTypes.Clear();
             }
+            // A NOT before a field negates that one comparison (the server stores NOT UNDER as NOT [field] UNDER); a NOT
+            // before a group negates everything, so every literal is then treated as negative. A negated literal never takes
+            // a map's default, and a negated type comparison narrows nothing.
+            var negatedStarts = new HashSet<int>();
+            var groupNegated = false;
+            for (var k = 0; k + 1 < tokens.Count; k++)
+            {
+                if (!tokens[k].Is(WiqlTokenKind.Word, "NOT")) continue;
+                var after = tokens[k + 1];
+                if (after.Is(WiqlTokenKind.Punctuation, "("))
+                {
+                    negatedStarts.UnionWith(sites.Select(s => s.Start));
+                    groupNegated = true;
+                    break;
+                }
+                if (after.Kind == WiqlTokenKind.Field || (after.Kind == WiqlTokenKind.Word && !Keywords.Contains(after.Value)))
+                {
+                    var end = tokens.Skip(k + 2).FirstOrDefault(t => t.Is(WiqlTokenKind.Word, "AND") || t.Is(WiqlTokenKind.Word, "OR") || t.Is(WiqlTokenKind.Word, "ORDER"));
+                    var limit = end?.Start ?? int.MaxValue;
+                    var hit = sites.Where(s => s.Start > after.Start && s.Start < limit).ToList();
+                    negatedStarts.UnionWith(hit.Select(s => s.Start));
+                    if (hit.Any(s => string.Equals(s.Field, WorkItemTypeField, StringComparison.OrdinalIgnoreCase)))
+                    {
+                        foreach (var s in hit) namedTypes.RemoveAll(n => string.Equals(n, s.Value, StringComparison.OrdinalIgnoreCase));
+                    }
+                }
+            }
+            if (negatedStarts.Count > 0)
+            {
+                var negated = sites.ToDictionary(s => s.Start, s => negatedStarts.Contains(s.Start) ? new LiteralSite(s.Field, LiteralComparisonKind.Negative, s.Start, s.Length, s.Value) : s);
+                sites = sites.Select(s => negated[s.Start]).ToList();
+                lists = lists.Select(l => new LiteralList(l.Sites.Select(s => negated[s.Start]).ToList(), l.OnlyStrings)).ToList();
+                if (groupNegated)
+                {
+                    namedTypes.Clear();
+                }
+            }
             literals = new WiqlLiterals(sites, lists, namedTypes.Distinct(StringComparer.OrdinalIgnoreCase).ToList());
             return true;
         }
 
-        private static void AddNamedTypes(string field, LiteralComparisonKind kind, IEnumerable<LiteralSite> sites, List<string> namedTypes)
+        // Only = and IN name the current type; EVER and WAS EVER match an earlier type and narrow nothing.
+        private static bool IsCurrentType(List<WiqlToken> tokens, int i) =>
+            i < tokens.Count && (tokens[i].Is(WiqlTokenKind.Operator, "=") || tokens[i].Is(WiqlTokenKind.Word, "IN"));
+
+        private static void AddNamedTypes(string field, LiteralComparisonKind kind, bool currentType, IEnumerable<LiteralSite> sites, List<string> namedTypes)
         {
-            if (kind == LiteralComparisonKind.Positive && string.Equals(field, WorkItemTypeField, StringComparison.OrdinalIgnoreCase))
+            if (kind == LiteralComparisonKind.Positive && currentType &&string.Equals(field, WorkItemTypeField, StringComparison.OrdinalIgnoreCase))
             {
                 namedTypes.AddRange(sites.Select(s => s.Value));
             }

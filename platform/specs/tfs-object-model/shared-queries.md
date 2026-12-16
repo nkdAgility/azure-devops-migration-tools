@@ -37,16 +37,18 @@ whose `sourceField` is that field. Value lookup is case-sensitive, as for work i
 |---|---|---|---|
 | mapped | replaced | debug | no |
 | path the work items place under `Historical` | the same target path as work items | warning: query, source and target path | no |
-| no mapping / resolver cannot resolve | kept | warning: query, field, literal | yes |
+| no mapping rule for a path (the project name still changes, as for work items) | target project path | none | no |
+| no value map configured for the field | kept | none | no |
+| the node structure tool cannot resolve the path | kept | warning: query, field, literal | yes |
 | value not in map, no default | kept | none | no |
 | value not in map, default set, positive form | default | information | no |
-| value not in map, default set, negative form (`<>`, `NOT IN`, `NOT UNDER`) | kept | warning | yes |
+| value not in map, default set, negative form (`<>`, `NOT IN`, `NOT UNDER`, or under a prefix `NOT`) | kept | warning | yes |
 | the types the literal can select end with different values | kept | warning: maps conflict | yes |
 | query cannot be tokenised | literals not mapped; project and team rewrite as before | warning | yes |
 
 Per-type maps: each type the literal can select gets the value its maps give a work item, as `FieldMappingTool`
 applies them: the `*` maps, then that type's maps, each looking up the source value, the last write winning; a type whose maps do not match keeps the value. The types
-are those the query compares `System.WorkItemType` with, but only when the query is a plain AND (no `OR`, not a link
+are those the query compares `System.WorkItemType` with by `=` or `IN` (not `EVER`, `WAS EVER` or a negated comparison), but only when the query is a plain AND (no `OR`, not a link
 query with `MODE`); otherwise every type with its own map for the field, plus every other type (`*` maps only). The
 literal is rewritten only when all those types end with the same value (#3385 review). None of these outcomes fail the
 run or change the exit code.
@@ -58,9 +60,12 @@ run or change the exit code.
 3. Team macro handling (#2705) and `SourceToTargetFieldMappings` run as before, on text outside rewritten literals.
 4. REST and object model paths call the same rewrite, so they give identical WIQL for identical stored text (team
    macro mapping stays REST only).
-5. With no mappings configured, output is byte-identical to the release before this change.
+5. With no mappings configured, output is byte-identical to the release before this change, except for a path no
+   longer in the source tree: an enabled `TfsNodeStructureTool` places it under `Historical`, as it does on the work items.
 
 ## Summary line
 
 `Queries with unresolved paths or values: {n}` is logged with `Queries Found / Skipped / Migrated / Failed`; `n` counts
-queries that kept at least one literal.
+queries with at least one literal counted in the table above (unresolved, refused default or conflicting maps);
+a literal kept because nothing maps it is not counted. The count is taken when the query is rewritten, before it is
+saved, so a query that then fails to save is in both this count and `Failed`.

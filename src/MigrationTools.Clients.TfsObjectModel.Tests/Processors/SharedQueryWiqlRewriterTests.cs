@@ -291,6 +291,36 @@ namespace MigrationTools.Processors.Tests
             Assert.AreEqual(1, result.KeptUnresolved);
         }
 
+        [DataTestMethod, TestCategory("L0")]
+        [DataRow("WHERE NOT [System.State] IN ('Doing')")]
+        [DataRow("WHERE NOT ([System.State] = 'Doing')")]
+        public void PrefixNot_DefaultIsNotUsed_KeepWarnAndCount(string wiql)
+        {
+            var map = new FieldValueMapOptions { sourceField = "System.State", targetField = "System.State", defaultValue = "New", valueMapping = new Dictionary<string, string> { { "Closed", "Done" } } };
+            var result = Run(wiql, ValueResolver(("*", map)));
+            Assert.AreEqual(wiql, result.Text);
+            Assert.AreEqual(1, result.KeptUnresolved);
+        }
+
+        [TestMethod, TestCategory("L0")]
+        public void PrefixNotOnAnotherField_LeavesThisComparisonPositive()
+        {
+            var map = new FieldValueMapOptions { sourceField = "System.State", targetField = "System.State", defaultValue = "New", valueMapping = new Dictionary<string, string> { { "Closed", "Done" } } };
+            var result = Run("WHERE [System.State] = 'Doing' AND NOT [System.Title] CONTAINS 'x'", ValueResolver(("*", map)));
+            Assert.AreEqual("WHERE [System.State] = 'New' AND NOT [System.Title] CONTAINS 'x'", result.Text);
+        }
+
+        [DataTestMethod, TestCategory("L0")]
+        [DataRow("WHERE [System.WorkItemType] WAS EVER 'Bug' AND [System.State] = 'Doing'")]
+        [DataRow("WHERE [System.WorkItemType] EVER 'Bug' AND [System.State] = 'Doing'")]
+        [DataRow("WHERE NOT [System.WorkItemType] = 'Bug' AND [System.State] = 'Doing'")]
+        public void HistoricalOrNegatedTypeComparison_DoesNotNarrowTheMaps(string wiql)
+        {
+            var result = Run(wiql, ValueResolver(("Bug", StateMap(null, "System.State", "Doing", "Active")), ("Task", StateMap(null, "System.State", "Doing", "In Progress"))));
+            Assert.AreEqual(wiql, result.Text);
+            Assert.AreEqual(1, result.KeptUnresolved);
+        }
+
         [TestMethod, TestCategory("L0")]
         public void DoubleQuotedValue_IsMapped()
         {

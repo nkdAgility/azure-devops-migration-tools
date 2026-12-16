@@ -570,6 +570,13 @@ namespace MigrationTools.Tools
 
         internal void PrepareForQueries(string sourceProject, string targetProject, Func<ICommonStructureService4> sourceService, TfsLanguageMapOptions sourceLanguageMaps, Func<ICommonStructureService4> targetService, TfsLanguageMapOptions targetLanguageMaps)
         {
+            // State from an earlier processor is kept only for the same project pair; another pair starts afresh, so its
+            // paths are never resolved against the earlier source tree or target root.
+            if ((_sourceProjectName != null && !string.Equals(_sourceProjectName, sourceProject, StringComparison.OrdinalIgnoreCase))
+                || (_targetProjectName != null && !string.Equals(_targetProjectName, targetProject, StringComparison.OrdinalIgnoreCase)))
+            {
+                ResetProjectState();
+            }
             _sourceProjectName ??= sourceProject;
             _targetProjectName ??= targetProject;
             if (_sourceCommonStructureService is null)
@@ -581,6 +588,24 @@ namespace MigrationTools.Tools
             _sourceLanguageMaps ??= sourceLanguageMaps;
             _targetCommonStructureService ??= targetService();
             _targetLanguageMaps ??= targetLanguageMaps;
+        }
+
+        private void ResetProjectState()
+        {
+            _sourceProjectName = null;
+            _targetProjectName = null;
+            _sourceCommonStructureService = null;
+            _targetCommonStructureService = null;
+            _sourceProjectInfo = null;
+            _sourceRootNodes = null;
+            _sourceLanguageMaps = null;
+            _targetLanguageMaps = null;
+            _pathToKnownNodeMap.Clear();
+            _loadedTargetRoots.Clear();
+            _preloadedNotVisited.Clear();
+            _sourceTreePaths.Clear();
+            _placedUnderHistorical.Clear();
+            _resolvedToExisting.Clear();
         }
 
         protected void EntryForProcessorType(TfsProcessor processor)

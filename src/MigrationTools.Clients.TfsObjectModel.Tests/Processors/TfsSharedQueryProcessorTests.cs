@@ -111,7 +111,14 @@ namespace MigrationTools.Processors.Tests
             source.Setup(s => s.ListStructures("uri:SrcProj")).Returns(new NodeInfo[0]);
             var maps = new TfsLanguageMapOptions { AreaPath = "Area", IterationPath = "Iteration" };
             tool.PrepareForQueries("SrcProj", "TgtProj", () => source.Object, maps, () => new Mock<ICommonStructureService4>().Object, maps);
-            tool.PrepareForQueries("Other", "Other", () => throw new AssertFailedException("read again"), maps, () => throw new AssertFailedException("read again"), maps);
+            tool.PrepareForQueries("SrcProj", "TgtProj", () => throw new AssertFailedException("read again"), maps, () => throw new AssertFailedException("read again"), maps);
             source.Verify(s => s.GetProjectFromName("SrcProj"), Times.Once);
+
+            // Another project pair starts afresh: its own source is read.
+            var other = new Mock<ICommonStructureService4>();
+            other.Setup(s => s.GetProjectFromName("OtherSrc")).Returns(new ProjectInfo { Uri = "uri:OtherSrc", Name = "OtherSrc" });
+            other.Setup(s => s.ListStructures("uri:OtherSrc")).Returns(new NodeInfo[0]);
+            tool.PrepareForQueries("OtherSrc", "OtherTgt", () => other.Object, maps, () => new Mock<ICommonStructureService4>().Object, maps);
+            other.Verify(s => s.GetProjectFromName("OtherSrc"), Times.Once);
         }    }
 }
