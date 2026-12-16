@@ -11,6 +11,28 @@ namespace MigrationTools.Tests.Tools
         private static TfsNodeStructureTool ToolWith(System.Action<TfsNodeStructureToolOptions> configure = null, string[] sourceAreas = null, string[] sourceIterations = null) =>
             Tool(TargetWith(), configure, sourceAreas, sourceIterations);
 
+        [TestMethod, TestCategory("L0")]
+        public void ResolveTargetPath_SourceProjectRoot_IsInTheSourceTree_SoNotHistorical()
+        {
+            var tool = ToolWith(sourceAreas: new[] { "SrcProj" });
+
+            var resolved = tool.ResolveTargetPath("SrcProj", TfsNodeStructureType.Area);
+
+            Assert.AreNotEqual(ResolvedPathKind.Historical, resolved.Kind);
+            Assert.AreEqual("TgtProj", resolved.TargetUserPath);
+        }
+
+        [TestMethod, TestCategory("L0")]
+        public void ObsoleteOptionNames_AreWarnedOncePerRun()
+        {
+#pragma warning disable CS0618 // the old name is what this test sets
+            var tool = ToolWith(o => o.ShouldCreateMissingRevisionPaths = true);
+#pragma warning restore CS0618
+
+            Assert.AreEqual(1, tool.LogObsoleteOptionNames());
+            Assert.AreEqual(0, tool.LogObsoleteOptionNames());
+        }
+
         // Derivation (research R4, contracts/configuration.md "Path examples")
 
         [TestMethod, TestCategory("L0")]

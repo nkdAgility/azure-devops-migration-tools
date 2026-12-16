@@ -535,12 +535,22 @@ namespace MigrationTools.Tools
             }
         }
 
-        internal void LogObsoleteOptionNames()
+        private bool _obsoleteNamesLogged;
+
+        /// <summary>Warns once per run (the tool is a singleton) for each old option name in use.</summary>
+        internal int LogObsoleteOptionNames()
         {
-            foreach (var warning in Options.ObsoleteNameWarnings())
+            if (_obsoleteNamesLogged)
+            {
+                return 0;
+            }
+            _obsoleteNamesLogged = true;
+            var warnings = Options.ObsoleteNameWarnings();
+            foreach (var warning in warnings)
             {
                 ContextLog.Warning("{warning}", warning);
             }
+            return warnings.Count;
         }
 
         protected void EntryForProcessorType(TfsProcessor processor)
