@@ -116,7 +116,7 @@ namespace MigrationTools.Tools
             if (Options.Enabled)
             {
                 List<NodeStructureItem> nodeStructureMissingItems = GetMissingRevisionNodes(processor, sourceWorkItems);
-                LogHistoricalCounts();
+                if (Options.RemovedPaths == RemovedPathsHandling.PlaceUnderHistorical) { LogHistoricalCounts(); }
                 if (ValidateTargetNodesExist(nodeStructureMissingItems))
                 {
                     Log.LogError("Missing Iterations in Target preventing progress, check log for list. To continue you MUST configure IterationMaps or AreaMaps that matches the missing paths..");
