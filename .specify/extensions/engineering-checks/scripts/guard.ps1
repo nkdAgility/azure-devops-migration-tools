@@ -44,7 +44,11 @@ function Get-DirectToMainRefusal([string]$dir, [string[]]$pa) {
     $root = git -C $dir rev-parse --show-toplevel 2>$null
     if ($root) { $cfgPath = Join-Path $root '.specify/memory/workflow.json' }
     $d = if (Test-Path $cfgPath) { (Get-Content $cfgPath -Raw | ConvertFrom-Json).directToMain } else { $null }
-    if (-not $d -or -not $d.allowed) { return 'pushing to main is blocked. Merge through a PR and the merge queue.' }
+    # Route 3 (spec/change-routes.md): a 'workflow:' commit that changes only the repo's own workflow and rules, each to the
+    # exact text the operator approved (record-approval.ps1 -Change), goes to main directly in every repo.
+    $noKinds = -not $d -or -not $d.allowed
+    if ($noKinds) { $d = [pscustomobject]@{ allowed = $true; never = @(); kinds = @() } }
+    $sawWorkflow = $false
     $flags = @($pa | Where-Object { $_ -like '-*' -and $_ -notin '-u', '--set-upstream', '-q', '--quiet', '-v', '--verbose' })
     $args2 = @($pa | Where-Object { $_ -notlike '-*' })
     if ($flags.Count -or $args2.Count -gt 2 -or ($args2 | Where-Object { $_ -match '[:+]' }) -or ($args2.Count -eq 2 -and $args2[1] -notin 'main', 'master')) {
@@ -66,6 +70,19 @@ function Get-DirectToMainRefusal([string]$dir, [string[]]$pa) {
             $fromOrigin = @($parents | Select-Object -Skip 1 | Where-Object { git -C $dir merge-base --is-ancestor $_ "origin/$branch" 2>$null; $LASTEXITCODE -eq 0 })
             if ($fromOrigin.Count -eq $parents.Count - 1) { continue }
         }
+        $subject0 = git -C $dir log -1 --format=%s $c
+        if ($subject0 -match '^workflow(\([^)]*\))?:') {
+            Import-Module (Join-Path $PSScriptRoot '..\workflow\Workflow.psm1') -Force
+            $top = "$(git -C $dir rev-parse --show-toplevel 2>$null)".Trim()
+            foreach ($f in @(git -C $dir diff-tree --no-commit-id --name-only -r --root $c)) {
+                if (-not (Test-RepoRuleFile $f)) { return "commit $($c.Substring(0,8)) is a workflow change but touches $f, which is not the repo's own workflow or rules. Anything nkda-speckit syncs changes only through the sync." }
+                $blob = "$(git -C $dir rev-parse "${c}:$f" 2>$null)".Trim()
+                $ok = & (Get-Module Workflow) { param($r, $p, $b) $script:StoreRoot = $r; Test-ApprovedChangeBlob $p $b } $top $f $blob
+                if (-not $ok) { return "commit $($c.Substring(0,8)) changes $f to text the operator has not approved. Bring him the exact wording, record it (record-approval.ps1 -Change <finding> -Files $f -Words '<his words>'), then commit exactly that text." }
+            }
+            $sawWorkflow = $true; continue
+        }
+        if ($noKinds) { return 'pushing to main is blocked. Merge through a PR and the merge queue (only an approved workflow: change goes to main directly).' }
         # The files nkda-speckit syncs are control paths: a commit changing them goes to main only as the sync itself,
         # whatever its kind (a worker once committed a one-line edit to them as 'chore' and nothing stopped it).
         Import-Module (Join-Path $PSScriptRoot '..\workflow\Workflow.psm1') -Force
@@ -80,6 +97,7 @@ function Get-DirectToMainRefusal([string]$dir, [string[]]$pa) {
             if (-not ($paths | Where-Object { $f -match $_ })) { return "commit $($c.Substring(0,8)) touches $f, outside the paths of a $($k.name) change." }
         }
     }
+    if ($noKinds -and -not $sawWorkflow) { return 'pushing to main is blocked. Merge through a PR and the merge queue.' }
     $null
 }
 foreach ($seg in ($text -split '[|;&\r\n]+')) {
@@ -301,7 +319,13 @@ function Get-ShellWriteTargets([string]$Command) {
 # dot folder at the repo root) (#182). A change the operator approved goes to the operator to make, or through the sync.
 $controlFiles = '(^|[\\/])(\.specify[\\/]memory[\\/]workflow\.json|\.specify[\\/]manager[\\/]board-state\.json|\.[A-Za-z]+[\\/]settings(\.local)?\.json)$'
 $hand = if ($call.tool_name -match '^(Write|Edit|MultiEdit|NotebookEdit)$') { @("$($inputs.file_path)$($inputs.notebook_path)") } elseif ($call.tool_name -match '^(Bash|PowerShell)$') { @(Get-ShellWriteTargets "$($inputs.command)") } else { @() }
-$hit = @($hand | Where-Object { "$_" -replace '\\', '/' -match $controlFiles -and "$_" -notmatch '[\\/]\.vscode[\\/]' }) | Select-Object -First 1
+# Route 3: the manager edits its repo's workflow.json in the main checkout (never a worker's worktree); the push checks
+# the text against the operator's recorded approval.
+$base3 = if ($call.cwd) { "$($call.cwd)" } else { (Get-Location).Path }
+$gd3 = "$(git -C $base3 rev-parse --git-dir 2>$null)".Trim(); $cd3 = "$(git -C $base3 rev-parse --git-common-dir 2>$null)".Trim()
+$inMain = $gd3 -and $cd3 -and ([IO.Path]::GetFullPath($(if ([IO.Path]::IsPathRooted($gd3)) { $gd3 } else { Join-Path $base3 $gd3 })) -eq [IO.Path]::GetFullPath($(if ([IO.Path]::IsPathRooted($cd3)) { $cd3 } else { Join-Path $base3 $cd3 })))
+$top3 = "$(git -C $base3 rev-parse --show-toplevel 2>$null)".Trim()
+$hit = @($hand | Where-Object { $n = "$_" -replace '\\', '/'; $n -match $controlFiles -and "$_" -notmatch '[\\/]\.vscode[\\/]' -and -not ($inMain -and $n -match '(^|/)\.specify/memory/workflow\.json$' -and $(if ([IO.Path]::IsPathRooted($n)) { $top3 -and [IO.Path]::GetFullPath($n).StartsWith([IO.Path]::GetFullPath($top3), [StringComparison]::OrdinalIgnoreCase) } else { $true })) }) | Select-Object -First 1
 if ($hit) { [Console]::Error.WriteLine("guard: $hit is a control file, written only by its own script (move-state.ps1, record-approval.ps1, the nkda-speckit sync). Give the operator the change to make."); exit 2 }
 
 # Draft until ready: a pull request is marked ready only through pr-ready.ps1, is always opened as a draft,
