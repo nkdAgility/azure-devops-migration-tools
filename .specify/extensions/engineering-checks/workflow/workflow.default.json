@@ -384,7 +384,7 @@
         {
           "type": "pattern",
           "pattern": "(?m)^Outcome:[ \\t]*\\S",
-          "message": "no 'Outcome:' line: the item's signal read after release with the operator's decision in his words (met, not met or inconclusive), or the goal whose signal it contributes to"
+          "message": "no 'Outcome:' line. Read each part of the item's Signal from the released work yourself, then record 'Outcome: <met|not met|inconclusive>' followed by, for each part, what you read, where from and when. Ask the operator only for a part you cannot read; see wkr.md."
         },
         {
           "message": "no retrospective note: run the retro command (a blind analysis of the work against the Definition of Workflow) before the item closes",

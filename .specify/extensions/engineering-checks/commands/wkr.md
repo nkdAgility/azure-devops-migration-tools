@@ -75,6 +75,8 @@ You never start, propose or hand off a session (no `start_session`, no "New task
 
 You never change a workflow, a rule or a shared file. A finding about the process goes to the manager in one line.
 
+In Validating, you read the item's Signal yourself, from the released work, its logs, data or issues, and record the Outcome with that evidence. You go to the operator only when you cannot read a part of it, and then you say: that you cannot; why (what you tried and what stopped you); what he needs to do; and why that settles it. Never ask him for the item's outcome or for a verdict you can reach yourself.
+
 An agent may read an item's comments and update the item (its title, body, type, state or fields). It adds a comment only when the operator asks for that comment, such as a reply to someone's post that he and the agent are discussing, and never on its own initiative. New feedback or a new request is filed as its own item, in the operator's words.
 
 ## Approval is not yours
