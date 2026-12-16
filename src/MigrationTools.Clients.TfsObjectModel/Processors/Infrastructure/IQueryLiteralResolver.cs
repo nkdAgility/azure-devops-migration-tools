@@ -216,6 +216,7 @@ namespace MigrationTools.Processors.Infrastructure
             foreach (var type in types)
             {
                 var value = site.Value;
+                var lastWriteRefused = false;
                 // FieldMappingTool applies every "*" map before the type's own maps, whatever the configuration order.
                 foreach (var (_, map) in entries.Where(e => e.WorkItemType == AllTypes || (type != AllTypes && string.Equals(e.WorkItemType, type, StringComparison.OrdinalIgnoreCase)))
                     .OrderBy(e => e.WorkItemType == AllTypes ? 0 : 1))
@@ -227,6 +228,7 @@ namespace MigrationTools.Processors.Infrastructure
                     {
                         value = hit.Value.Value;
                         usedMapping = true;
+                        lastWriteRefused = false;
                     }
                     else if (!string.IsNullOrWhiteSpace(map.defaultValue))
                     {
@@ -236,11 +238,18 @@ namespace MigrationTools.Processors.Infrastructure
                         }
                         else
                         {
-                            defaultRefused = true;
+                            // The default is this type's last write so far; a negative comparison cannot use it.
+                            lastWriteRefused = true;
                         }
                     }
                 }
+                defaultRefused |= lastWriteRefused;
                 outcomes.Add(value);
+            }
+            if (defaultRefused)
+            {
+                return new LiteralResolution(site.Value, LiteralOutcome.KeptUnresolved,
+                    $"{site.Field} '{site.Value}' is used in a negative comparison and a value map's default value is the last write for a work item type it can select; the default would change the result, so the literal is kept as it was");
             }
             var candidates = outcomes.Distinct(StringComparer.Ordinal).ToList();
             if (candidates.Count > 1)

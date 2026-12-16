@@ -283,6 +283,22 @@ namespace MigrationTools.Processors.Tests
         }
 
         [TestMethod, TestCategory("L0")]
+        public void NegativeComparison_LaterDefaultSupersedesAnEarlierMapping_KeepWarnAndCount()
+        {
+            var taskMap = new FieldValueMapOptions { sourceField = "System.State", targetField = "System.State", defaultValue = "New", valueMapping = new Dictionary<string, string> { { "Closed", "Done" } } };
+            var result = Run("WHERE [System.WorkItemType] = 'Task' AND [System.State] <> 'Doing'", ValueResolver(("*", StateMap(null, "System.State", "Doing", "Active")), ("Task", taskMap)));
+            Assert.AreEqual("WHERE [System.WorkItemType] = 'Task' AND [System.State] <> 'Doing'", result.Text);
+            Assert.AreEqual(1, result.KeptUnresolved);
+        }
+
+        [TestMethod, TestCategory("L0")]
+        public void DoubleQuotedValue_IsMapped()
+        {
+            var result = Run("WHERE [System.State] = \"Doing\"", ValueResolver(("*", StateMap(null, "System.State", "Doing", "Active"))));
+            Assert.AreEqual("WHERE [System.State] = 'Active'", result.Text);
+        }
+
+        [TestMethod, TestCategory("L0")]
         public void AllTypesMapThenTypeMap_AppliedInOrder()
         {
             var result = Run("WHERE [System.State] = 'Resolved'", ValueResolver(("*", StateMap(null, "System.State", "Resolved", "Active")), ("User Story", StateMap(null, "System.State", "Closed", "Removed"))));

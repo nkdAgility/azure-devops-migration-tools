@@ -106,7 +106,8 @@ namespace MigrationTools.Processors.Infrastructure
                 else if (c == '\'' || c == '"')
                 {
                     if (!TryReadQuoted(wiql, i, c, out var end, out var value)) return false;
-                    tokens.Add(new WiqlToken(c == '\'' ? WiqlTokenKind.String : WiqlTokenKind.Other, i, end - i, value));
+                    // WIQL takes single or double quotes; a mapped value is written back single-quoted.
+                    tokens.Add(new WiqlToken(WiqlTokenKind.String, i, end - i, value));
                     i = end;
                 }
                 else if (c == '@')
