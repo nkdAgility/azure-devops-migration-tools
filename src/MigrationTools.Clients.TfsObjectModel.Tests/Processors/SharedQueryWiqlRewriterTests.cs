@@ -237,8 +237,43 @@ namespace MigrationTools.Processors.Tests
         [TestMethod, TestCategory("L0")]
         public void PerTypeMapsThatAgree_Apply()
         {
+            var result = Run("WHERE [System.WorkItemType] IN ('Bug', 'Task') AND [System.State] = 'Doing'", ValueResolver(("Bug", StateMap(null, "System.State", "Doing", "Active")), ("Task", StateMap(null, "System.State", "Doing", "Active"))));
+            Assert.AreEqual("WHERE [System.WorkItemType] IN ('Bug', 'Task') AND [System.State] = 'Active'", result.Text);
+        }
+
+        [TestMethod, TestCategory("L0")]
+        public void PerTypeMapsOnly_NoTypeNamed_OtherTypesKeepTheValue_KeepWarnAndCount()
+        {
             var result = Run("WHERE [System.State] = 'Doing'", ValueResolver(("Bug", StateMap(null, "System.State", "Doing", "Active")), ("Task", StateMap(null, "System.State", "Doing", "Active"))));
+            Assert.AreEqual("WHERE [System.State] = 'Doing'", result.Text);
+            Assert.AreEqual(1, result.KeptUnresolved);
+        }
+
+        [TestMethod, TestCategory("L0")]
+        public void NamedTypeWhoseMapDoesNotMatch_KeepsTheValue_SoTheMapsConflict()
+        {
+            var result = Run("WHERE [System.WorkItemType] IN ('Bug', 'Task') AND [System.State] = 'Doing'", ValueResolver(("Bug", StateMap(null, "System.State", "Doing", "Active")), ("Task", StateMap(null, "System.State", "Closed", "Done"))));
+            Assert.AreEqual("WHERE [System.WorkItemType] IN ('Bug', 'Task') AND [System.State] = 'Doing'", result.Text);
+            Assert.AreEqual(1, result.KeptUnresolved);
+            StringAssert.Contains(result.Messages.Single().Text, "conflict");
+        }
+
+        [DataTestMethod, TestCategory("L0")]
+        [DataRow("WHERE [System.WorkItemType] = 'Bug' OR [System.State] = 'Doing'")]
+        [DataRow("FROM WorkItemLinks WHERE [Source].[System.WorkItemType] = 'Bug' AND [Target].[System.State] = 'Doing' MODE (MustContain)")]
+        public void TypeComparisonThatDoesNotLimitTheLiteral_DoesNotNarrowTheMaps(string wiql)
+        {
+            var result = Run(wiql, ValueResolver(("Bug", StateMap(null, "System.State", "Doing", "Active")), ("Task", StateMap(null, "System.State", "Doing", "In Progress"))));
+            Assert.AreEqual(wiql, result.Text);
+            Assert.AreEqual(1, result.KeptUnresolved);
+        }
+
+        [TestMethod, TestCategory("L0")]
+        public void AllTypesMapThenTypeMap_AppliedInOrder()
+        {
+            var result = Run("WHERE [System.State] = 'Resolved'", ValueResolver(("*", StateMap(null, "System.State", "Resolved", "Active")), ("User Story", StateMap(null, "System.State", "Closed", "Removed"))));
             Assert.AreEqual("WHERE [System.State] = 'Active'", result.Text);
+            Assert.AreEqual(0, result.KeptUnresolved);
         }
 
         [TestMethod, TestCategory("L0")]

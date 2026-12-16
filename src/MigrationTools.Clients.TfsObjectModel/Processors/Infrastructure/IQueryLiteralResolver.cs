@@ -202,49 +202,55 @@ namespace MigrationTools.Processors.Infrastructure
             {
                 return LiteralResolution.Unchanged(site.Value);
             }
-            var applicable = namedWorkItemTypes.Count == 0
-                ? entries
-                : entries.Where(e => e.WorkItemType == AllTypes || namedWorkItemTypes.Contains(e.WorkItemType, StringComparer.OrdinalIgnoreCase)).ToList();
+            // Each work item type the literal can select gets the value its own maps give it, as FieldMappingTool applies
+            // them to a work item: the "*" maps, then that type's maps, in order. A type whose maps do not match keeps the
+            // value. With no type named, every type with its own map counts, and so does any other type ("*" maps only).
+            var typesWithMaps = entries.Select(e => e.WorkItemType).Where(t => t != AllTypes).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+            var types = namedWorkItemTypes.Count > 0
+                ? namedWorkItemTypes.ToList()
+                : typesWithMaps.Concat(new[] { AllTypes }).ToList();
 
-            var mapped = new List<string>();
-            var defaulted = new List<string>();
+            var outcomes = new List<string>();
+            var usedMapping = false;
             var defaultRefused = false;
-            foreach (var (_, map) in applicable)
+            foreach (var type in types)
             {
-                var hit = map.valueMapping?.FirstOrDefault(kv => string.Equals(kv.Key, site.Value, StringComparison.Ordinal));
-                if (hit?.Key != null)
+                var value = site.Value;
+                foreach (var (_, map) in entries.Where(e => e.WorkItemType == AllTypes || (type != AllTypes && string.Equals(e.WorkItemType, type, StringComparison.OrdinalIgnoreCase))))
                 {
-                    mapped.Add(hit.Value.Value);
-                }
-                else if (!string.IsNullOrWhiteSpace(map.defaultValue))
-                {
-                    if (site.Kind == LiteralComparisonKind.Positive)
+                    var current = value;
+                    var hit = map.valueMapping?.FirstOrDefault(kv => string.Equals(kv.Key, current, StringComparison.Ordinal));
+                    if (hit?.Key != null)
                     {
-                        defaulted.Add(map.defaultValue);
+                        value = hit.Value.Value;
+                        usedMapping = true;
                     }
-                    else
+                    else if (!string.IsNullOrWhiteSpace(map.defaultValue))
                     {
-                        defaultRefused = true;
+                        if (site.Kind == LiteralComparisonKind.Positive)
+                        {
+                            value = map.defaultValue;
+                        }
+                        else
+                        {
+                            defaultRefused = true;
+                        }
                     }
                 }
+                outcomes.Add(value);
             }
-
-            var candidates = mapped.Concat(defaulted).Distinct(StringComparer.Ordinal).ToList();
+            var candidates = outcomes.Distinct(StringComparer.Ordinal).ToList();
             if (candidates.Count > 1)
             {
                 return new LiteralResolution(site.Value, LiteralOutcome.KeptConflict,
-                    $"{site.Field} '{site.Value}' maps to different values for different work item types ({string.Join(", ", candidates.Select(c => $"'{c}'"))}) and the query names no single type; the maps conflict, so the literal is kept as it was");
+                    $"{site.Field} '{site.Value}' becomes different values for different work item types ({string.Join(", ", candidates.Select(c => $"'{c}'"))}) and the query does not limit it to one type; the maps conflict, so the literal is kept as it was");
             }
-            if (candidates.Count == 1)
+            var result = candidates.Count == 1 ? candidates[0] : site.Value;
+            if (!string.Equals(result, site.Value, StringComparison.Ordinal))
             {
-                var value = candidates[0];
-                if (string.Equals(value, site.Value, StringComparison.Ordinal))
-                {
-                    return LiteralResolution.Unchanged(site.Value);
-                }
-                return mapped.Count > 0
-                    ? new LiteralResolution(value, LiteralOutcome.Mapped)
-                    : new LiteralResolution(value, LiteralOutcome.Defaulted, $"{site.Field} '{site.Value}' is not in the value map; the default value '{value}' is used");
+                return usedMapping
+                    ? new LiteralResolution(result, LiteralOutcome.Mapped)
+                    : new LiteralResolution(result, LiteralOutcome.Defaulted, $"{site.Field} '{site.Value}' is not in the value map; the default value '{result}' is used");
             }
             if (defaultRefused)
             {

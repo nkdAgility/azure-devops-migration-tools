@@ -41,11 +41,15 @@ whose `sourceField` is that field. Value lookup is case-sensitive, as for work i
 | value not in map, no default | kept | none | no |
 | value not in map, default set, positive form | default | information | no |
 | value not in map, default set, negative form (`<>`, `NOT IN`, `NOT UNDER`) | kept | warning | yes |
-| per-type maps disagree, query names no type | kept | warning: maps conflict | yes |
+| the types the literal can select end with different values | kept | warning: maps conflict | yes |
 | query cannot be tokenised | literals not mapped; project and team rewrite as before | warning | yes |
 
-Per-type maps: a query that compares `System.WorkItemType` with one or more types uses the maps for those types and
-`*`; otherwise all maps for the field must agree. None of these outcomes fail the run or change the exit code.
+Per-type maps: each type the literal can select gets the value its maps give a work item, as `FieldMappingTool`
+applies them: the `*` maps, then that type's maps, in order; a type whose maps do not match keeps the value. The types
+are those the query compares `System.WorkItemType` with, but only when the query is a plain AND (no `OR`, not a link
+query with `MODE`); otherwise every type with its own map for the field, plus every other type (`*` maps only). The
+literal is rewritten only when all those types end with the same value (#3385 review). None of these outcomes fail the
+run or change the exit code.
 
 ## Ordering guarantees
 

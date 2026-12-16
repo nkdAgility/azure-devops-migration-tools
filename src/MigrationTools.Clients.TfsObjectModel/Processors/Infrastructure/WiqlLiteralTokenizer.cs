@@ -198,6 +198,12 @@ namespace MigrationTools.Processors.Infrastructure
                     i = operandIndex;
                 }
             }
+            // A type comparison narrows every literal only when the query is a plain AND of conditions on one work item:
+            // under OR, or in a link query (MODE) with separate Source and Target conditions, it does not.
+            if (tokens.Any(t => t.Kind == WiqlTokenKind.Word && (string.Equals(t.Value, "OR", StringComparison.OrdinalIgnoreCase) || string.Equals(t.Value, "MODE", StringComparison.OrdinalIgnoreCase))))
+            {
+                namedTypes.Clear();
+            }
             literals = new WiqlLiterals(sites, lists, namedTypes.Distinct(StringComparer.OrdinalIgnoreCase).ToList());
             return true;
         }
