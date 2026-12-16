@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using MigrationTools.Endpoints;
 using MigrationTools.Processors.Infrastructure;
@@ -6,12 +6,16 @@ using MigrationTools.Processors.Infrastructure;
 namespace MigrationTools.Processors
 {
     /// <summary>
-    /// The `TfsSharedQueryProcessor` enabled you to migrate queries from one location to another.
+    /// The `TfsSharedQueryProcessor` migrates shared queries from one project to another. Area and iteration paths in each query
+    /// follow the `TfsNodeStructureTool` mappings, as the migrated work items do, and values compared with a field follow the
+    /// `FieldValueMap` entries of the `FieldMappingTool` (for example `System.State`). A path or value that cannot be mapped is
+    /// kept as it was and named in a warning; the run then logs `Queries with unresolved paths or values: {n}`.
     /// </summary>
     public class TfsSharedQueryProcessorOptions : ProcessorOptions
     {
         /// <summary>
-        /// Do we add the source project name into the folder path
+        /// Adds the source project name as a folder level under the shared folder, and as the first node under the target
+        /// project in the area and iteration paths of each query, once per path.
         /// </summary>
         /// <default>false</default>
         public bool PrefixProjectToNodes { get; set; }
@@ -23,7 +27,8 @@ namespace MigrationTools.Processors
         public string SharedFolderName { get; set; } = "Shared Queries";
 
         /// <summary>
-        /// Mapping of the source to the target
+        /// Field reference names to replace in the query text, source name to target name. Only the names change;
+        /// compared values follow the `FieldValueMap` entries of the `FieldMappingTool`.
         /// </summary>
         public Dictionary<string, string> SourceToTargetFieldMappings { get; set; }
 

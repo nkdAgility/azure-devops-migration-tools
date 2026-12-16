@@ -40,11 +40,22 @@ Invoke-E2ERest "$Src/$dt/_apis/work/teamsettings/iterations/$($s1.identifier)/ca
 
 Invoke-E2ERest "$Src/_apis/wit/workitems/`$Task" -Method POST -ContentType "application/json-patch+json" -Body (ConvertTo-Json @(@{ op = "add"; path = "/fields/System.Title"; value = "qt task" }, @{ op = "add"; path = "/fields/System.IterationPath"; value = "$Src\Sprint 1" }, @{ op = "add"; path = "/fields/System.AreaPath"; value = "$Src\Squad A" })) | Out-Null
 
+# #3385: an area and an iteration the config remaps (Team A -> Squad B, Sprint 3 -> Sprint Three; no team uses Sprint 3, because team settings ignore iteration mappings: #3525) and a state it maps (Resolved -> Active).
+New-E2ENode $Src Areas "Team A"
+New-E2ENode $Src Iterations "Sprint 3" -Start $today.AddDays(23) -Finish $today.AddDays(36) | Out-Null
+$mapped = Invoke-E2ERest "$Src/_apis/wit/workitems/`$User%20Story" -Method POST -ContentType "application/json-patch+json" -Body (ConvertTo-Json @(@{ op = "add"; path = "/fields/System.Title"; value = "qt mapped story" }, @{ op = "add"; path = "/fields/System.IterationPath"; value = "$Src\Sprint 3" }, @{ op = "add"; path = "/fields/System.AreaPath"; value = "$Src\Team A" }))
+Invoke-E2ERest "$Src/_apis/wit/workitems/$($mapped.id)" -Method PATCH -ContentType "application/json-patch+json" -Body (ConvertTo-Json @(@{ op = "add"; path = "/fields/System.State"; value = "Active" })) | Out-Null
+Invoke-E2ERest "$Src/_apis/wit/workitems/$($mapped.id)" -Method PATCH -ContentType "application/json-patch+json" -Body (ConvertTo-Json @(@{ op = "add"; path = "/fields/System.State"; value = "Resolved" })) | Out-Null
+
 $folder = try { Invoke-E2ERest "$Src/_apis/wit/queries/Shared%20Queries/amte2e" } catch { Invoke-E2ERest "$Src/_apis/wit/queries/Shared%20Queries" -Method POST -Body @{ name = "amte2e"; isFolder = $true } }
 $queries = [ordered]@{
     "plain open items"     = "SELECT [System.Id], [System.Title] FROM WorkItems WHERE [System.TeamProject] = @project AND [System.State] <> 'Closed' ORDER BY [System.Id]"
     "squad next iteration" = "SELECT [System.Id], [System.Title] FROM WorkItems WHERE [System.TeamProject] = @project AND [System.IterationPath] = @CurrentIteration('[$Src]\Squad A <id:$($team.id)>') + 1"
     "squad areas"          = "SELECT [System.Id], [System.Title] FROM WorkItems WHERE [System.TeamProject] = @project AND [System.AreaPath] IN (@TeamAreas('[$Src]\Squad A <id:$($team.id)>'))"
+    "mapped area"          = "SELECT [System.Id], [System.Title] FROM WorkItems WHERE [System.TeamProject] = @project AND [System.AreaPath] UNDER '$Src\Team A'"
+    "mapped iteration"     = "SELECT [System.Id], [System.Title] FROM WorkItems WHERE [System.TeamProject] = @project AND [System.IterationPath] IN ('$Src\Sprint 3', '$Src\Sprint 1') AND [System.AreaPath] <> '$Src\Squad A'"
+    "mapped state"         = "SELECT [System.Id], [System.Title] FROM WorkItems WHERE [System.TeamProject] = @project AND [System.State] = 'Resolved' AND [System.AreaPath] NOT UNDER '$Src\Squad A'"
+    "conflicting state"    = "SELECT [System.Id], [System.Title] FROM WorkItems WHERE [System.TeamProject] = @project AND [System.State] = 'Closed'"
 }
 foreach ($n in $queries.Keys) { try { Invoke-E2ERest "$Src/_apis/wit/queries/Shared%20Queries/amte2e" -Method POST -Body @{ name = $n; wiql = $queries[$n] } | Out-Null } catch { if ($_.ErrorDetails.Message -notmatch "already exists|TF237018") { throw } } }
 

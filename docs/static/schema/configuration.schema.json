@@ -1630,7 +1630,7 @@
                     }
                   },
                   "PrefixProjectToNodes": {
-                    "description": "Do we add the source project name into the folder path",
+                    "description": "Adds the source project name as a folder level under the shared folder, and as the first node under the target\r\n project in the area and iteration paths of each query, once per path.",
                     "type": "boolean",
                     "default": false
                   },
@@ -1657,7 +1657,7 @@
                     ]
                   },
                   "SourceToTargetFieldMappings": {
-                    "description": "Mapping of the source to the target",
+                    "description": "Field reference names to replace in the query text, source name to target name. Only the names change;\r\n compared values follow the `FieldValueMap` entries of the `FieldMappingTool`.",
                     "type": [
                       "object",
                       "null"

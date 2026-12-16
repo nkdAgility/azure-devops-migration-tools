@@ -22,7 +22,9 @@ The processor walks the source project's shared query folders, creates any missi
 
 Each query's WIQL is read from the source and rewritten for the target:
 
-- Area and iteration paths that start with the source project name are changed to the target project name. With `PrefixProjectToNodes`, the source project name is also added as the first node under the target project.
+- Area and iteration paths compared with `System.AreaPath` or `System.IterationPath` follow the `TfsNodeStructureTool` mappings, exactly as the migrated work items do. A path that no longer exists in the source goes under the historical path, as on the work items, with a warning. Without mappings, the source project name becomes the target project name. With `PrefixProjectToNodes`, the source project name is also added once as the first node under the target project.
+- Values compared with any other field, `System.State` included, follow the `FieldValueMap` entries of the `FieldMappingTool` for that field. Value lookup is case-sensitive. In `IN` and `NOT IN` lists each value is mapped and duplicates are removed. A map's default value is used for `=`, `IN`, `EVER` and `WAS EVER`, never for `<>`, `NOT IN` or `NOT UNDER`. When per-type maps disagree, a query that names a work item type uses that type's map.
+- This applies to `=`, `<>`, `UNDER`, `NOT UNDER`, `IN`, `NOT IN`, `EVER` and `WAS EVER` comparisons with quoted values. Macros such as `@Me` and `@Today`, field-to-field comparisons and unquoted values are not changed.
 - Team-scoped macros such as `@CurrentIteration('[Source]\Team')`, `@CurrentIteration('[Source]\Team') + 1` and `@TeamAreas('[Source]\Team')` are changed to point at the same team in the target project, `[Target]\Team`.
 - References to the source default team (`<Source> Team`) are changed to the target default team (`<Target> Team`) when the target has one.
 - Field reference names are replaced as configured in `SourceToTargetFieldMappings`.
@@ -61,6 +63,7 @@ The WIQL is read and written through the REST Queries API, because the TFS Objec
 
 - **"Query '...' refers to team '...', which does not exist in target project"**: the query is migrated, but it returns no results until a team with that name exists in the target. Create the team, or migrate teams first.
 - **"Error saving query '...', probably due to invalid area or iteration paths"**: the target rejected the rewritten WIQL. Run with `Debug` logging to see the source and target WIQL, then check that the area and iteration paths and any mapped fields exist in the target.
+- **"Query '...': ... the literal is kept as it was"**: a path or value could not be mapped (no mapping, a negative comparison with only a default value, or per-type value maps that disagree). The query is migrated with that literal unchanged and counted in the summary line `Queries with unresolved paths or values: {n}`; it does not change the exit code. Add a mapping, or fix the query on the target.
 - **"The REST Queries API is not available"**: one of the servers is older than TFS 2015. Queries are migrated with the TFS Object Model, which cannot keep the team context of `@CurrentIteration` or `@TeamAreas`, so check those queries after the migration.
 
 ## Metadata

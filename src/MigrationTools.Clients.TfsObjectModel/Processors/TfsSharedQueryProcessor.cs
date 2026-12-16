@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
@@ -33,10 +33,13 @@ namespace MigrationTools.Processors
         private WorkItemTrackingHttpClient _targetQueryClient;
         private bool? _restQueriesAvailable;
         private HashSet<string> _targetTeams;
+        private int _totalQueriesWithUnresolved;
 
-        public TfsSharedQueryProcessor(IOptions<TfsSharedQueryProcessorOptions> options, CommonTools commonTools, ProcessorEnricherContainer processorEnrichers, IServiceProvider services, ITelemetryLogger telemetry, ILogger<Processor> logger) : base(options, commonTools, processorEnrichers, services, telemetry, logger)
+        public TfsSharedQueryProcessor(IOptions<TfsSharedQueryProcessorOptions> options, TfsCommonTools commonTools, ProcessorEnricherContainer processorEnrichers, IServiceProvider services, ITelemetryLogger telemetry, ILogger<Processor> logger) : base(options, commonTools, processorEnrichers, services, telemetry, logger)
         {
         }
+
+        public new TfsCommonTools CommonTools => (TfsCommonTools)base.CommonTools;
 
         public new TfsSharedQueryProcessorOptions Options => (TfsSharedQueryProcessorOptions)base.Options;
 
@@ -50,6 +53,9 @@ namespace MigrationTools.Processors
         {
             Stopwatch stopwatch = Stopwatch.StartNew();
             //////////////////////////////////////////////////
+
+            CommonTools.NodeStructure.PrepareForQueries(Source, Target);
+            Resolver = QueryLiteralResolver.Create(CommonTools.NodeStructure, CommonTools.FieldMappingTool, Log);
 
             var sourceQueryHierarchy = Source.TfsProject.QueryHierarchy;
             var targetQueryHierarchy = Target.TfsProject.QueryHierarchy;
@@ -65,6 +71,7 @@ namespace MigrationTools.Processors
             stopwatch.Stop();
             Log.LogInformation("Folders scanned {totalFoldersAttempted}", _totalFoldersAttempted);
             Log.LogInformation("Queries Found:{totalQueriesAttempted}  Skipped:{totalQueriesSkipped}  Migrated:{totalQueriesMigrated}   Failed:{totalQueryFailed}", _totalQueriesAttempted, _totalQueriesSkipped, _totalQueriesMigrated, _totalQueryFailed);
+            Log.LogInformation("Queries with unresolved paths or values: {totalQueriesWithUnresolved}", _totalQueriesWithUnresolved);
             if (_totalQueryFailed > 0)
             {
                 Log.LogWarning("{totalQueryFailed} queries could not be migrated. Check the errors above.", _totalQueryFailed);
@@ -184,7 +191,7 @@ namespace MigrationTools.Processors
                 return;
             }
 
-            var fixedQueryText = SharedQueryWiqlRewriter.Rewrite(sourceQueryText, Source.Project, Target.Project, Options.PrefixProjectToNodes, Options.SourceToTargetFieldMappings);
+            var fixedQueryText = RewriteQueryText(query.Name, sourceQueryText, Source.Project, Target.Project);
             fixedQueryText = MapTeams(query.Name, fixedQueryText);
 
             try
@@ -203,7 +210,7 @@ namespace MigrationTools.Processors
 
         private void MigrateQueryWithObjectModel(QueryHierarchy targetHierarchy, QueryDefinition query, QueryFolder parentFolder)
         {
-            var fixedQueryText = SharedQueryWiqlRewriter.Rewrite(query.QueryText, Source.Project, Target.Project, Options.PrefixProjectToNodes, Options.SourceToTargetFieldMappings);
+            var fixedQueryText = RewriteQueryText(query.Name, query.QueryText, Source.Project, Target.Project);
             if (fixedQueryText.IndexOf("@CurrentIteration", StringComparison.OrdinalIgnoreCase) >= 0 || fixedQueryText.IndexOf("@TeamAreas", StringComparison.OrdinalIgnoreCase) >= 0)
             {
                 Log.LogWarning("Query '{queryName}' uses a team-scoped macro. Without the REST Queries API the team context cannot be read, so the migrated query uses the default team.", query.Name);
@@ -224,6 +231,25 @@ namespace MigrationTools.Processors
                 Log.LogError(ex, "Error saving query '{queryName}', probably due to invalid area or iteration paths", query.Name);
                 targetHierarchy.Refresh(); // get the tree without the last edit
             }
+        }
+
+        internal IQueryLiteralResolver Resolver { get; set; }
+
+        internal int QueriesWithUnresolvedLiterals => _totalQueriesWithUnresolved;
+
+        /// <summary>The one rewrite both save paths use, so they give the same WIQL for the same stored text.</summary>
+        internal string RewriteQueryText(string queryName, string wiql, string sourceProject, string targetProject)
+        {
+            var result = SharedQueryWiqlRewriter.Rewrite(wiql, sourceProject, targetProject, Options.PrefixProjectToNodes, Options.SourceToTargetFieldMappings, Resolver);
+            foreach (var message in result.Messages)
+            {
+                Log.Log(message.Level, "Query '{queryName}': {message}", queryName, message.Text);
+            }
+            if (result.KeptUnresolved > 0)
+            {
+                _totalQueriesWithUnresolved++;
+            }
+            return result.Text;
         }
 
         private string MapTeams(string queryName, string queryText)
