@@ -17,7 +17,7 @@ $cfg = Get-WorkflowConfig -Root '.'; $ad = Get-BoardAdapter $cfg '.'
 function Get-ItemLink($n) { "Refs #$n" }
 if ($Wp) {
     $record = Get-Content (Get-ItemRecordPath '.' $id) -Raw -ErrorAction SilentlyContinue
-    $section = [regex]::Match("$record" -replace "`r`n", "`n", "(?ms)^###\s*WP$Wp\b[^\n]*\n(.*?)(?=^#{2,3}\s|\z)")
+    $section = [regex]::Match(("$record" -replace "`r`n", "`n"), "(?ms)^###\s*WP$Wp\b[^\n]*\n(.*?)(?=^#{2,3}\s|\z)")
     if (-not $section.Success) { Write-Error "#$id's spec has no '### WP$Wp' section listing its items."; exit 1 }
     $items = @([regex]::Matches($section.Groups[1].Value, '#(\d+)') | ForEach-Object { $_.Groups[1].Value } | Where-Object { $_ -ne "$id" } | Select-Object -Unique)
     if (-not $items) { Write-Error "WP$Wp in #$id's spec lists no items (#<issue>)."; exit 1 }
