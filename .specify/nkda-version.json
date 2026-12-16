@@ -1,5 +1,5 @@
 {
-  "nkdaSpeckit": "1.0.21",
-  "nkdaCommit": "8d9f6acd94b3d0fc04cf9fc955060f8de8c3eee9",
+  "nkdaSpeckit": "1.1.42-fix-root-causes.1",
+  "nkdaCommit": "763522ffa9a67d1a833db91c112131a14d7d63ad",
   "speckit": "1.5.0"
 }

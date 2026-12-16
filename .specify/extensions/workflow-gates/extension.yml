@@ -1,0 +1,100 @@
+schema_version: "1.0"
+
+extension:
+  id: workflow-gates
+  name: "Workflow Gates"
+  version: "0.0.0" # build.ps1 stamps the release version from GitVersion
+  description: "Holds AI coding agents to a Definition of Workflow: every state move checked in code, a guard before every tool call, WIP limits and recorded evidence."
+  author: nkdAgility
+  repository: https://github.com/nkdAgility/spec-kit-definition-of-workflow
+  homepage: https://github.com/nkdAgility/spec-kit-definition-of-workflow/tree/main/extensions/workflow-gates
+  license: MIT
+
+category: process
+effect: read-write
+
+requires:
+  speckit_version: ">=1.5,<1.6"
+  tools:
+    - name: pwsh
+      version: ">=7.4"
+      required: true
+    - name: git
+      required: true
+    - name: gh
+      required: true # the GitHub board, pull requests, the merge queue and the guard's PR check
+
+provides:
+  commands:
+    - name: speckit.workflow-gates.challenge
+      file: commands/challenge.md
+      description: "Attack the idea itself: wrong assumptions, missing failure modes, unstated risks"
+    - name: speckit.workflow-gates.arch-check
+      file: commands/arch-check.md
+      description: "Check the plan against the repository's architecture rules"
+    - name: speckit.workflow-gates.refine
+      file: commands/refine.md
+      description: "Refining: gather what is needed to understand the item before any spec is written"
+    - name: speckit.workflow-gates.define-e2e-scenarios
+      file: commands/define-e2e-scenarios.md
+      description: "Name the repo's end-to-end scenarios that apply to the item"
+    - name: speckit.workflow-gates.auto-approve
+      file: commands/auto-approve.md
+      description: "Approve a Bug's spec automatically when nothing in it needs the operator"
+    - name: speckit.workflow-gates.mcp-story
+      file: commands/mcp-story.md
+      description: "Spec bar for a Product Backlog Item: MCP story"
+    - name: speckit.workflow-gates.personas
+      file: commands/personas.md
+      description: "Spec bar for a Product Backlog Item: Personas"
+    - name: speckit.workflow-gates.refactor-assessment
+      file: commands/refactor-assessment.md
+      description: "Spec bar for a Product Backlog Item: Refactor assessment"
+    - name: speckit.workflow-gates.api-story
+      file: commands/api-story.md
+      description: "Spec bar for a Product Backlog Item: API story"
+    - name: speckit.workflow-gates.rubber-duck
+      file: commands/rubber-duck.md
+      description: "Spec bar for a Product Backlog Item: Rubber duck"
+    - name: speckit.workflow-gates.assess-feedback
+      file: commands/assess-feedback.md
+      description: "Assess a Feedback item and recommend what it becomes"
+    - name: speckit.workflow-gates.adopt-docs
+      file: commands/adopt-docs.md
+      description: "Adoption: plan the move of this repo's source-of-truth docs into the repo's post-build docs folder (docsRoot in .specify/memory/workflow.json, default docs/specs/)"
+    - name: speckit.workflow-gates.guard
+      file: commands/guard.md
+      description: "Blocks pushes to main and hand edits to run state"
+    - name: speckit.workflow-gates.manager
+      file: commands/manager.md
+      description: "Be this repo's MANAGER: run the board through the Definition of Workflow and start a worker for each item it pulls"
+    - name: speckit.workflow-gates.retro
+      file: commands/retro.md
+      description: "The retrospective on the process: a blind analysis of the worker's turns against the Definition of Workflow, written as feedback for the process agent"
+    - name: speckit.workflow-gates.auto-advance
+      file: commands/auto-advance.md
+      description: "Moves an item on as soon as its evidence meets the exit policy for its state"
+    - name: speckit.workflow-gates.name-session
+      file: commands/name-session.md
+      description: "Asks a worker to rename its chat to [<type>#<id>][<state>] - <system> - <topic> when the title does not match"
+    - name: speckit.workflow-gates.worker
+      file: commands/worker.md
+      description: "Be the worker for one item: take it through its workflow to a merged PR, asking the approver only what is theirs to decide"
+
+events:
+  pre_tool_use:
+    command: speckit.workflow-gates.guard
+    timeout: 30
+  post_tool_use:
+    command: speckit.workflow-gates.auto-advance
+    timeout: 60
+  stop:
+    command: speckit.workflow-gates.name-session
+    timeout: 30
+
+tags:
+  - "workflow"
+  - "governance"
+  - "guard"
+  - "kanban"
+  - "agents"
