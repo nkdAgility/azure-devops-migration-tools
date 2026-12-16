@@ -1,0 +1,50 @@
+schema_version: "1.0"
+
+extension:
+  id: agent-evidence
+  name: "Agent Evidence"
+  version: "0.0.0" # build.ps1 stamps the release version from GitVersion
+  description: "Makes an agent prove its work: fresh-context blind review, labelled claims, cold reads, confidence scores and approvals bound to a hash of what was shown."
+  author: nkdAgility
+  repository: https://github.com/nkdAgility/spec-kit-definition-of-workflow
+  homepage: https://github.com/nkdAgility/spec-kit-definition-of-workflow/tree/main/extensions/agent-evidence
+  license: MIT
+
+category: process
+effect: read-write
+
+requires:
+  speckit_version: ">=1.5,<1.6"
+  tools:
+    - name: pwsh
+      version: ">=7.4"
+      required: true
+    - name: git
+      required: true
+
+provides:
+  commands:
+    - name: speckit.agent-evidence.blind-review
+      file: commands/blind-review.md
+      description: "A second reviewer checks the change, seeing only the diff, the item and the rules"
+    - name: speckit.agent-evidence.claims-check
+      file: commands/claims-check.md
+      description: "Label every claim: verified, documented, inference or unknown"
+    - name: speckit.agent-evidence.cold-read
+      file: commands/cold-read.md
+      description: "A reader who did not write the text says what they understood"
+    - name: speckit.agent-evidence.confidence
+      file: commands/confidence.md
+      description: "Score the manually run validation of one gate as a confidence figure with reasons"
+    - name: speckit.agent-evidence.completion-report
+      file: commands/completion-report.md
+      description: "What was done, how it was tested, what was not done"
+    - name: speckit.agent-evidence.ask-approver
+      file: commands/ask-approver.md
+      description: "Before asking the operator anything: decide whether to ask at all, then ask so the approver can answer from the message alone"
+
+tags:
+  - "review"
+  - "approval"
+  - "evidence"
+  - "governance"

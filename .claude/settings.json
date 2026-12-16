@@ -11,6 +11,17 @@
             "__speckit_event__": true
           }
         ]
+      },
+      {
+        "matcher": "Bash|PowerShell|Write|Edit|MultiEdit|NotebookEdit|mcp__.*",
+        "hooks": [
+          {
+            "__speckit_event__": true,
+            "type": "command",
+            "timeout": 35,
+            "command": "python3 \"${CLAUDE_PROJECT_DIR}/.specify/events.py\" speckit.workflow-gates.guard pre_tool_use 30"
+          }
+        ]
       }
     ],
     "PostToolUse": [
@@ -22,6 +33,17 @@
             "timeout": 65,
             "__speckit_event__": true,
             "type": "command"
+          }
+        ]
+      },
+      {
+        "matcher": "Bash|PowerShell|Write|Edit|MultiEdit|NotebookEdit",
+        "hooks": [
+          {
+            "__speckit_event__": true,
+            "type": "command",
+            "timeout": 65,
+            "command": "python3 \"${CLAUDE_PROJECT_DIR}/.specify/events.py\" speckit.workflow-gates.auto-advance post_tool_use 60"
           }
         ]
       }
@@ -37,6 +59,17 @@
             "timeout": 35
           }
         ]
+      },
+      {
+        "hooks": [
+          {
+            "__speckit_event__": true,
+            "type": "command",
+            "timeout": 35,
+            "command": "python3 \"${CLAUDE_PROJECT_DIR}/.specify/events.py\" speckit.workflow-gates.name-session stop 30"
+          }
+        ],
+        "matcher": "*"
       }
     ]
   },
@@ -74,7 +107,9 @@
       "Bash(az * list*)",
       "PowerShell(az * show*)",
       "Bash(az * show*)",
-      "PowerShell(pwsh *.specify/extensions/engineering-checks/scripts/wake.ps1*)"
+      "PowerShell(pwsh *.specify/extensions/engineering-checks/scripts/wake.ps1*)",
+      "PowerShell(pwsh *.specify/extensions/workflow-gates/scripts/merge.ps1*)",
+      "PowerShell(pwsh *.specify/extensions/workflow-gates/scripts/wake.ps1*)"
     ],
     "deny": [
       "PowerShell(gh pr merge *)",
