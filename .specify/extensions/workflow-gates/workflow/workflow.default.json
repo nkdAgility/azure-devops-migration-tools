@@ -1,0 +1,552 @@
+{
+  "docsRoot": "docs/specs",
+  "$comment": "The approved engineering Definition of Workflow (spec/definition-of-workflow-engineering.md) as data. A repo copies this to .specify/memory/workflow.json as a template. The four categories are the core: every repo has at least one state in each, and exactly one in Completed and one in Removed. The states are the repo's own: it may rename, remove or add them. A state flagged editsCode may change product code. WIP limits and stuckAfterMinutes are placeholders until the operator sets them.",
+  "validatingBeforeMerge": false,
+  "checkInMinutes": 30,
+  "autoApprove": {
+    "Bug": {
+      "minConfidence": 90
+    }
+  },
+  "outcomeSeen": false,
+  "board": {
+    "adapter": "github",
+    "stateField": "NKDA-STATE",
+    "categoryStatus": {
+      "Proposed": "Backlog",
+      "Approved": "Todo",
+      "In Progress": "In progress",
+      "In review": "In review",
+      "Completed": "Done",
+      "Removed": "Not planned"
+    },
+    "statusNames": {
+      "Closed": "Done",
+      "Removed": "Not planned"
+    },
+    "moveComments": false
+  },
+  "categories": [
+    "Proposed",
+    "In Progress",
+    "Completed",
+    "Removed"
+  ],
+  "states": [
+    {
+      "name": "Proposed",
+      "category": "Proposed",
+      "kind": "wait-martin",
+      "wipLimit": null,
+      "stuckAfterMinutes": null
+    },
+    {
+      "name": "Approved",
+      "category": "Proposed",
+      "kind": "wait",
+      "wipLimit": null,
+      "stuckAfterMinutes": null
+    },
+    {
+      "name": "Refining",
+      "category": "Proposed",
+      "kind": "work",
+      "wipLimit": 2,
+      "stuckAfterMinutes": 240
+    },
+    {
+      "name": "Refined",
+      "category": "Proposed",
+      "kind": "wait",
+      "wipLimit": null,
+      "stuckAfterMinutes": null
+    },
+    {
+      "name": "Specifying",
+      "category": "In Progress",
+      "kind": "work",
+      "wipLimit": 2,
+      "stuckAfterMinutes": 240
+    },
+    {
+      "name": "Specified",
+      "category": "In Progress",
+      "kind": "wait", "pullWhenReady": true,
+      "wipLimit": null,
+      "stuckAfterMinutes": null
+    },
+    {
+      "name": "Building",
+      "editsCode": true,
+      "category": "In Progress",
+      "kind": "work",
+      "wipLimit": 2,
+      "stuckAfterMinutes": 480
+    },
+    {
+      "name": "Validating",
+      "editsCode": true,
+      "category": "In Progress",
+      "kind": "work",
+      "wipLimit": 2,
+      "stuckAfterMinutes": 240
+    },
+    {
+      "name": "In review",
+      "editsCode": true,
+      "category": "In Progress",
+      "kind": "work",
+      "wipLimit": 3,
+      "stuckAfterMinutes": 1440
+    },
+    {
+      "name": "Closed",
+      "category": "Completed",
+      "kind": "end",
+      "wipLimit": null,
+      "stuckAfterMinutes": null
+    },
+    {
+      "name": "Removed",
+      "category": "Removed",
+      "kind": "end",
+      "wipLimit": null,
+      "stuckAfterMinutes": null
+    }
+  ],
+  "orderAfterMerge": [
+    "Proposed",
+    "Approved",
+    "Refining",
+    "Refined",
+    "Specifying",
+    "Specified",
+    "Building",
+    "In review",
+    "Validating",
+    "Closed"
+  ],
+  "backMoves": [],
+  "shifts": {
+    "Proposed>Approved": {
+      "name": "Decided",
+      "checks": []
+    },
+    "Approved>Refining": {
+      "name": "Assigned",
+      "checks": [
+        {
+          "type": "wkrAssigned",
+          "message": "no WKR is assigned to manage it"
+        }
+      ]
+    },
+    "Refining>Refined": {
+      "name": "Understood",
+      "checks": [
+        {
+          "type": "section",
+          "name": "Scope",
+          "message": "no 'Scope' section (paths and what is out of scope)"
+        },
+        {
+          "type": "section",
+          "name": "Sources read",
+          "message": "no 'Sources read' section naming the source-of-truth docs read"
+        },
+        {
+          "type": "section",
+          "name": "Reproduction",
+          "types": [
+            "Bug"
+          ],
+          "message": "a Bug needs a 'Reproduction' section showing it fails on main"
+        },
+        {
+          "type": "section",
+          "name": "Intent and outcome",
+          "types": [
+            "Product Backlog Item"
+          ],
+          "message": "a Product Backlog Item needs an 'Intent and outcome' section: what a customer can do afterwards that they cannot today, and the hypothesis and the signal that would show it"
+        },
+        {
+          "type": "section",
+          "name": "Feature changed",
+          "types": [
+            "Feedback"
+          ],
+          "message": "Feedback needs a 'Feature changed' section: the existing feature it changes, and what changes"
+        },
+        {
+          "type": "section",
+          "name": "Permanent names",
+          "message": "the item needs a 'Permanent names' section: every name it creates that cannot easily be changed later (resource names, tables and columns, API routes, MCP tool names, package IDs, configuration keys, public URLs, issue types and fields), one line each with what it names and why, or 'None'"
+        },
+        {
+          "type": "slice",
+          "name": "Vertical slice",
+          "message": "a step in 'Vertical slice' is not a vertical slice: <step>: <the layer missing or empty>. Every step says where a user sees or uses the result (Shows:) and names each of the repo's layers (sliceLayers, if it sets them) or 'not needed: <reason>'."
+        },
+        {
+          "type": "approved",
+          "name": "WP",
+          "message": "the operator's approval of the WP as written is not recorded (record-approval.ps1 -Id <n> -Name WP -Words '<his words>')"
+        },
+        {
+          "type": "section",
+          "name": "Rubber duck",
+          "message": "no 'Rubber duck' section (the item explained plainly, and the gaps it showed)"
+        },
+        {
+          "type": "section",
+          "name": "Architecture check",
+          "message": "'Architecture check' is missing or still has open findings"
+        }
+      ]
+    },
+    "Refined>Specifying": {
+      "name": "Pulled",
+      "records": "started",
+      "checks": [
+        {
+          "type": "productOutcome",
+          "message": "no product outcome: .specify/memory/product-outcome.md needs 'Outcome:' and the operator's 'Words:' before any spec is started"
+        }
+      ]
+    },
+    "Specifying>Specified": {
+      "name": "Specified",
+      "checks": [
+        {
+          "type": "specAgreed",
+          "source": "wkr",
+          "message": "the operator has not approved the spec: no 'Spec agreed:' line with his words (spec-agreed.ps1, or automatic approval where autoApprove covers the type)"
+        },
+        {
+          "type": "slice",
+          "name": "Vertical slice",
+          "message": "a step in 'Vertical slice' is not a vertical slice: <step>: <the layer missing or empty>. Every step says where a user sees or uses the result (Shows:) and names each of the repo's layers (sliceLayers, if it sets them) or 'not needed: <reason>'."
+        },
+        {
+          "type": "section",
+          "name": "End-to-end scenarios",
+          "message": "no 'End-to-end scenarios' section (the repo's scenarios that apply, or 'None: <reason>')"
+        },
+        {
+          "type": "section",
+          "name": "Spec",
+          "types": [
+            "Product Backlog Item"
+          ],
+          "message": "'Spec' is missing or still open"
+        },
+        {
+          "type": "section",
+          "name": "Personas",
+          "types": [
+            "Product Backlog Item"
+          ],
+          "message": "'Personas' is missing or still open"
+        },
+        {
+          "type": "section",
+          "name": "Red team",
+          "types": [
+            "Product Backlog Item"
+          ],
+          "message": "'Red team' is missing or still open"
+        },
+        {
+          "type": "section",
+          "name": "MCP story",
+          "types": [
+            "Product Backlog Item"
+          ],
+          "message": "'MCP story' is missing or still open"
+        },
+        {
+          "type": "section",
+          "name": "API story",
+          "types": [
+            "Product Backlog Item"
+          ],
+          "message": "'API story' is missing or still open"
+        },
+        {
+          "type": "section",
+          "name": "Refactor assessment",
+          "types": [
+            "Product Backlog Item"
+          ],
+          "message": "'Refactor assessment' is missing or still open"
+        },
+        {
+          "type": "section",
+          "name": "Cause",
+          "types": [
+            "Bug"
+          ],
+          "message": "a Bug needs a 'Cause' section"
+        },
+        {
+          "type": "section",
+          "name": "Proposed fix",
+          "types": [
+            "Bug"
+          ],
+          "message": "a Bug needs a 'Proposed fix' section"
+        },
+        {
+          "type": "section",
+          "name": "Outcome",
+          "types": [
+            "Feedback"
+          ],
+          "message": "Feedback needs an 'Outcome' section"
+        }
+      ]
+    },
+    "Specified>Building": {
+      "name": "Ready",
+      "checks": [
+        {
+          "type": "specAgreed",
+          "source": "wkr",
+          "message": "no 'Spec agreed:' line with the operator's words"
+        },
+        {
+          "type": "frontMatter",
+          "source": "wkr",
+          "field": "purpose",
+          "message": "no worker outcome: the item record's front matter needs 'purpose:' (the one outcome this worker delivers)"
+        },
+        {
+          "type": "frontMatter",
+          "source": "wkr",
+          "field": "paths",
+          "message": "no paths: the item record's front matter needs 'paths:' (what this item may edit)"
+        },
+        {
+          "type": "noOpen",
+          "name": "Decisions for the operator",
+          "message": "'Decisions for the operator' still holds open questions"
+        },
+        {
+          "type": "noOpenQuestions",
+          "message": "an open question (Q-n) is still waiting for an answer"
+        }
+      ]
+    },
+    "Building>In review": {
+      "name": "OutputDone",
+      "checks": [
+        {
+          "type": "pattern",
+          "pattern": "(?m)^Slice reached:\\s*\\S",
+          "message": "no 'Slice reached:' line: the file in this pull request that makes each step's Shows: true, and for each of the repo's layers (sliceLayers) the file that changes it, or 'not needed: <reason>'"
+        },
+        {
+          "message": "no 'Output done evidence' section",
+          "name": "Output done evidence",
+          "type": "section"
+        },
+        {
+          "message": "Output Done manual validation is below the minimum confidence",
+          "name": "Output done evidence",
+          "type": "confidence"
+        },
+        {
+          "type": "script",
+          "run": "pwsh -NoProfile -File .specify/extensions/workflow-gates/scripts/docs-check.ps1",
+          "message": "the docs are not reconciled into the spec root"
+        },
+        {
+          "type": "script",
+          "run": "pwsh -NoProfile -File .specify/extensions/workflow-gates/scripts/done-checks.ps1",
+          "message": "the build or the tests do not pass"
+        },
+      {
+        "type": "script",
+        "run": "pwsh -NoProfile -File .specify/extensions/workflow-gates/scripts/review-done.ps1",
+        "message": "the blind review (unedited, of the current commit, no open findings) or the completion report is missing"
+      },
+        {
+          "type": "e2eProof",
+          "message": "no end-to-end proof for the head commit: run at least one relevant end-to-end scenario through the repo's e2eProof command"
+        }
+      ]
+    },
+    "Validating>Closed": {
+      "name": "OutcomeDone",
+      "records": "finished",
+      "checks": [
+        {
+          "type": "pattern",
+          "pattern": "(?m)^Outcome:[ \\t]*\\S",
+          "message": "no 'Outcome:' line. Read each part of the item's Signal from the released work yourself, then record 'Outcome: <met|not met|inconclusive>' followed by, for each part, what you read, where from and when. Ask the operator only for a part you cannot read; see worker.md."
+        },
+        {
+          "message": "no retrospective note: run the retro command (a blind analysis of the work against the Definition of Workflow) before the item closes",
+          "type": "retroDone"
+        }
+      ]
+    },
+    "In review>Closed": {
+      "name": "Merged",
+      "records": "finished",
+      "checks": [
+        {
+          "type": "prMerged",
+          "message": "the item's PR has not merged"
+        },
+        {
+          "message": "no retrospective note: run the retro command (a blind analysis of the work against the Definition of Workflow) before the item closes",
+          "type": "retroDone"
+        }
+      ]
+    },
+    "In review>Validating": {
+      "name": "Merged",
+      "checks": [
+        {
+          "type": "prMerged",
+          "message": "the item's PR has not merged"
+        }
+      ]
+    },
+    "*>Removed": {
+      "name": "Removed",
+      "records": "finished",
+      "checks": [
+        {
+          "type": "pattern",
+          "pattern": "(?m)^Removed because:\\s*\\S",
+          "message": "no 'Removed because:' line giving the reason"
+        }
+      ]
+    },
+    "Approved>Building": {
+      "name": "WPStarted",
+      "records": "started",
+      "checks": [
+        {
+          "type": "parentInState",
+          "state": "Building",
+          "message": "the item's parent is not in Building: an item of a parent enters Building only when its WP is started"
+        }
+      ]
+    },
+    "Building>Closed": {
+      "name": "Delivered",
+      "records": "finished",
+      "checks": [
+        {
+          "type": "childrenDone",
+          "message": "not every item of the parent is Closed or Removed, with at least one Closed"
+        },
+        {
+          "message": "no retrospective note: run the retro command (a blind analysis of the work against the Definition of Workflow) before the item closes",
+          "type": "retroDone"
+        }
+      ]
+    },
+    "Proposed>Closed": {
+      "name": "AlreadyDone",
+      "records": "finished",
+      "checks": [
+        {
+          "type": "pattern",
+          "pattern": "(?m)^Done by:[ \\t]*\\S",
+          "message": "no 'Done by:' line naming the commit or pull request that already did it"
+        }
+      ]
+    }
+  },
+  "tags": {
+    "expedite": "Expedite",
+    "blocked": "blocked"
+  },
+  "minConfidence": 85,
+  "buildCommands": [],
+  "parentOrder": [
+    "Proposed",
+    "Approved",
+    "Refining",
+    "Refined",
+    "Specifying",
+    "Specified",
+    "Building",
+    "Closed"
+  ],
+  "adopt": {
+    "default": "Proposed",
+    "map": {
+      "triage": "Proposed",
+      "needs-assessment": "Proposed",
+      "ready": "Approved",
+      "in-progress": "Building",
+      "state:fixing": "Building",
+      "state:in-review": "In review"
+    },
+    "oldWorkflow": "platform/development/definition-of-workflow.md",
+    "wkrMarker": "I'm working on this",
+    "statusMap": {
+      "Backlog": "Proposed",
+      "Todo": "Approved",
+      "In progress": "Building",
+      "Duplicate": "Removed",
+      "In review": "In review"
+    }
+  },
+  "blockedReasons": [
+    "spec-reconcile-required",
+    "more-information-needed"
+  ],
+  "childSkips": [
+    "Refining",
+    "Refined",
+    "Specifying",
+    "Specified"
+  ],
+  "extraMoves": [
+    {
+      "from": "Proposed",
+      "to": "Closed"
+    }
+  ],
+  "typeSkips": {},
+  "childShifts": {
+    "Approved>Refined": {
+      "checks": [
+        {
+          "state": "Refined",
+          "type": "parentAtLeast",
+          "message": "the item's parent is not yet Refined: its items are refined with it"
+        }
+      ],
+      "name": "RefinedWithParent"
+    },
+    "Refined>Specified": {
+      "checks": [
+        {
+          "state": "Specified",
+          "type": "parentAtLeast",
+          "message": "the item's parent is not yet Specified: its items are specified with it"
+        }
+      ],
+      "name": "SpecifiedWithParent"
+    },
+    "Specified>Building": {
+      "checks": [
+        {
+          "state": "Building",
+          "type": "parentAtLeast",
+          "message": "the item's parent is not in Building: its items are built, each on its own, once the parent's build has started"
+        }
+      ],
+      "name": "BatchStarted",
+      "records": "started"
+    }
+  }
+}
