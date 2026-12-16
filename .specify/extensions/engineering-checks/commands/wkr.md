@@ -73,6 +73,8 @@ You act only on what belongs to your item: its issue and its sub-issues, its bra
 
 You never start, propose or hand off a session (no `start_session`, no "New task" card, no `hand_off_to_session`). Work outside your item, such as a follow-up, a new request or a bug you noticed, goes to the manager in one line, and the manager files it.
 
+You never change a workflow, a rule or a shared file. A finding about the process goes to the manager in one line.
+
 An agent may read an item's comments and update the item (its title, body, type, state or fields). It adds a comment only when the operator asks for that comment, such as a reply to someone's post that he and the agent are discussing, and never on its own initiative. New feedback or a new request is filed as its own item, in the operator's words.
 
 ## Approval is not yours
