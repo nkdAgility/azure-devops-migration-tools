@@ -218,8 +218,9 @@ namespace MigrationTools.Processors.Infrastructure
                 var value = site.Value;
                 foreach (var (_, map) in entries.Where(e => e.WorkItemType == AllTypes || (type != AllTypes && string.Equals(e.WorkItemType, type, StringComparison.OrdinalIgnoreCase))))
                 {
-                    var current = value;
-                    var hit = map.valueMapping?.FirstOrDefault(kv => string.Equals(kv.Key, current, StringComparison.Ordinal));
+                    // FieldValueMap reads the source field, never the value an earlier map wrote: each map looks up the
+                    // original literal and the last one that writes wins.
+                    var hit = map.valueMapping?.FirstOrDefault(kv => string.Equals(kv.Key, site.Value, StringComparison.Ordinal));
                     if (hit?.Key != null)
                     {
                         value = hit.Value.Value;

@@ -45,7 +45,7 @@ whose `sourceField` is that field. Value lookup is case-sensitive, as for work i
 | query cannot be tokenised | literals not mapped; project and team rewrite as before | warning | yes |
 
 Per-type maps: each type the literal can select gets the value its maps give a work item, as `FieldMappingTool`
-applies them: the `*` maps, then that type's maps, in order; a type whose maps do not match keeps the value. The types
+applies them: the `*` maps, then that type's maps, each looking up the source value, the last write winning; a type whose maps do not match keeps the value. The types
 are those the query compares `System.WorkItemType` with, but only when the query is a plain AND (no `OR`, not a link
 query with `MODE`); otherwise every type with its own map for the field, plus every other type (`*` maps only). The
 literal is rewritten only when all those types end with the same value (#3385 review). None of these outcomes fail the

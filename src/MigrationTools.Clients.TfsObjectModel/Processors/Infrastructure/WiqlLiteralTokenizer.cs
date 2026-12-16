@@ -174,9 +174,25 @@ namespace MigrationTools.Processors.Infrastructure
                     var listSites = new List<LiteralSite>();
                     var onlyStrings = true;
                     var j = operandIndex + 1;
-                    for (; j < tokens.Count && !tokens[j].Is(WiqlTokenKind.Punctuation, ")"); j++)
+                    // Only top-level entries are values: a quoted argument inside a macro, such as @TeamAreas('[P]\Team'),
+                    // is left to the team-context rewrite.
+                    var depth = 0;
+                    for (; j < tokens.Count && !(depth == 0 && tokens[j].Is(WiqlTokenKind.Punctuation, ")")); j++)
                     {
-                        if (tokens[j].Kind == WiqlTokenKind.String)
+                        if (tokens[j].Is(WiqlTokenKind.Punctuation, "("))
+                        {
+                            depth++;
+                            onlyStrings = false;
+                        }
+                        else if (tokens[j].Is(WiqlTokenKind.Punctuation, ")"))
+                        {
+                            depth--;
+                        }
+                        else if (depth > 0)
+                        {
+                            continue;
+                        }
+                        else if (tokens[j].Kind == WiqlTokenKind.String)
                         {
                             listSites.Add(Site(field, kind, tokens[j]));
                         }

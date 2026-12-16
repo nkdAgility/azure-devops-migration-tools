@@ -81,6 +81,14 @@ namespace MigrationTools.Processors.Tests
         }
 
         [TestMethod, TestCategory("L0")]
+        public void MacroArgumentInsideAList_IsNotASite()
+        {
+            var literals = Find("WHERE [System.AreaPath] IN (@TeamAreas('[Src]\\Team'), 'Src\\Other') AND [System.Title] = 'x'");
+            CollectionAssert.AreEqual(new[] { "Src\\Other", "x" }, literals.Sites.Select(s => s.Value).ToArray());
+            Assert.IsFalse(literals.Lists[0].OnlyStrings);
+        }
+
+        [TestMethod, TestCategory("L0")]
         public void NamedWorkItemTypes_AreCollectedFromPositiveComparisons()
         {
             var literals = Find("WHERE [System.WorkItemType] IN ('Bug', 'Task') AND [System.WorkItemType] <> 'Epic'");
