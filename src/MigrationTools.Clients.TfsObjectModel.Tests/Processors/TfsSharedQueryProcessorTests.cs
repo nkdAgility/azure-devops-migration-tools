@@ -120,5 +120,20 @@ namespace MigrationTools.Processors.Tests
             other.Setup(s => s.ListStructures("uri:OtherSrc")).Returns(new NodeInfo[0]);
             tool.PrepareForQueries("OtherSrc", "OtherTgt", () => other.Object, maps, () => new Mock<ICommonStructureService4>().Object, maps);
             other.Verify(s => s.GetProjectFromName("OtherSrc"), Times.Once);
-        }    }
+        }
+
+        [TestMethod(DisplayName = "TfsSharedQueryProcessorTests_PrepareForQueries_NewTargetRebuildsFallback"), TestCategory("L0")]
+        public void PrepareForQueries_SameSourceNewTarget_RenamesToTheNewTarget()
+        {
+            var tool = TfsNodeStructureToolTests.GetEnabledTfsNodeStructureTool();
+            var source = new Mock<ICommonStructureService4>();
+            source.Setup(s => s.GetProjectFromName("SrcProj")).Returns(new ProjectInfo { Uri = "uri:SrcProj", Name = "SrcProj" });
+            source.Setup(s => s.ListStructures("uri:SrcProj")).Returns(new NodeInfo[0]);
+            var maps = new TfsLanguageMapOptions { AreaPath = "Area", IterationPath = "Iteration" };
+            tool.PrepareForQueries("SrcProj", "TgtA", () => source.Object, maps, () => new Mock<ICommonStructureService4>().Object, maps);
+            Assert.AreEqual(@"TgtA\Unmapped", tool.GetNewNodeName(@"SrcProj\Unmapped", TfsNodeStructureType.Area));
+            tool.PrepareForQueries("SrcProj", "TgtB", () => source.Object, maps, () => new Mock<ICommonStructureService4>().Object, maps);
+            Assert.AreEqual(@"TgtB\Unmapped", tool.GetNewNodeName(@"SrcProj\Unmapped", TfsNodeStructureType.Area));
+        }
+    }
 }

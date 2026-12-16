@@ -594,6 +594,7 @@ namespace MigrationTools.Tools
         {
             _sourceProjectName = null;
             _targetProjectName = null;
+            _lastResortRemapRule = null;
             _sourceCommonStructureService = null;
             _targetCommonStructureService = null;
             _sourceProjectInfo = null;
