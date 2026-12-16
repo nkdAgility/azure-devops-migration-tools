@@ -15,7 +15,26 @@ if (-not (Test-Path $review)) { Write-Error "no blind review: .specify/reviews/b
 $hash = (Get-FileHash $review -Algorithm SHA256).Hash
 $kept = & (Get-Module Workflow) { param($i) $s = Read-BoardState; (Get-ItemRecord $s $i)['blindReview'] } $id
 if ($Record) {
-    if ($kept -and "$($kept['head'])" -eq $head -and "$($kept['hash'])" -ne $hash) { Write-Error "the blind review of $($head.Substring(0,7)) was already recorded, and this file differs from it: it was edited after the reviewer wrote it. Run the blind review again on a new commit."; exit 1 }
+    # The review ends with a 'Read:' section naming each input it read (#284): the issue, the repo's rules and the diff
+    # always, and the spec, plan and contracts where the item has them. A review that misses one is not recorded.
+    $rt = (Get-Content $review -Raw) -replace "`r`n", "`n"
+    $rm = [regex]::Match($rt, '(?ms)^[ \t]*(#+[ \t]*)?\**Read:?\**:?(?<b>.*)\z')
+    $missing = @()
+    if (-not $rm.Success -or -not $rm.Groups['b'].Value.Trim()) { $missing = @('the Read: section') }
+    else {
+        $b = $rm.Groups['b'].Value
+        $folder = Get-ItemFolder $Root $id
+        $need = [ordered]@{ 'the issue' = "(?i)\bissue\b|#$id\b|/issues/$id\b"; "the repo's rules" = '(?i)\brules?\b|constitution|claude\.md|agents?\.md'; 'the diff' = '(?i)\bdiff\b' }
+        if ($folder -and (Test-Path (Join-Path $folder 'spec.md'))) { $need['the spec'] = '(?i)spec\.md|\bspec\b' }
+        if ($folder -and (Test-Path (Join-Path $folder 'plan.md'))) { $need['the plan'] = '(?i)plan\.md|\bplan\b' }
+        if ($folder -and (Test-Path (Join-Path $folder 'contracts'))) { $need['the contracts'] = '(?i)\bcontracts?\b' }
+        $missing = @($need.Keys | Where-Object { $b -notmatch $need[$_] })
+    }
+    if ($missing.Count) { [Console]::Error.WriteLine("the blind review does not list what it read, or missed $($missing -join ', '): run it again; a refused review is not the commit's one review."); exit 1 }
+    # One review per head commit (#284): a second, different review of a commit already reviewed is refused. The same
+    # file recorded again is the same review.
+    if ($kept -and "$($kept['head'])" -eq $head -and "$($kept['hash'])" -ne $hash) { Write-Error "a blind review of $($head.Substring(0,7)) is already recorded, and there is one review per head commit: fix its findings together in one commit, then review that commit."; exit 1 }
+    if ($kept -and "$($kept['head'])" -eq $head) { "blind review of $($head.Substring(0,7)) already recorded" ; & pwsh -NoProfile -File (Join-Path $PSScriptRoot 'open-findings.ps1') -File $review; exit $LASTEXITCODE }
     & (Get-Module Workflow) { param($i, $h, $c) $s = Read-BoardState; (Get-ItemRecord $s $i)['blindReview'] = @{ hash = $h; head = $c; at = (Get-Date).ToUniversalTime().ToString('o') }; Write-BoardState $s } $id $hash $head
     "blind review of $($head.Substring(0,7)) recorded"
     # Recording is the review step's own check too: open findings fail it.

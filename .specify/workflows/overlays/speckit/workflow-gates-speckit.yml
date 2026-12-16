@@ -108,6 +108,41 @@ edits:
       id: nkda-analyze-clean
       type: shell
       run: "pwsh -NoProfile -File .specify/extensions/workflow-gates/scripts/open-findings.ps1 -File .specify/reviews/analyze.md"
+  # After implement: the run fails when implement changed nothing, then the repo's build and tests run, and their
+  # failures go back to implement (at most three rounds), as the bug workflow's build loop does. The item's number
+  # comes from the nkdatype step (item-type.ps1), which runs after plan.
+  - insert_after: implement
+    step:
+      id: nkda-implement-changed
+      type: shell
+      run: "pwsh -NoProfile -File .specify/extensions/workflow-gates/scripts/wf-check.ps1 -Id {{ steps.nkdatype.output.data.id }} -Check changed -Strict"
+  - insert_after: implement
+    step:
+      id: nkda-build
+      type: do-while
+      max_iterations: 3
+      condition: "{{ not steps.nkda-done-checks.output.data.ok }}"
+      steps:
+        - id: nkda-done-checks
+          type: shell
+          output_format: json
+          timeout: 1800
+          run: "pwsh -NoProfile -File .specify/extensions/workflow-gates/scripts/wf-check.ps1 -Id {{ steps.nkdatype.output.data.id }} -Check done"
+        - id: nkda-build-failed
+          type: if
+          condition: "{{ not steps.nkda-done-checks.output.data.ok }}"
+          then:
+            - id: nkda-implement-fix
+              command: speckit.implement
+              integration: "{{ inputs.integration }}"
+              input:
+                args: "Fix these build and test failures; change only what the approved spec and tasks describe. {{ steps.nkda-done-checks.output.data.failures | default('') }}"
+  - insert_after: implement
+    step:
+      id: nkda-done
+      type: shell
+      timeout: 1800
+      run: "pwsh -NoProfile -File .specify/extensions/workflow-gates/scripts/wf-check.ps1 -Id {{ steps.nkdatype.output.data.id }} -Check done -Strict"
   - insert_after: implement
     step:
       id: nkda-docs-check
@@ -154,3 +189,53 @@ edits:
       id: nkda-merge-queue
       type: shell
       run: "pwsh -NoProfile -File .specify/extensions/workflow-gates/scripts/merge.ps1"
+  # Spec Kit's setup scripts run here, before each Spec Kit step, and the step reads their JSON output (#138): a step
+  # agent cannot start a nested pwsh to run them itself.
+  - insert_before: specify
+    step:
+      id: nkda-specify-setup
+      type: shell
+      run: "pwsh -NoProfile -File .specify/extensions/workflow-gates/scripts/step-setup.ps1 -Step specify -Text \"{{ inputs.spec }}\""
+  - insert_before: plan
+    step:
+      id: nkda-plan-setup
+      type: shell
+      run: "pwsh -NoProfile -File .specify/extensions/workflow-gates/scripts/step-setup.ps1 -Step plan"
+  - insert_before: tasks
+    step:
+      id: nkda-tasks-setup
+      type: shell
+      run: "pwsh -NoProfile -File .specify/extensions/workflow-gates/scripts/step-setup.ps1 -Step tasks"
+  - insert_before: implement
+    step:
+      id: nkda-implement-setup
+      type: shell
+      run: "pwsh -NoProfile -File .specify/extensions/workflow-gates/scripts/step-setup.ps1 -Step implement"
+  - replace: specify
+    step:
+      id: specify
+      command: speckit.specify
+      integration: "{{ inputs.integration }}"
+      input:
+        args: "The setup scripts for this step have already run, and their JSON output is in .specify/step-setup.json: read it instead of running any script under .specify/scripts. Run no .ps1 script yourself. {{ inputs.spec }}"
+  - replace: plan
+    step:
+      id: plan
+      command: speckit.plan
+      integration: "{{ inputs.integration }}"
+      input:
+        args: "The setup scripts for this step have already run, and their JSON output is in .specify/step-setup.json: read it instead of running any script under .specify/scripts. Run no .ps1 script yourself. {{ inputs.spec }}"
+  - replace: tasks
+    step:
+      id: tasks
+      command: speckit.tasks
+      integration: "{{ inputs.integration }}"
+      input:
+        args: "The setup scripts for this step have already run, and their JSON output is in .specify/step-setup.json: read it instead of running any script under .specify/scripts. Run no .ps1 script yourself. {{ inputs.spec }}"
+  - replace: implement
+    step:
+      id: implement
+      command: speckit.implement
+      integration: "{{ inputs.integration }}"
+      input:
+        args: "The setup scripts for this step have already run, and their JSON output is in .specify/step-setup.json: read it instead of running any script under .specify/scripts. Run no .ps1 script yourself. {{ inputs.spec }}"

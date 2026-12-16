@@ -5,7 +5,8 @@
 #   2. 'Permanent names' is None;
 #   3. nothing open: no open 'Decisions for the operator', no open QUESTION, no blocked tag;
 #   4. contained: the record's paths touch no workflow, rule or hook file (any dot folder at the root, an agent rules
-#      file, a hooks folder), and (where <docsRoot>/systems.md lists the systems) all lie in one system;
+#      file, a hooks folder), and (where <docsRoot>/systems.md lists the systems) all lie in one system. A path under
+#      tests/ counts as the system of the other paths, so a fix with its tests stays in one system;
 #   5. Fable agrees: the assessment file (written by a Fable subagent from the spec, the reproduction and the rules,
 #      never the worker's reasoning) says "Verdict: approve" and "Confidence: N%" at or above the bar, and is newer
 #      than the item's record and the spec it judged;
@@ -67,6 +68,9 @@ if ($paths -and (Test-Path $sysFile)) {
         }
         $q
     })
+    # A path under tests/ counts as the system of the other paths; a record whose only paths are tests is mapped as is.
+    $nonTest = @($paths | Where-Object { "$_" -notmatch '^tests/' })
+    if ($nonTest.Count) { $paths = $nonTest }
     $hit = @(foreach ($p in $paths) { $s =$systems | Where-Object { $sp = $_.paths; @($sp | Where-Object { "$p".StartsWith($_) }).Count } | Select-Object -First 1; if ($s) { $s.name } else { "(none: $p)" } }) | Sort-Object -Unique
     if (@($hit).Count -ne 1 -or "$($hit[0])" -like '(none*') { $problems.Add("paths are not within one system ($($hit -join ', '))") }
 }

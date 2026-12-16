@@ -24,4 +24,4 @@ Reasons:
 - <one line per validation: what it showed, and what doubt remains>
 ```
 
-Never round up. If you cannot say why you are confident, the figure is low.
+Never round up. If you cannot say why you are confident, the figure is low. A check that covers a list (every feature in the journey list, every page, every width) gets one line per entry under `Reasons:`, each marked checked or not checked; one not checked means the check is not met, whatever the figure.

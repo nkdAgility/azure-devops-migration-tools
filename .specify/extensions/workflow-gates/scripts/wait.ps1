@@ -22,6 +22,12 @@ if ($Clear) {
 }
 if (-not $On -or -not "$What".Trim()) { Write-Error 'say who the item waits on and what for: wait.ps1 -Id <n> -On <who> -What "<one line>"'; exit 1 }
 if ($On -notin 'operator', 'ci', 'merge-queue', 'manager', 'slot', 'self', 'review' -and $On -notmatch '^item\s*#?\d+$') { Write-Error "-On is one of operator, ci, merge-queue, manager, slot, self, review, or 'item #<n>'; '$On' is none of them"; exit 1 }
+# A wait on the operator at a gate is never a question or a list of choices (#397); a DECISION (no run paused at a
+# gate) keeps its options.
+if ($On -eq 'operator' -and (Test-AtGate $Root)) {
+    $gateWhy = Get-GateTextProblem $What
+    if ($gateWhy) { Write-Error "nothing was recorded: at a gate, $gateWhy. Say what is being approved, in one line with no question and no choices."; exit 1 }
+}
 $cfg = Get-WorkflowConfig -Root $Root
 # When the board cannot be read (a rate limit), the wait is recorded against the state last recorded for the item, and
 # says so, rather than failing or naming a state it did not read (#252).

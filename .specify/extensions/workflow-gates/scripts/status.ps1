@@ -72,6 +72,9 @@ $wip = foreach ($s in $cfg.states | Where-Object { $_.category -eq 'In Progress'
     $c = Get-WipCount $all $s.name
     "$($s.name) $c$(if ($s.wipLimit) { "/$($s.wipLimit)" })"
 }
+# When the board's parents could not be read, every item counts on its own: the wip line says so.
+$pw = if ($ad.ContainsKey('ParentsWarning')) { & $ad.ParentsWarning } else { $null }
+if ($pw) { $wip = @(@($wip) + @("$pw")) }
 $entry = @($cfg.states | Where-Object { $_.category -eq 'Proposed' } | Select-Object -Last 1 | ForEach-Object { $_.name })
 $queued = @($all | Where-Object { $_.state -in $entry }).Count
 $runs = @()
