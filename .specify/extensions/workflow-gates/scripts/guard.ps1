@@ -131,25 +131,13 @@ if ($call.tool_name -match '^(Bash|PowerShell)$' -and "$($inputs.command)".Trim(
         if ($op -and $op.ContainsKey('allowWhenApproved') -and $op['allowWhenApproved'] -eq $true) {
             $rm = [regex]::Match("$($inputs.command)", '\bspecify\s+workflow\s+resume\s+(?<run>[A-Za-z0-9_.-]+)')
             $wtRoot = if ($opRoot) { $opRoot } else { $opDir }
-            $statePath = if ($rm.Success) { Join-Path $wtRoot ".specify/workflows/runs/$($rm.Groups['run'].Value)/state.json" } else { $null }
             $curPath = Join-Path $wtRoot '.specify/items/current.json'
-            if ($statePath -and (Test-Path $statePath) -and (Test-Path $curPath)) {
-                $run = Get-Content $statePath -Raw | ConvertFrom-Json
-                $gateApproval = @{ 'approve-wp' = 'WP'; 'review-plan' = 'Spec'; 'review-spec' = 'Spec'; 'review-assessment' = 'Spec' }
-                $step = "$($run.current_step_id)"
+            if ($rm.Success -and (Test-Path $curPath)) {
+                # The same check wf-run.ps1 -Resume runs (#235). Board state lives in the main checkout (git common dir),
+                # found from the worktree the guard runs in.
+                $gate = Get-RunGate $wtRoot $rm.Groups['run'].Value
                 $itemId = (Get-Content $curPath -Raw | ConvertFrom-Json).number
-                if ("$($run.status)" -notin 'completed', 'failed', 'aborted' -and $gateApproval.ContainsKey($step) -and $itemId) {
-                    # Board state lives in the main checkout (git common dir), found from the worktree the guard runs in.
-                    $ok = & (Get-Module Workflow) {
-                        param($root, $id, $name)
-                        $old = Get-Variable -Scope Script -Name StoreRoot -ValueOnly -ErrorAction SilentlyContinue; $script:StoreRoot = $root
-                        try {
-                            if ($name -eq 'Spec') { $sp = Get-StoredSpec $root $id; [bool]($sp -and $sp.approval -and "$($sp.approval['words'])".Trim().Length -ge 3) }
-                            else { $a = Get-StoredApproval $id $name; [bool]($a -and "$($a['words'])".Trim().Length -ge 3) }
-                        } finally { $script:StoreRoot = $old }
-                    } $wtRoot $itemId $gateApproval[$step]
-                    if ($ok) { $op = $null }
-                }
+                if ($gate -and $itemId -and (Test-GateApproved $wtRoot $itemId $gate.approval)) { $op = $null }
             }
         }
         if ($op) { [Console]::Error.WriteLine("guard: '$($op['name'])' is reserved for the operator$(if ($op['why']) { " ($($op['why']))" }). Give them the command to run."); exit 2 }
@@ -541,6 +529,13 @@ if ($scopeRoot -and (Test-Path (Join-Path $scopeRoot '.specify/memory/workflow.j
                 [Console]::Error.WriteLine("guard: $($productTargets[0]) is product code, and #$itemId is tagged spec-reconcile-required. Revise the spec and get the operator's approval of the new version first; then clear the tag with set-blocked.ps1 -Clear.")
                 exit 2
             }
+            # While a wait on the operator is recorded for the item, no product code changes: his answer comes first (#296).
+            # A wait whose condition is gone (the item moved on, his approval recorded since) does not hold the edit.
+            $opWait = Get-StoredWait $itemId
+            if ($opWait -and "$($opWait['on'])" -eq 'operator' -and -not (Get-WaitGone $wcfg $gItem $opWait (Get-BoardAdapter $wcfg $scopeRoot) $scopeRoot)) {
+                [Console]::Error.WriteLine("guard: $($productTargets[0]) is product code, and #$itemId waits on the operator ($($opWait['what'])). Get his answer first; then clear the wait with wait.ps1 -Clear.")
+                exit 2
+            }
         }
     }
 }
@@ -563,9 +558,71 @@ if ($scopeRoot -and (Test-Path (Join-Path $scopeRoot '.specify/memory/workflow.j
     }
 }
 
+# A worker never moves or deletes a file it did not make (#93): an untracked file that is not its own goes to the manager.
+# What the worker makes is noted here as it is written (nkda-made.json in the worktree's git dir). A file counts as its
+# own when it was noted, added on the branch since main, is one of the workflow's own files for the item, or is a
+# tracked file inside the item's paths (which the agreed spec names).
+function Get-ShellMoveDeleteSources([string]$Command) {
+    $t = [Collections.Generic.List[string]]::new()
+    $plain = [regex]::Replace($Command, '(?s)@''.*?''@|@".*?"@', ' ')
+    foreach ($seg in ($plain -split '[|;&\r\n]+')) {
+        $toks = @([regex]::Matches($seg, '"[^"]*"|''[^'']*''|[^\s]+') | ForEach-Object { $_.Value.Trim('"', "'") })
+        for ($i = 0; $i -lt $toks.Count; $i++) {
+            $c = $toks[$i]; $git = $false
+            if ($c -match '^(?i)git$') { $j = $i + 1; while ($j -lt $toks.Count -and $toks[$j] -match '^-') { if ($toks[$j] -eq '-C') { $j++ }; $j++ }; if ($j -lt $toks.Count -and $toks[$j] -match '^(rm|mv)$') { $c = "git-$($toks[$j])"; $i = $j; $git = $true } else { continue } }
+            elseif ($i -gt 0 -and $toks[$i - 1] -match '^(?i)(git|dotnet|npm|gh)$') { continue }
+            if ($c -notmatch '^(?i)(Remove-Item|ri|rm|del|erase|rmdir|rd|Move-Item|mi|mv|move|Rename-Item|rni|ren|git-rm|git-mv)$') { continue }
+            $named = @(); $pos = [Collections.Generic.List[string]]::new(); $take = $null
+            for ($j = $i + 1; $j -lt $toks.Count; $j++) {
+                $v = $toks[$j]
+                if ($take) { if ($take -eq 'path') { $named += $v }; $take = $null; continue }
+                if ($v -match '^(?i)-(Path|LiteralPath)$') { $take = 'path'; continue }
+                if ($v -match '^(?i)-(Destination|NewName|Filter|Include|Exclude)$') { $take = 'skip'; continue }
+                if ($v -match '^-') { continue }
+                $pos.Add($v)
+            }
+            $isMove = $c -match '^(?i)(Move-Item|mi|mv|move|Rename-Item|rni|ren|git-mv)$'
+            $src = if ($named.Count) { $named } elseif ($isMove) { @($pos | Select-Object -SkipLast 1) } else { @($pos) }
+            foreach ($s in $src) { if ($s -and $s -notmatch '\$' -and $s -match '[\w]') { $t.Add($s) } }
+        }
+    }
+    , $t
+}
+if ($scope -and -not $scope.missing) {
+    $madeGit = "$(git -C $scopeRoot rev-parse --absolute-git-dir 2>$null)".Trim()
+    $madePath = if ($madeGit) { Join-Path $madeGit 'nkda-made.json' } else { $null }
+    $made = @(if ($madePath -and (Test-Path $madePath)) { try { @(Get-Content $madePath -Raw | ConvertFrom-Json) } catch { } })
+    $mRoot = [IO.Path]::GetFullPath($scopeRoot).TrimEnd('\', '/') + [IO.Path]::DirectorySeparatorChar
+    $toRel = { param($p) $f = [IO.Path]::GetFullPath($(if ([IO.Path]::IsPathRooted($p)) { $p } else { Join-Path "$($call.cwd)" $p })); if ($f.StartsWith($mRoot, [StringComparison]::OrdinalIgnoreCase)) { $f.Substring($mRoot.Length).Replace('\', '/').TrimEnd('/') } else { $null } }
+    # What this call creates is the worker's own.
+    $newOnes = @(@($hand) + @(if ($isShell -and $cmd -match '(?i)\bNew-Item\b|\bmkdir\b|\bmd\b') { [regex]::Matches($cmd, '(?i)\b(?:New-Item|mkdir|md)\b(?:\s+-\w+(?:\s+(?!-)\S+)?)*\s+(?<p>"[^"]+"|''[^'']+''|[^\s;|&-]\S*)') | ForEach-Object { $_.Groups['p'].Value.Trim('"', "'") } }) | Where-Object { $_ -and "$_" -notmatch '\$' } | ForEach-Object { $r = & $toRel $_; if ($r -and -not (Test-Path (Join-Path $scopeRoot $r))) { $r } })
+    if ($newOnes.Count -and $madePath) { try { ConvertTo-Json -InputObject @(@($made) + $newOnes | Select-Object -Unique) | Set-Content $madePath -Encoding utf8 } catch { } }
+    $sources = if ($isShell) { @(Get-ShellMoveDeleteSources $cmd) } else { @() }
+    if ($isShell -and $cmd -match '(?i)\bgit\b(\s+-\S+(\s+[^\s-]\S*)?)*\s+clean\b' -and $cmd -match '(?i)\s-\w*f') { $sources += @(git -C $scopeRoot ls-files --others --exclude-standard 2>$null) }
+    if ($sources.Count) {
+        $mb = "$(git -C $scopeRoot merge-base HEAD origin/main 2>$null)".Trim(); if (-not $mb) { $mb = "$(git -C $scopeRoot merge-base HEAD main 2>$null)".Trim() }
+        $added = @(if ($mb) { git -C $scopeRoot diff --name-only --diff-filter=A $mb HEAD 2>$null }) + @(git -C $scopeRoot diff --cached --name-only --diff-filter=A 2>$null)
+        foreach ($s in $sources) {
+            $rel = & $toRel $s
+            if (-not $rel) { continue }
+            $files = @(if (Test-Path -LiteralPath (Join-Path $scopeRoot $rel) -PathType Container) { @(git -C $scopeRoot ls-files -- $rel 2>$null) + @(git -C $scopeRoot ls-files --others --exclude-standard -- $rel 2>$null) } elseif (Test-Path (Join-Path $scopeRoot $rel)) { $rel } else { @() })
+            foreach ($f in $files) {
+                git -C $scopeRoot check-ignore -q -- $f 2>$null; if ($LASTEXITCODE -eq 0) { continue }
+                if ($f -match '^/?(\.specify/(wkr|items|reviews|bugs|assessments)(/|$)|specs(/|$)|\.specify/feature\.json$)') { continue }
+                if ($made | Where-Object { $f -eq $_ -or $f.StartsWith("$_/") }) { continue }
+                if ($added -contains $f) { continue }
+                git -C $scopeRoot ls-files --error-unmatch -- $f 2>$null | Out-Null
+                $tracked = $LASTEXITCODE -eq 0
+                if ($tracked -and ($scope.paths | Where-Object { $f -match (ConvertTo-GlobRegex $_) })) { continue }
+                [Console]::Error.WriteLine("guard: $f was not made by #$($scope.id)'s worker, so it is not moved or deleted here: tell the manager in one line.")
+                exit 2
+            }
+        }
+    }
+}
 if ($scope) {
     $outside ="This is outside the Purpose of #$($scope.id): $($scope.purpose) (paths: $($scope.paths -join ', '))."
-    $how = " If the agreed spec needs it, add it to paths: in $($scope.wkr) and ask the operator to approve; otherwise record it on the item as a proposed follow-up."
+    $how = " If your item needs it, add it to paths: in $($scope.wkr) and show the operator the revised spec for approval. If it is too large for this item, tell the manager in one line; the operator decides."
     $targets = @()
     if ($call.tool_name -match '^(Write|Edit|MultiEdit|NotebookEdit)$') { $targets = @(if ($inputs.file_path) { [string]$inputs.file_path } elseif ($inputs.notebook_path) { [string]$inputs.notebook_path }) }
     elseif ($isShell) { $targets = @(Get-ShellWriteTargets $cmd) }

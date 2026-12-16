@@ -17,6 +17,7 @@ Hold AI coding agents to your Definition of Workflow. Every state move is checke
 | `pre_tool_use` | `guard` | Blocks a tool call that breaks a rule (exit 2). Fails closed. |
 | `post_tool_use` | `auto-advance` | Moves an item on once its evidence meets the exit policy. |
 | `stop` | `name-session` | Asks the agent to name its session after the item and its state. |
+| `user_prompt_submit` | `next-step` | In a worker's checkout, runs `next.ps1` at the start of every turn and adds the step it prints to the turn. |
 
 ## Requirements
 

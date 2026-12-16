@@ -6,7 +6,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python3 \"${CLAUDE_PROJECT_DIR}/.specify/events.py\" speckit.engineering-checks.guard pre_tool_use 30",
+            "command": "python3 \"${CLAUDE_PROJECT_DIR}/.specify/events.py\" speckit.workflow-gates.guard pre_tool_use 30",
             "timeout": 35,
             "__speckit_event__": true
           }
@@ -29,7 +29,7 @@
         "matcher": "Bash|PowerShell|Write|Edit|MultiEdit|NotebookEdit",
         "hooks": [
           {
-            "command": "python3 \"${CLAUDE_PROJECT_DIR}/.specify/events.py\" speckit.engineering-checks.auto-advance post_tool_use 60",
+            "command": "python3 \"${CLAUDE_PROJECT_DIR}/.specify/events.py\" speckit.workflow-gates.auto-advance post_tool_use 60",
             "timeout": 65,
             "__speckit_event__": true,
             "type": "command"
@@ -54,7 +54,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python3 \"${CLAUDE_PROJECT_DIR}/.specify/events.py\" speckit.engineering-checks.chat-name stop 30",
+            "command": "python3 \"${CLAUDE_PROJECT_DIR}/.specify/events.py\" speckit.workflow-gates.name-session stop 30",
             "__speckit_event__": true,
             "timeout": 35
           }
@@ -71,18 +71,31 @@
         ],
         "matcher": "*"
       }
+    ],
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "__speckit_event__": true,
+            "command": "python3 \"${CLAUDE_PROJECT_DIR}/.specify/events.py\" speckit.workflow-gates.next-step user_prompt_submit 30",
+            "type": "command",
+            "timeout": 35
+          }
+        ],
+        "matcher": "*"
+      }
     ]
   },
   "permissions": {
     "allow": [
-      "PowerShell(pwsh *.specify/extensions/engineering-checks/scripts/publish-item-docs.ps1*)",
+      "PowerShell(pwsh *.specify/extensions/workflow-gates/scripts/publish-item-docs.ps1*)",
       "Edit(specs/**)",
       "Edit(.specify/bugs/**)",
       "Edit(.specify/assessments/**)",
       "Edit(.specify/reviews/**)",
       "Edit(.specify/items/**)",
       "Edit(.specify/wkr/**)",
-      "PowerShell(pwsh *.specify/extensions/engineering-checks/scripts/merge.ps1*)",
+      "PowerShell(pwsh *.specify/extensions/workflow-gates/scripts/merge.ps1*)",
       "PowerShell(gh issue view *)",
       "Bash(gh issue view *)",
       "PowerShell(gh issue list *)",
@@ -107,7 +120,7 @@
       "Bash(az * list*)",
       "PowerShell(az * show*)",
       "Bash(az * show*)",
-      "PowerShell(pwsh *.specify/extensions/engineering-checks/scripts/wake.ps1*)",
+      "PowerShell(pwsh *.specify/extensions/workflow-gates/scripts/wake.ps1*)",
       "PowerShell(pwsh *.specify/extensions/workflow-gates/scripts/merge.ps1*)",
       "PowerShell(pwsh *.specify/extensions/workflow-gates/scripts/wake.ps1*)"
     ],
