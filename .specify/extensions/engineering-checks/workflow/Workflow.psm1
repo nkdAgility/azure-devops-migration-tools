@@ -297,7 +297,9 @@ function Get-ArtifactName([string]$Rel) {
     (($Rel.Replace('\', '/') -replace '/', '_') -replace '[^\w .-]', '-')
 }
 
-function ConvertTo-DocText([string]$Text) { ("$Text" -replace "`r`n", "`n").TrimEnd("`n") }
+# Control characters other than tab and newline are dropped: an issue stores them as caret text (BEL as ^G), so a file
+# holding one would never match its artifact (#393).
+function ConvertTo-DocText([string]$Text) { (("$Text" -replace "`r`n", "`n") -replace '[\x00-\x08\x0B-\x1F\x7F]', '').TrimEnd("`n") }
 
 function Get-ItemArtifacts([string]$Root = '.', $Id) {
     $r = Get-ItemDocsRepoArgs $Root
