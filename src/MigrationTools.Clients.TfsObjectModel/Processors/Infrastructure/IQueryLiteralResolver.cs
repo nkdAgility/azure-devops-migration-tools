@@ -216,7 +216,9 @@ namespace MigrationTools.Processors.Infrastructure
             foreach (var type in types)
             {
                 var value = site.Value;
-                foreach (var (_, map) in entries.Where(e => e.WorkItemType == AllTypes || (type != AllTypes && string.Equals(e.WorkItemType, type, StringComparison.OrdinalIgnoreCase))))
+                // FieldMappingTool applies every "*" map before the type's own maps, whatever the configuration order.
+                foreach (var (_, map) in entries.Where(e => e.WorkItemType == AllTypes || (type != AllTypes && string.Equals(e.WorkItemType, type, StringComparison.OrdinalIgnoreCase)))
+                    .OrderBy(e => e.WorkItemType == AllTypes ? 0 : 1))
                 {
                     // FieldValueMap reads the source field, never the value an earlier map wrote: each map looks up the
                     // original literal and the last one that writes wins.

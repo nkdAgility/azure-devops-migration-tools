@@ -276,6 +276,13 @@ namespace MigrationTools.Processors.Tests
         }
 
         [TestMethod, TestCategory("L0")]
+        public void TypeMapConfiguredBeforeAllTypesMap_StillAppliedAfterIt()
+        {
+            var result = Run("WHERE [System.WorkItemType] = 'Task' AND [System.State] = 'Doing'", ValueResolver(("Task", StateMap(null, "System.State", "Doing", "In Progress")), ("*", StateMap(null, "System.State", "Doing", "Active"))));
+            Assert.AreEqual("WHERE [System.WorkItemType] = 'Task' AND [System.State] = 'In Progress'", result.Text);
+        }
+
+        [TestMethod, TestCategory("L0")]
         public void AllTypesMapThenTypeMap_AppliedInOrder()
         {
             var result = Run("WHERE [System.State] = 'Resolved'", ValueResolver(("*", StateMap(null, "System.State", "Resolved", "Active")), ("User Story", StateMap(null, "System.State", "Closed", "Removed"))));
