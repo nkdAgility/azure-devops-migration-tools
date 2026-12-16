@@ -1,7 +1,7 @@
 {
   "buildCommands": ["\\bInvoke-MigrationE2E\\.ps1\\b", "\\bproof\\.ps1\\b"],
   "autoApprove": { "Bug": { "minConfidence": 90 } },
-  "sharedCommit": "209b9920b8cfa735c6416046582ff43a555eae92",
+  "sharedCommit": "5d9f20f2bbc959e3d9a512f68be7de826a732791",
   "itemDocs": "artifacts",
   "mergeMinConfidence": 90,
   "e2eProof": "pwsh -NoProfile -File .specify/memory/proof.ps1",
@@ -383,12 +383,12 @@
         },
         {
           "type": "script",
-          "run": "pwsh -NoProfile -File .specify/extensions/engineering-checks/scripts/docs-check.ps1",
+          "run": "pwsh -NoProfile -File .specify/extensions/workflow-gates/scripts/docs-check.ps1",
           "message": "the docs are not reconciled into the spec root"
         },
         {
           "type": "script",
-          "run": "pwsh -NoProfile -File .specify/extensions/engineering-checks/scripts/done-checks.ps1",
+          "run": "pwsh -NoProfile -File .specify/extensions/workflow-gates/scripts/done-checks.ps1",
           "message": "the build or the tests do not pass"
         },
         {

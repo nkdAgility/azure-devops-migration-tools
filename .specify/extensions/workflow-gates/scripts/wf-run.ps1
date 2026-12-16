@@ -29,6 +29,10 @@ $allowed = @(
     'PowerShell(git log *)'
     'PowerShell(git status *)'
     'PowerShell(git status)'
+    'PowerShell(dotnet build *)'
+    'PowerShell(dotnet build)'
+    'PowerShell(dotnet test *)'
+    'PowerShell(dotnet test)'
 )
 # The current item's approved paths (the "paths:" its record's front matter lists, agreed at the WP gate) may be edited
 # too, and nothing else (the operator, 2026-12-09). Read again on every start and resume, so a run that wrote them while
@@ -70,6 +74,20 @@ try {
 $allowed = @($allowed | Select-Object -Unique)
 # -ListAllowed prints what agent steps may do, and runs nothing.
 if ($ListAllowed) { $allowed; exit 0 }
+# A resume past a gate runs the guard's own approval check for that gate (#235): it goes on only once board state holds
+# the operator's approval with his words, so resuming here and `specify workflow resume` pass or are refused alike.
+if ($Resume) {
+    Import-Module (Join-Path $PSScriptRoot '..\workflow\Workflow.psm1') -Force
+    $gate = Get-RunGate '.' $Resume
+    if ($gate) {
+        $gid = if (Test-Path .specify/items/current.json) { (Get-Content .specify/items/current.json -Raw | ConvertFrom-Json).number } else { $null }
+        if (-not $gid -or -not (Test-GateApproved (Get-Location).Path $gid $gate.approval)) {
+            $how = if ($gate.approval -eq 'WP') { "record-approval.ps1 -Id $gid -Name WP -Words ""<his words>""" } else { 'spec-agreed.ps1 -Words "<his words>"' }
+            [Console]::Error.WriteLine("wf-run: run $Resume is paused at $($gate.step), and the operator's $($gate.approval) approval of #$gid is not recorded: record his words with $how, then resume.")
+            exit 1
+        }
+    }
+}
 # A .ps1 run directly always needs approval, whatever the allow list says, so steps run scripts through pwsh -File (#354).
 $scriptRule = 'Run every .ps1 script as pwsh -NoProfile -File <script> <arguments>, never directly (.specify/...ps1, & ..., .\...). Make that call a command on its own, with nothing else in it: no ;, no if, no pipe.'
 $env:SPECKIT_INTEGRATION_CLAUDE_EXTRA_ARGS = '--allowedTools ' + (($allowed | ForEach-Object { '"' + $_ + '"' }) -join ' ') + " --append-system-prompt '$scriptRule'"

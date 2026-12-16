@@ -14,6 +14,9 @@ $st = Get-StoredSpec '.' $Id
 if ($st -and $st.approval -and (Test-TextHash $full "$($st.approval['sha256'])")) { "#$Id`: $rel is the version already approved; the approval stands."; exit 0 }
 $reapprove = [bool]($st -and $st.approval)
 if ($st -and $st.presented -and (Test-TextHash $full "$($st.presented['sha256'])")) { "#$Id`: $rel is already presented, unchanged."; exit 0 }
+# Text shown at a gate is never a question or a list of choices (#397).
+$gateWhy = Get-GateTextProblem (Get-Content $full -Raw)
+if ($gateWhy) { Write-Error "#$Id's spec was not presented: $gateWhy. A gate states what is approved: settle the question or the choice in the spec, then present it."; exit 1 }
 # Never shown a spec his approval cannot be recorded for (#3427): every check spec-agreed.ps1 and the moves after it
 # make, other than the approval itself, passes first.
 $ready = & pwsh -NoProfile -File (Join-Path $PSScriptRoot 'wf-check.ps1') -Id $Id -Check spec -SpecPath $full 2>&1 | Out-String

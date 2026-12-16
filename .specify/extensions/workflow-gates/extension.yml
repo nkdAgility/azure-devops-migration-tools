@@ -80,6 +80,9 @@ provides:
     - name: speckit.workflow-gates.worker
       file: commands/worker.md
       description: "Be the worker for one item: take it through its workflow to a merged PR, asking the approver only what is theirs to decide"
+    - name: speckit.workflow-gates.next-step
+      file: commands/next-step.md
+      description: "Runs next.ps1 at the start of every worker turn and adds the one next step it prints to the turn"
 
 events:
   pre_tool_use:
@@ -90,6 +93,9 @@ events:
     timeout: 60
   stop:
     command: speckit.workflow-gates.name-session
+    timeout: 30
+  user_prompt_submit:
+    command: speckit.workflow-gates.next-step
     timeout: 30
 
 tags:

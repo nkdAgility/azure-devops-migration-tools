@@ -6,6 +6,9 @@ Import-Module (Join-Path $PSScriptRoot '..\workflow\Workflow.psm1') -Force
 if ((Get-ItemDocsMode '.') -ne 'artifacts') { "publish-item-docs: itemDocs is 'files'; nothing to publish."; exit 0 }
 # No folder means nothing was compared: say so, never "already match".
 if (-not (Get-ItemFolder '.' $id)) { Write-Error "publish-item-docs: no item folder for #$id (looked for specs/$id-<name>/); nothing was published."; exit 1 }
+# Who approved what lives in board state only (#397): a document that says it is not published.
+$said = @(Get-ApprovalWordingProblems '.' $id)
+if ($said.Count) { Write-Error "publish-item-docs: nothing was published: approvals live in board state only, so remove the approval wording from $($said -join '; ')."; exit 1 }
 $pub = @(Publish-ItemDocs '.' $id)
 $drift = @(Get-ItemDocsDrift '.' $id)
 if ($drift.Count) { Write-Error "#$id's artifacts still differ from the local copy: $($drift -join ', ')"; exit 1 }

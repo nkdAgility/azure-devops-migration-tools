@@ -85,7 +85,7 @@
     },
     {
       "name": "Validating",
-      "editsCode": true,
+      "editsCode": false,
       "category": "In Progress",
       "kind": "work",
       "wipLimit": 2,
@@ -138,30 +138,20 @@
         {
           "type": "wkrAssigned",
           "message": "no WKR is assigned to manage it"
-        }
+        },
+        { "type": "itemType", "message": "the item has no type: set it to Bug, Product Backlog Item or Feedback before it is pulled" }
       ]
     },
     "Refining>Refined": {
       "name": "Understood",
       "checks": [
-        {
-          "type": "section",
-          "name": "Scope",
-          "message": "no 'Scope' section (paths and what is out of scope)"
-        },
+        { "id": "REFINED-SCOPE", "type": "section", "name": "Scope", "message": "no 'Scope' section (paths and what is out of scope)" },
         {
           "type": "section",
           "name": "Sources read",
           "message": "no 'Sources read' section naming the source-of-truth docs read"
         },
-        {
-          "type": "section",
-          "name": "Reproduction",
-          "types": [
-            "Bug"
-          ],
-          "message": "a Bug needs a 'Reproduction' section showing it fails on main"
-        },
+        { "type": "reproRun", "name": "Reproduction", "types": [ "Bug" ], "message": "a Bug needs a 'Reproduction' section from repro-check.ps1: the command run, the main commit it ran on and the failing output, run in the item's own worktree before it had commits ahead of origin/main" },
         {
           "type": "section",
           "name": "Intent and outcome",
@@ -202,7 +192,8 @@
           "type": "section",
           "name": "Architecture check",
           "message": "'Architecture check' is missing or still has open findings"
-        }
+        },
+        { "type": "section", "name": "Systems touched", "message": "no 'Systems touched' section: each system from the repo's list the item changes, one line each" }
       ]
     },
     "Refined>Specifying": {
@@ -221,7 +212,7 @@
         {
           "type": "specAgreed",
           "source": "wkr",
-          "message": "the operator has not approved the spec: no 'Spec agreed:' line with his words (spec-agreed.ps1, or automatic approval where autoApprove covers the type)"
+          "message": "the operator has not approved the spec as it stands now: no 'Spec agreed:' line with his words bound to this version's hash. Show him the spec and record his reply with spec-agreed.ps1, or use automatic approval where autoApprove covers the type"
         },
         {
           "type": "slice",
@@ -304,7 +295,9 @@
             "Feedback"
           ],
           "message": "Feedback needs an 'Outcome' section"
-        }
+        },
+        { "type": "e2eRunnable", "message": "a scenario in 'End-to-end scenarios' is not one the repo's harness can run: name it as the harness lists it, or write 'None: <reason>'" },
+        { "id": "SPECIFIED-DESIGN", "type": "design", "message": "the plan changes what users see: add a 'Design' section with a mock-up or screenshot, or 'not needed: <reason>'" }
       ]
     },
     "Specified>Building": {
@@ -334,8 +327,11 @@
         },
         {
           "type": "noOpenQuestions",
-          "message": "an open question (Q-n) is still waiting for an answer"
-        }
+          "message": "an open question (Q-n) is still waiting for an answer. 'None' or 'Open questions: none' means there are none"
+        },
+        { "type": "file", "name": "plan.md", "types": [ "Product Backlog Item" ], "message": "no plan.md for the item" },
+        { "type": "file", "name": "tasks.md", "types": [ "Product Backlog Item" ], "message": "no tasks.md for the item" },
+        { "type": "signal", "message": "the item's Signal names nothing that can be read after release: name where and how it is read" }
       ]
     },
     "Building>In review": {
@@ -359,7 +355,7 @@
         {
           "type": "script",
           "run": "pwsh -NoProfile -File .specify/extensions/workflow-gates/scripts/docs-check.ps1",
-          "message": "the docs are not reconciled into the spec root"
+          "message": "the docs are not reconciled: each system in 'Systems touched' needs a '## Docs updated' line or a 'Docs unchanged: <system>: <reason>' line, and each doc named must say what the change does"
         },
         {
           "type": "script",
@@ -373,8 +369,14 @@
       },
         {
           "type": "e2eProof",
-          "message": "no end-to-end proof for the head commit: run at least one relevant end-to-end scenario through the repo's e2eProof command"
-        }
+          "message": "no end-to-end proof for the item's current diff: run at least one relevant end-to-end scenario through the repo's e2eProof command"
+        },
+        { "type": "prDraft", "message": "no draft pull request for the item: open it with open-pr.ps1" },
+        { "type": "prLinksItem", "message": "the pull request does not name the item (Closes #<id>)" },
+        { "type": "noOpen", "name": "Spec departures", "message": "'Spec departures' lists a change from the agreed spec that the operator has not approved" },
+        { "id": "INREVIEW-SCREENSHOT", "type": "design", "name": "Screenshot", "message": "the item changes what users see: add a screenshot of the built result" },
+        { "type": "featureCheck", "message": "the Feature check does not mark every feature in the repo's feature list as used in the browser at phone and desktop width" },
+        { "type": "noStash", "message": "a git stash entry naming this item is still held: apply or drop it by its SHA" }
       ]
     },
     "Validating>Closed": {
@@ -389,7 +391,8 @@
         {
           "message": "no retrospective note: run the retro command (a blind analysis of the work against the Definition of Workflow) before the item closes",
           "type": "retroDone"
-        }
+        },
+        { "type": "e2eProofReleased", "message": "the agreed spec deferred the end-to-end proof until after merge, and no proof on the released work is recorded" }
       ]
     },
     "In review>Closed": {
@@ -461,7 +464,8 @@
           "message": "no 'Done by:' line naming the commit or pull request that already did it"
         }
       ]
-    }
+    },
+    "Approved>Closed": { "name": "AlreadyDone", "records": "finished", "checks": [ { "type": "pattern", "pattern": "(?m)^Done by:[ \\t]*\\S", "message": "no 'Done by:' line naming the commit or pull request that already did it" } ] }
   },
   "tags": {
     "expedite": "Expedite",
@@ -513,7 +517,8 @@
     {
       "from": "Proposed",
       "to": "Closed"
-    }
+    },
+    { "from": "Approved", "to": "Closed" }
   ],
   "typeSkips": {},
   "childShifts": {

@@ -1,1 +1,0 @@
-../../../.specify/extensions/common/.specify-dev/agent-commands/claude/speckit-common-cold-read/SKILL.md

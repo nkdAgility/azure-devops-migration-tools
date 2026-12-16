@@ -362,6 +362,6 @@ if (-not $scratch) { Write-Error "no scenario was run: the proof covers nothing"
 if ($failed) { Write-Error "end-to-end proof failed: $($failed -join ', '); each scenario's output is in $work\<scenario>.log"; exit 1 }
 "all covered scenarios passed; results in $work"
 # Recorded against the commit it ran on: the move to In review, pr-ready.ps1 and merge.ps1 need it for the head (nkda-speckit#266).
-& pwsh -NoProfile -File .specify/extensions/engineering-checks/scripts/record-proof.ps1 -Id $Item -Summary "passed: $(@($why.Keys | Where-Object { $_ -notin $notCovered }) -join ', '); results in $work"
+& pwsh -NoProfile -File .specify/extensions/workflow-gates/scripts/record-proof.ps1 -Id $Item -Summary "passed: $(@($why.Keys | Where-Object { $_ -notin $notCovered }) -join ', '); results in $work"
 if ($LASTEXITCODE -ne 0) { Write-Error "the proof passed but could not be recorded"; exit 1 }
 exit 0
