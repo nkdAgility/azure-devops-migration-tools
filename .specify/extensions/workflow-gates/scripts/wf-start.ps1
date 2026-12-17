@@ -5,6 +5,11 @@
 param([Parameter(Mandatory)]$Id, [string]$To, [string]$From, [string]$Root = '.', [string]$Wkr)
 $ErrorActionPreference = 'Stop'
 $Id = "$Id".TrimStart('#')
+# A worktree that holds a finished item's leftovers is another item's old worktree: the run does not start in it.
+Import-Module (Join-Path $PSScriptRoot '..\workflow\Workflow.psm1') -Force
+$lcfg = Get-WorkflowConfig -Root $Root
+$left = @(Get-WorktreeLeftovers $Root $Id $lcfg (Get-BoardAdapter $lcfg $Root))
+if ($left.Count) { Write-Error "this worktree holds another item's leftovers ($($left -join ', ')): it is that item's old worktree. Start #$Id's worker in a fresh worktree."; exit 1 }
 $dir = Join-Path $Root '.specify/items'; New-Item -ItemType Directory -Force $dir | Out-Null
 @{ number = [int]$Id } | ConvertTo-Json | Set-Content (Join-Path $dir 'current.json') -Encoding utf8
 if ($Wkr) {

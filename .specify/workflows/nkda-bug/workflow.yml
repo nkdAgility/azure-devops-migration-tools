@@ -6,8 +6,8 @@ workflow:
   author: "nkdAgility"
   description: >-
     One Bug from Approved to Closed on the full workflow, started from a shell. The engine hosts the run: each move
-    is a policy check, each piece of judgement is one agent call, and the operator decides only at the gates, in his
-    own words ("<verdict> #<issue>") bound to what he was shown.
+    is a policy check, each piece of judgement is one agent call, and the operator decides only at the gates, in their
+    own words ("<verdict> #<issue>") bound to what they were shown.
 
 requires:
   speckit_version: ">=1.4,<2.0"
@@ -86,7 +86,7 @@ steps:
     timeout: 1800
     prompt: "You are one step inside a workflow run, not the worker: do only this step, and never rename the chat or run next.ps1 or wait.ps1. Follow the instructions in .specify/extensions/workflow-gates/commands/define-e2e-scenarios.md exactly. Arguments: #{{ inputs.issue }}"
   # The move to Specified needs the operator's approval of the spec, so the spec is presented and agreed first. It is
-  # presented only once it passes every check his approval and the moves after it need, other than the approval itself.
+  # presented only once it passes every check the approval and the moves after it need, other than the approval itself.
   - id: complete
     type: do-while
     max_iterations: 3

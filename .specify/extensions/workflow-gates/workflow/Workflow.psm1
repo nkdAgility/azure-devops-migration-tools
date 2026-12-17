@@ -1673,6 +1673,41 @@ function Get-ShiftKey($Config, [string]$From, [string]$To) {
     "$From>$To"
 }
 
+# Another item's leftovers in a worktree (#3385, #3505): the item .specify/items/current.json names and each untracked
+# specs/<n>-* folder, when that item is not $Id and is finished or removed on the board. A new worker started in an old
+# item's worktree finds them. Returns "#<n> (<state>)" for each.
+function Get-WorktreeLeftovers([string]$Root = '.', $Id, $Config, $Adapter) {
+    $nums = [Collections.Generic.List[string]]::new()
+    $cur = Join-Path $Root '.specify/items/current.json'
+    if (Test-Path $cur) { try { $n = "$((Get-Content $cur -Raw | ConvertFrom-Json).number)"; if ($n) { $nums.Add($n) } } catch { } }
+    foreach ($d in @(git -C $Root ls-files --others --directory -- specs 2>$null)) { $m = [regex]::Match("$d", '^specs/(\d+)-'); if ($m.Success) { $nums.Add($m.Groups[1].Value) } }
+    $ends = @((Get-CategoryState $Config 'Completed'), (Get-CategoryState $Config 'Removed'))
+    # The same family is not a leftover: a parent's own items share its worktree.
+    $parentOf = { param($x) if ($x -is [System.Collections.IDictionary] -and $x.Contains('parent') -and $x['parent']) { "$($x['parent'])" } else { $null } }
+    $self = "$Id".TrimStart('#')
+    $mine = if ($self -and $self -ne '0') { try { & $Adapter.GetItem $self } catch { $null } } else { $null }
+    $family = @($self, (& $parentOf $mine)) | Where-Object { $_ -and $_ -ne '0' }
+    @(foreach ($n in @($nums | Select-Object -Unique | Where-Object { "$_" -ne $self })) {
+        $it = try { & $Adapter.GetItem $n } catch { $null }
+        if ($it -and $it.state -in $ends -and (& $parentOf $it) -notin $family -and $n -notin $family) { "#$n ($($it.state))" }
+    })
+}
+
+# The work packages an item is built in (#55): total, the highest WP<n> its record names; current, the WP its spec.md
+# heading names; left, whether packages after the current one remain. An item that names none has total 0.
+function Get-ItemPackages([string]$Root = '.', $Id) {
+    $none = @{ total = 0; current = 0; left = $false }
+    $rec = Get-ItemRecordPath $Root $Id
+    if (-not $rec -or -not (Test-Path $rec)) { return $none }
+    $total = [regex]::Matches([IO.File]::ReadAllText($rec), '\bWP(\d+)\b') | ForEach-Object { [int]$_.Groups[1].Value } | Sort-Object -Descending | Select-Object -First 1
+    if (-not $total -or $total -lt 2) { return $none }
+    $spec = Join-Path (Split-Path $rec) 'spec.md'
+    $head = if (Test-Path $spec) { Get-Content $spec | Where-Object { $_ -match '^#\s' } | Select-Object -First 1 } else { '' }
+    $m = [regex]::Match("$head", '\bWP(\d+)\b')
+    $current = if ($m.Success) { [int]$m.Groups[1].Value } else { $total }
+    @{ total = $total; current = $current; left = $current -lt $total }
+}
+
 function Test-Move {
     # Returns @{ ok; shift; failures; skipped } without changing anything.
     param($Config, $Item, [Parameter(Mandatory)][string]$To, $Adapter, [string]$Root = '.', [object[]]$AllItems, [switch]$SkipScripts, [string]$Reason, [switch]$HandBack, [string]$OperatorWords)
@@ -1687,6 +1722,22 @@ function Test-Move {
         if (-not "$OperatorWords".Trim()) { $f.Add("no operator words: give -OperatorWords with his words bringing it back") }
         elseif (-not (Test-OperatorSaid $Root $OperatorWords)) { $f.Add("'$("$OperatorWords".Trim())' is not in anything the operator typed in this checkout's sessions in the last 3 days") }
         return @{ ok = $f.Count -eq 0; shift = @{ name = 'Restored'; checks = @() }; failures = @($f); skipped = @() }
+    }
+    # An item built in work packages (its record names WP1 to WPn) goes back to the build state after each package but
+    # the last merges, to build the next: never on to Validating with packages left (#55).
+    $buildState = Get-BuildState $Config
+    $pk = Get-ItemPackages $Root $Item.id
+    $afterBuild = (Get-StateIndex @($Config.order) $from) -gt (Get-StateIndex @($Config.order) $buildState)
+    if ($To -eq $buildState -and $afterBuild -and $pk.left -and -not $OperatorWords) {
+        return @{ ok = $true; shift = @{ name = 'NextPackage'; checks = @() }; failures = @(); skipped = @() }
+    }
+    # Reopened: an item moved on by mistake goes back to the build state, only on a reason and the operator's own words,
+    # checked against what he typed. Only the manager makes this move (move-state.ps1).
+    if ($To -eq $buildState -and $afterBuild -and (Get-StateDef $Config $from).kind -ne 'end' -and "$OperatorWords".Trim()) {
+        $f = [Collections.Generic.List[string]]::new()
+        if (-not "$Reason".Trim()) { $f.Add('no reason: give -Reason saying why it goes back') }
+        if (-not (Test-OperatorSaid $Root $OperatorWords)) { $f.Add("'$("$OperatorWords".Trim())' is not in anything the operator typed in this checkout's sessions in the last 3 days") }
+        return @{ ok = $f.Count -eq 0; shift = @{ name = 'Reopened'; checks = @() }; failures = @($f); skipped = @() }
     }
     # A hand-back (handback.ps1) returns an item that has not started building to the entry state. handback.ps1 has
     # already checked that no work is outstanding, so the move has no policy of its own.
@@ -1744,6 +1795,9 @@ function Test-Move {
             $r = Test-Check -Check $c -Item $Item -EvidenceItem $evItem -Evidence $evidence -Adapter $Adapter -Root $Root -SkipScripts:$SkipScripts -Config $Config
             if ($r -and $r.ContainsKey('skipped')) { $skipped.Add($r.message) }
             elseif ($r) { $failures.Add($r.message) }
+        }
+        if ($shift.name -eq 'Merged' -and $pk.left) {
+            $failures.Add("#$($Item.id) is built in $($pk.total) work packages and WP$($pk.current) is the one merged: it goes back to $buildState for WP$($pk.current + 1) (move-state.ps1 -Id $($Item.id) -To `"$buildState`" -Reason `"WP$($pk.current) merged; building WP$($pk.current + 1)`")")
         }
         # outcomeSeen: the repo also keeps an item at Outcome Done until the operator has seen each outcome working.
         if ($Config.ContainsKey('outcomeSeen') -and $Config.outcomeSeen -and $shift.name -eq 'OutcomeDone' -and "$evidence" -notmatch '(?m)^Seen:\s*\S') {
@@ -1900,7 +1954,7 @@ function Move-WorkItem {
     $record = [ordered]@{ from = $item.state; to = $To; shift = $t.shift.name; at = (Get-Date).ToUniversalTime().ToString('o'); reason = $Reason }
     if ($fromCat -eq 'Proposed' -and $toCat -eq 'In Progress') { $record.records = 'started' }
     if ($toCat -in 'Completed', 'Removed') { $record.records = 'finished' }
-    if ($t.shift.name -eq 'Restored') { $record.operatorWords = $OperatorWords.Trim() }
+    if ($t.shift.name -in 'Restored', 'Reopened') { $record.operatorWords = $OperatorWords.Trim() }
     $json = $record | ConvertTo-Json -Compress
     $text = "Moved from **$($item.state)** to **$To** ($($t.shift.name)): $Reason`n`n<!-- $script:MoveMarker $json -->"
     & $Adapter.SetState $item $To
@@ -2296,6 +2350,6 @@ function Test-IsFixedApprovalPhrase([string]$Words) {
     $w -match '^(?:(?:yes|ok|okay|sure)\s)?(?:yes|y|ok|okay|sure|lgtm|go|go ahead|proceed|continue|confirm(?:ed)?|approve[ds]?|accept(?:ed)?|agree[ds]?)(?:\s(?:it|this|that|all|now|the\s)?\s?(?:revised\s)?(?:spec|plan|package|work package|wp|changes?)?(?:\s?as written|\sas is|\sand build)?)?$'
 }
 
-Export-ModuleMember -Function Set-StoredItemConfig, Get-StoredItemConfigHash, Get-ItemConfig, Get-RunGate, Test-GateApproved, Test-AtGate, Update-RunOldPaths, Get-GateTextProblem, Get-ApprovalWordingProblems, Get-WipCount,Get-E2EProofProblem, Test-RepoRuleFile, Add-StoredChange, Get-StoredChange, Test-ApprovedChangeBlob, Add-StoredTargetedRun, Test-NoCodeChange, Test-CodeFile, Get-CodeOnly, Get-StoredCodeVerdict, Set-StoredCodeVerdict, Get-StoredProof, Set-StoredRepro, Get-StoredRepro, Set-StoredProof, Get-RecordTermsHash, Test-GateVerdict, Get-StoredGate, Set-StoredGate, Test-OperatorActed, Get-OperatorQuestions, Test-QuestionsNeedReview, Set-StoredWait, Clear-StoredWait, Get-StoredWait, Get-WaitGone, Get-ItemWait, Format-Wait, Get-NextStep, Get-ItemWorktrees, Get-StaffingRows, Get-StaffingActions, Test-OperatorSaid, Get-ItemOutstandingWork, Get-BuildState, Test-BeforeBuilding, Test-IsFixedApprovalPhrase, Get-WorkerPrefix, Get-RouteMismatch, Get-OtherItemPrs, Get-TitleWords, Get-DuplicateCandidates, Test-IsSyncedPath, Get-SyncedChangeRefusal, New-ManagerDir, Set-StoredApproval, Get-StoredConfidence, Set-StoredConfidence, Get-BuildCommands, Get-EvidenceItem, Get-TopicBranch, Get-SupportedState, Get-AdoptionPlan, Format-AdoptionPlan, Invoke-AdoptionApply, Test-IsParent, Get-ItemOrder, Get-WorkflowConfig, Get-WorkflowConfigProblem, Get-OperatorOnlyMatch, Get-StateIndex, Get-PullOrder, Test-IsExpedited, Get-AssumptionProblem, Get-SharedDriftAt, Get-SliceLayers, Get-SliceProblem, Get-CategoryState, Get-EntryState, Test-StateFlag, Test-IsFinished, Get-StateDef, New-FileBoardAdapter, New-GitHubBoardAdapter, Get-BoardAdapter,
+Export-ModuleMember -Function Set-StoredItemConfig, Get-StoredItemConfigHash, Get-ItemConfig, Get-RunGate, Test-GateApproved, Test-AtGate, Get-WorktreeLeftovers, Get-ItemPackages, Update-RunOldPaths, Get-GateTextProblem, Get-ApprovalWordingProblems, Get-WipCount,Get-E2EProofProblem, Test-RepoRuleFile, Add-StoredChange, Get-StoredChange, Test-ApprovedChangeBlob, Add-StoredTargetedRun, Test-NoCodeChange, Test-CodeFile, Get-CodeOnly, Get-StoredCodeVerdict, Set-StoredCodeVerdict, Get-StoredProof, Set-StoredRepro, Get-StoredRepro, Set-StoredProof, Get-RecordTermsHash, Test-GateVerdict, Get-StoredGate, Set-StoredGate, Test-OperatorActed, Get-OperatorQuestions, Test-QuestionsNeedReview, Set-StoredWait, Clear-StoredWait, Get-StoredWait, Get-WaitGone, Get-ItemWait, Format-Wait, Get-NextStep, Get-ItemWorktrees, Get-StaffingRows, Get-StaffingActions, Test-OperatorSaid, Get-ItemOutstandingWork, Get-BuildState, Test-BeforeBuilding, Test-IsFixedApprovalPhrase, Get-WorkerPrefix, Get-RouteMismatch, Get-OtherItemPrs, Get-TitleWords, Get-DuplicateCandidates, Test-IsSyncedPath, Get-SyncedChangeRefusal, New-ManagerDir, Set-StoredApproval, Get-StoredConfidence, Set-StoredConfidence, Get-BuildCommands, Get-EvidenceItem, Get-TopicBranch, Get-SupportedState, Get-AdoptionPlan, Format-AdoptionPlan, Invoke-AdoptionApply, Test-IsParent, Get-ItemOrder, Get-WorkflowConfig, Get-WorkflowConfigProblem, Get-OperatorOnlyMatch, Get-StateIndex, Get-PullOrder, Test-IsExpedited, Get-AssumptionProblem, Get-SharedDriftAt, Get-SliceLayers, Get-SliceProblem, Get-CategoryState, Get-EntryState, Test-StateFlag, Test-IsFinished, Get-StateDef, New-FileBoardAdapter, New-GitHubBoardAdapter, Get-BoardAdapter,
     Get-ItemEvidence, Get-Section, Get-ItemMoves, Get-StateSince, Test-Check, Test-Move, Move-WorkItem, Invoke-WorkflowManager, Format-AttentionList, Get-OpenQuestions, Sync-ItemWatch,
     Get-SpecAgreed, Get-SpecApprovalProblem, Get-SpecApproval, Get-StoredSpec, Set-StoredSpecPresented, Set-StoredSpecApproval, Add-StoredSpecFix, Get-CurrentItemId, Get-StoredApproval,Resolve-SpecPath, Get-SharedSource, Get-RetroNote, Get-TextHash, Test-TextHash, Get-ItemFolder, Get-ItemRecordPath, New-ItemFolder, Get-ItemDocsMode, Get-ArtifactName, Get-ItemArtifacts, Get-ItemArtifactText, Get-ItemArtifactVersions, Get-ItemDocFiles, Publish-ItemDocs, Get-ItemDocsDrift, Restore-ItemDocs, Get-ItemDocsRepoArgs, Get-LastActivity, Get-StoredWkr, Get-ItemRoot, Get-StoredWorktree, Set-StoredWorktree, Get-FrontMatter, Get-SkillText, Get-SkillCopies, Resolve-SkillsFolder, Get-SharedDrift
