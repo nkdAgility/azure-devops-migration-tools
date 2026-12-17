@@ -150,11 +150,16 @@ edits:
       run: "pwsh -NoProfile -File .specify/extensions/workflow-gates/scripts/docs-check.ps1"
   - insert_after: implement
     step:
+      id: nkda-blind-review-brief
+      type: shell
+      run: "pwsh -NoProfile -File .specify/extensions/workflow-gates/scripts/review-done.ps1 -Brief"
+  - insert_after: implement
+    step:
       id: nkda-blind-review
       type: prompt
       integration: "{{ inputs.integration }}"
       timeout: 1800
-      prompt: "You are one step inside a workflow run, not the worker: do only this step, and never rename the chat or run next.ps1 or wait.ps1. Follow the instructions in .specify/extensions/agent-evidence/commands/blind-review.md exactly. Arguments: "
+      prompt: "You are one step inside a workflow run, not the worker: do only this step, and never rename the chat or run next.ps1 or wait.ps1. Follow the instructions in .specify/extensions/agent-evidence/commands/blind-review.md exactly. Arguments: inputs=.specify/reviews/review-inputs.md"
   - insert_after: implement
     step:
       id: nkda-blind-review-clean
