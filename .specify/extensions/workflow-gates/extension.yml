@@ -26,6 +26,21 @@ requires:
 
 provides:
   commands:
+    - name: speckit.workflow-gates.designer
+      file: commands/designer.md
+      description: "The UX designer: manages and reconciles the design and gets the operator's approval of it"
+    - name: speckit.workflow-gates.design-propose
+      file: commands/design-propose.md
+      description: "Design: Impact and Drawing for one design request"
+    - name: speckit.workflow-gates.design-check
+      file: commands/design-check.md
+      description: "Design: an independent check of the whole canvas"
+    - name: speckit.workflow-gates.design-approve
+      file: commands/design-approve.md
+      description: "Design: Integrating and Handed off, after the operator's approval"
+    - name: speckit.workflow-gates.design-page
+      file: commands/design-page.md
+      description: "Design: a change to the page list"
     - name: speckit.workflow-gates.challenge
       file: commands/challenge.md
       description: "Attack the idea itself: wrong assumptions, missing failure modes, unstated risks"

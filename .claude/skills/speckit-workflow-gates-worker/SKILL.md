@@ -94,6 +94,8 @@ You record only the operator's approval of your own item, given in your session,
 
 If the work needs a permanent name the agreed spec does not list, stop. Tag it with `set-blocked.ps1 -Why more-information-needed`, ask the operator to approve the name (`ask-approver`), and add it to `## Permanent names` once approved. Never create it first.
 
+A worker who finds a design conflict, in a repo with a UX designer (`designer` is not false in workflow.json), sends it to the UX designer as a design request (`design.ps1 -Request -Item <id> -What "<the conflict>"`) and goes on with other work. In a repo without one, it asks the operator.
+
 ## Never ask about a required step
 
 Never ask the operator whether to take a step the workflow already requires (a gate, a check, `pr-ready`, the retro): take it. Ask the operator only what `ask-approver` allows: a decision only he can make.

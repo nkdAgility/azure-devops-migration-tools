@@ -2,11 +2,11 @@ schema_version: "1.0"
 workflow:
   id: "adopt-workflow-gates"
   name: "Adopt a repo"
-  version: "0.1.0"
+  version: "0.1.1"
   author: "nkdAgility"
   description: "Moves a repo onto the workflow: board set-up, docs conversion, reconcile of work in flight, carry-over and a final check. Stops for the operator's approval of the docs plan and of the reconcile."
 requires:
-  speckit_version: ">=1.4,<2.0"
+  speckit_version: ">=1.5,<1.6"
 inputs:
   repo:
     type: string

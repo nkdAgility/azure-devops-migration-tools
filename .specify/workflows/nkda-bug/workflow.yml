@@ -2,7 +2,7 @@ schema_version: "1.0"
 workflow:
   id: "nkda-bug"
   name: "nkda Bug: Approved to Closed, engine-hosted"
-  version: "0.2.0"
+  version: "0.2.1"
   author: "nkdAgility"
   description: >-
     One Bug from Approved to Closed on the full workflow, started from a shell. The engine hosts the run: each move
@@ -10,7 +10,7 @@ workflow:
     own words ("<verdict> #<issue>") bound to what they were shown.
 
 requires:
-  speckit_version: ">=1.4,<2.0"
+  speckit_version: ">=1.5,<1.6"
 
 inputs:
   issue:

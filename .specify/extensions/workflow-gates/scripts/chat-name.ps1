@@ -52,6 +52,8 @@ try {
     }
     # A manager's session is never treated as a worker's, even in a worker's worktree (#194).
     if ($title -and $title -match '^\s*MANAGER\b') { $isManager = $true } else { $isManager = $false }
+    # The UX designer's chat (DESIGNER, in the main checkout) is neither a worker's nor the manager's: nothing to check.
+    if ($title -and $title -match '^\s*DESIGNER\b') { exit 0 }
     $cur = Join-Path $root '.specify/items/current.json'
     if (-not (Test-Path $cur) -or $isManager) {
         # The manager's check runs only in the main checkout (not a worktree) of a repo with a workflow.
