@@ -78,6 +78,7 @@ if ($ListAllowed) { $allowed; exit 0 }
 # the operator's approval with his words, so resuming here and `specify workflow resume` pass or are refused alike.
 if ($Resume) {
     Import-Module (Join-Path $PSScriptRoot '..\workflow\Workflow.psm1') -Force
+    foreach ($f in Update-RunOldPaths '.' $Resume) { [Console]::Error.WriteLine("wf-run: repointed old extension paths in $f") }
     $gate = Get-RunGate '.' $Resume
     if ($gate) {
         $gid = if (Test-Path .specify/items/current.json) { (Get-Content .specify/items/current.json -Raw | ConvertFrom-Json).number } else { $null }
