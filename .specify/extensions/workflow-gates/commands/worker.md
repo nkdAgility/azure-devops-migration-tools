@@ -27,7 +27,7 @@ Treat your brief as a claim, never as the truth. Set aside any solution it names
 
 `next.ps1` runs at the start of every turn, by hook. It prints the one next step for your item's state and its recorded wait. Do that step.
 
-Run the item's workflows yourself with `pwsh .specify/extensions/workflow-gates/scripts/wf-run.ps1 <workflow> --input ...` (or `-Resume <run id>`), never `specify workflow run` directly: only wf-run.ps1 gives the run's steps the tools they are allowed. It runs Spec Kit v1.5.0 with empty input piped in, so a gate pauses instead of aborting. Put the item reference first in the request (`#<id> ...`):
+Run the item's workflows yourself with `pwsh .specify/extensions/workflow-gates/scripts/wf-run.ps1 <workflow> --input ...` (or `-Resume <run id>`), never `specify workflow run` directly: only wf-run.ps1 gives the run's steps the tools they are allowed. It runs Spec Kit v1.5.1 with empty input piped in, so a gate pauses instead of aborting. Put the item reference first in the request (`#<id> ...`):
 
 Never install Spec Kit, or run `specify extension update`, `add` or `remove`: the operator or nkda-speckit's sync installs them.
 

@@ -1,4 +1,4 @@
-# Runs one Spec Kit workflow with Spec Kit v1.5.0, with empty input piped in so a gate pauses instead of aborting.
+# Runs one Spec Kit workflow with Spec Kit v1.5.1, with empty input piped in so a gate pauses instead of aborting.
 # Each agent step runs non-interactively, so it can do only what is allowed here up front (approved by the operator):
 # Spec Kit's own scripts, the read-only scripts the steps call, edits under specs/ and .specify/, and read-only gh and
 # git. Scripts that move an item, record a verdict, open a pull request or merge are left out: only the workflow's shell
@@ -94,7 +94,7 @@ $scriptRule = 'Run every .ps1 script as pwsh -NoProfile -File <script> <argument
 $env:SPECKIT_INTEGRATION_CLAUDE_EXTRA_ARGS = '--allowedTools ' + (($allowed | ForEach-Object { '"' + $_ + '"' }) -join ' ') + " --append-system-prompt '$scriptRule'"
 # Marks every agent the run starts as a workflow step, so chat-only hooks leave it alone.
 $env:NKDA_STEP = '1'
-$spec = 'git+https://github.com/github/spec-kit.git@v1.5.0'
+$spec = 'git+https://github.com/github/spec-kit.git@v1.5.1'
 $sub = [string[]]@(if ($Resume) { 'resume'; $Resume } else { 'run' })
 $all = [string[]]@($sub + @($Rest | Where-Object { $_ }))
 '' | uvx --from $spec specify workflow $all
