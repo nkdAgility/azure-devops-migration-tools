@@ -1,7 +1,7 @@
 {
   "buildCommands": ["\\bInvoke-MigrationE2E\\.ps1\\b", "\\bproof\\.ps1\\b"],
   "autoApprove": { "Bug": { "minConfidence": 90 } },
-  "sharedCommit": "02721689f7dec5c4ece48e7c43fa42053efd01fa",
+  "sharedCommit": "a714103df52f94d8ae488f9b858eb12d569e3aac",
   "itemDocs": "artifacts",
   "mergeMinConfidence": 90,
   "e2eProof": "pwsh -NoProfile -File .specify/memory/proof.ps1",

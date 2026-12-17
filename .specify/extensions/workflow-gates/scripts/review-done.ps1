@@ -32,7 +32,7 @@ if ($Brief) {
     $lines = @((Get-ReviewInputs).Values | ForEach-Object { $_.line })
     $out = Join-Path $Root '.specify/reviews/review-inputs.md'
     New-Item -ItemType Directory -Force (Split-Path $out) | Out-Null
-    Set-Content $out (@("Inputs for the blind review of #$id. Read each one, and end the review with a Read: section that lists them:", '') + $lines)
+    Set-Content $out (@("Inputs for the blind review of #$id. Read each one. End the review with a Read: section that lists them, then the line Open findings: N, the number of findings still open.", '') + $lines)
     $lines
     exit 0
 }
@@ -40,6 +40,13 @@ if (-not (Test-Path $review)) { Write-Error "no blind review: .specify/reviews/b
 $hash = (Get-FileHash $review -Algorithm SHA256).Hash
 $kept = & (Get-Module Workflow) { param($i) $s = Read-BoardState; (Get-ItemRecord $s $i)['blindReview'] } $id
 if ($Record) {
+    # The review ends with its count, 'Open findings: N'. A review without one is not recorded; one recorded without it
+    # (before this check) counts as no review, so the review step runs again for the same commit.
+    if (-not (@(Get-Content $review) | Where-Object { $_ -match '^\s*\**Open findings:?\**:?\s*\d+\s*\.?\s*$' })) {
+        if ($kept -and "$($kept['hash'])" -eq $hash) { & (Get-Module Workflow) { param($i) $s = Read-BoardState; (Get-ItemRecord $s $i).Remove('blindReview'); Write-BoardState $s } $id }
+        Write-Error "the blind review has no 'Open findings: N' line, so it is not a review: run the blind review step again."
+        exit 1
+    }
     # The review ends with a 'Read:' section naming each input it read (#284): the issue, the repo's rules and the diff
     # always, and the spec, plan and contracts where the item has them. A review that misses one is not recorded.
     $rt = (Get-Content $review -Raw) -replace "`r`n", "`n"

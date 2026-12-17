@@ -2,11 +2,11 @@ schema_version: "1.0"
 workflow:
   id: "refine-item"
   name: "Refine an item"
-  version: "0.1.0"
+  version: "0.1.1"
   author: "nkdAgility"
   description: "Refining: reads the source of truth, sets scope, reproduces a bug, then moves the item to Refined through its policy"
 requires:
-  speckit_version: ">=1.4,<2.0"
+  speckit_version: ">=1.5,<1.6"
 inputs:
   item:
     type: string

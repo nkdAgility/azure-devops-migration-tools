@@ -1796,6 +1796,15 @@ function Test-Move {
             if ($r -and $r.ContainsKey('skipped')) { $skipped.Add($r.message) }
             elseif ($r) { $failures.Add($r.message) }
         }
+        # A screen the item touches has its board through Integrating before the item is Ready (the design workflow):
+        # every design request for the item has reached Handed off.
+        if ($shift.name -eq 'Ready') {
+            $bs = Read-BoardState
+            if ($bs.ContainsKey('designs')) {
+                $open = @($bs['designs'].Keys | Where-Object { "$($bs['designs'][$_]['item'])" -eq "$($Item.id)" -and "$($bs['designs'][$_]['state'])" -ne 'Handed off' })
+                foreach ($k in $open) { $failures.Add("design $k for this item is in $($bs['designs'][$k]['state']): a screen it touches has no board through Integrating yet (design.ps1 lists it)") }
+            }
+        }
         if ($shift.name -eq 'Merged' -and $pk.left) {
             $failures.Add("#$($Item.id) is built in $($pk.total) work packages and WP$($pk.current) is the one merged: it goes back to $buildState for WP$($pk.current + 1) (move-state.ps1 -Id $($Item.id) -To `"$buildState`" -Reason `"WP$($pk.current) merged; building WP$($pk.current + 1)`")")
         }

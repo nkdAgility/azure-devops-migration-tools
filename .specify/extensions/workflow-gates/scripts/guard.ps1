@@ -82,6 +82,16 @@ function Get-DirectToMainRefusal([string]$dir, [string[]]$pa) {
             }
             $sawWorkflow = $true; continue
         }
+        # A 'design:' commit (the UX designer's) goes to main directly when it touches only the design folder and the
+        # documents Integrating reconciles: specs and READMEs.
+        if ($subject0 -match '^design(\([^)]*\))?:') {
+            $canvasP = try { $wd = Get-Content $cfgPath -Raw | ConvertFrom-Json; if ($wd.PSObject.Properties['designer'] -and $wd.designer -eq $false) { '' } elseif ($wd.PSObject.Properties['designCanvas'] -and "$($wd.designCanvas)".Trim()) { "$($wd.designCanvas)".Trim().Trim('/').Replace('\', '/') } else { 'docs/design-canvas' } } catch { '' }
+            if (-not $canvasP) { return "commit $($c.Substring(0,8)) is a design change, but this repo has no UX designer (designer is false in workflow.json)." }
+            foreach ($f in @(git -C $dir diff-tree --no-commit-id --name-only -r --root $c)) {
+                if (-not ($f.StartsWith("$canvasP/") -or $f -like 'specs/*' -or $f -match '(^|/)README\.md$')) { return "commit $($c.Substring(0,8)) is a design change but touches $f, outside the design folder, specs and READMEs." }
+            }
+            $sawWorkflow = $true; continue
+        }
         if ($noKinds) { return 'pushing to main is blocked. Merge through a PR and the merge queue (only an approved workflow: change goes to main directly).' }
         # The files nkda-speckit syncs are control paths: a commit changing them goes to main only as the sync itself,
         # whatever its kind (a worker once committed a one-line edit to them as 'chore' and nothing stopped it).
@@ -315,6 +325,23 @@ $inMain = $gd3 -and $cd3 -and ([IO.Path]::GetFullPath($(if ([IO.Path]::IsPathRoo
 $top3 = "$(git -C $base3 rev-parse --show-toplevel 2>$null)".Trim()
 $hit = @($hand | Where-Object { $n = "$_" -replace '\\', '/'; $n -match $controlFiles -and "$_" -notmatch '[\\/]\.vscode[\\/]' -and -not ($inMain -and $n -match '(^|/)\.specify/memory/workflow\.json$' -and $(if ([IO.Path]::IsPathRooted($n)) { $top3 -and [IO.Path]::GetFullPath($n).StartsWith([IO.Path]::GetFullPath($top3), [StringComparison]::OrdinalIgnoreCase) } else { $true })) }) | Select-Object -First 1
 if ($hit) { [Console]::Error.WriteLine("guard: $hit is a control file, written only by its own script (move-state.ps1, record-approval.ps1, the nkda-speckit sync). Give the operator the change to make."); exit 2 }
+# The design folder (designCanvas in workflow.json) is changed only by the UX designer: the chat named DESIGNER, in the
+# main checkout. Any other agent sends the designer a design request instead.
+$titleD = $null
+if ($call.transcript_path -and (Test-Path "$($call.transcript_path)")) { $tl = Select-String -Path "$($call.transcript_path)" -Pattern '"type":"custom-title"' | Select-Object -Last 1; if ($tl) { $titleD = "$(($tl.Line | ConvertFrom-Json).customTitle)" } }
+$isDesigner = $inMain -and "$titleD" -match '^\s*DESIGNER\b'
+if ($top3 -and $hand.Count -and -not $isDesigner) {
+    $wjD = Join-Path $top3 '.specify/memory/workflow.json'
+    # The UX designer is on unless workflow.json says "designer": false; its folder is designCanvas, docs/design-canvas by default.
+    $canvas = if (Test-Path $wjD) { try { $wd = Get-Content $wjD -Raw | ConvertFrom-Json; if ($wd.PSObject.Properties['designer'] -and $wd.designer -eq $false) { '' } elseif ($wd.PSObject.Properties['designCanvas'] -and "$($wd.designCanvas)".Trim()) { "$($wd.designCanvas)".Trim().Trim('/').Replace('\', '/') } else { 'docs/design-canvas' } } catch { '' } } else { '' }
+    if ($canvas) {
+        $dHit = @($hand | Where-Object { $_ } | Where-Object {
+            $full = if ([IO.Path]::IsPathRooted("$_")) { [IO.Path]::GetFullPath("$_") } else { [IO.Path]::GetFullPath((Join-Path $base3 "$_")) }
+            $full.Replace('\', '/').StartsWith(([IO.Path]::GetFullPath((Join-Path $top3 $canvas))).Replace('\', '/') + '/', [StringComparison]::OrdinalIgnoreCase)
+        }) | Select-Object -First 1
+        if ($dHit) { [Console]::Error.WriteLine("guard: $dHit is in the design folder ($canvas), which only the UX designer changes: the chat named DESIGNER - <repo> in the main checkout (/speckit-workflow-gates-designer names it). Otherwise send it a design request: design.ps1 -Request -Item <id> -What `"<what is needed>`"."); exit 2 }
+    }
+}
 
 # Draft until ready: a pull request is marked ready only through pr-ready.ps1, is always opened as a draft,
 # and is marked draft before any edit on its branch. This runs before the scope check below, so an edit that is

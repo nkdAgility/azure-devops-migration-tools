@@ -2,7 +2,7 @@ schema_version: "1.0"
 workflow:
   id: "nkda-bug-rework"
   name: "nkda Bug: back to Building after a rejected result"
-  version: "0.1.0"
+  version: "0.1.1"
   author: "nkdAgility"
   description: >-
     Starts a new run for a Bug whose nkda-bug run ended after Building began: a failed done check, open blind-review
@@ -10,7 +10,7 @@ workflow:
     back, and runs Building to Closed exactly as nkda-bug does (#240).
 
 requires:
-  speckit_version: ">=1.4,<2.0"
+  speckit_version: ">=1.5,<1.6"
 
 inputs:
   issue:
