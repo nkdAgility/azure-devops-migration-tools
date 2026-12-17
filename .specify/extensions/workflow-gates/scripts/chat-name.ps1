@@ -66,6 +66,16 @@ try {
     }
     $id = "$((Get-Content $cur -Raw | ConvertFrom-Json).number)"
     if (-not $id) { exit 0 }
+    # current.json written by an earlier session, for an item now finished: this is that item's old worktree, and the
+    # chat is not renamed after it (#3505 was told to rename to #3509's). The worker is told to move instead.
+    $wfOwn = Join-Path $root '.specify/items/worker.json'
+    $ownSession = (Test-Path $wfOwn) -and "$(try { (Get-Content $wfOwn -Raw | ConvertFrom-Json).session } catch { '' })" -eq "$($call.session_id)"
+    if (-not $ownSession) {
+        Import-Module (Join-Path $PSScriptRoot '..\workflow\Workflow.psm1') -Force
+        $lc = Get-WorkflowConfig -Root $root
+        $left = @(Get-WorktreeLeftovers $root 0 $lc (Get-BoardAdapter $lc $root))
+        if ($left.Count) { Send-Nudge $root "$($call.session_id)" "this worktree holds another item's leftovers ($($left -join ', ')): it is that item's old worktree. Do no work here; ask the manager to start you in a fresh worktree" }
+    }
     # The worker's number is the item it was created for (its parent, when it holds several items), fixed for its life
     # (the operator, 2026-12-02). It is kept in .specify/items/worker.json; a worker that has none yet keeps the number its
     # chat already carries, else takes its current item's.
