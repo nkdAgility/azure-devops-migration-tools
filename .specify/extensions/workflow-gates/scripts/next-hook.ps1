@@ -9,13 +9,17 @@ $payload = try { [Console]::In.ReadToEnd() } catch { '' }
 $call = try { $payload | ConvertFrom-Json } catch { $null }
 $root = if ($call -and $call.cwd) { "$($call.cwd)" } else { '.' }
 if (-not (Test-Path (Join-Path $root '.specify/items/current.json'))) { exit 0 }
-# next.ps1 runs in a child given 20 s, so a slow board call cannot hold the turn past the hook's timeout.
+# next.ps1 runs in a child, given what is left of 18 s counted from this process's start (PowerShell's own start-up
+# counts), so a slow machine or board call never holds the turn past the hook's 30 s: Spec Kit's runner drops the
+# operator's prompt on a timeout (GameKnights WKR-101).
+$left = [int](18000 - ((Get-Date) - (Get-Process -Id $PID).StartTime).TotalMilliseconds)
+if ($left -lt 2000) { 'next.ps1 (turn start): not run, this machine is slow right now; run it yourself before anything else.'; exit 0 }
 $psi = [Diagnostics.ProcessStartInfo]::new((Get-Process -Id $PID).Path)
 foreach ($a in '-NoProfile', '-File', (Join-Path $PSScriptRoot 'next.ps1'), '-Root', $root) { $psi.ArgumentList.Add($a) }
 $psi.RedirectStandardOutput = $true; $psi.RedirectStandardError = $true; $psi.UseShellExecute = $false
 $p = [Diagnostics.Process]::Start($psi)
 $outTask = $p.StandardOutput.ReadToEndAsync(); $errTask = $p.StandardError.ReadToEndAsync()
-if (-not $p.WaitForExit(20000)) { try { $p.Kill($true) } catch { }; 'next.ps1 (turn start): no answer within 20 s; run it yourself before anything else.'; exit 0 }
+if (-not $p.WaitForExit($left)) { try { $p.Kill($true) } catch { }; 'next.ps1 (turn start): no answer in time; run it yourself before anything else.'; exit 0 }
 $p.WaitForExit()
 $out = "$($outTask.Result)".Trim(); $err = "$($errTask.Result)".Trim()
 if ($p.ExitCode -eq 0 -and $out) { "next.ps1 (turn start): $out" }
