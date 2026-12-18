@@ -26,6 +26,8 @@ approval of the exact text):
 Then open a chat in the main checkout and run `/speckit-workflow-gates-designer`. Its first step names the chat
 `DESIGNER - <repo>`; the guard lets only a chat of that name, in the main checkout, change the design folder.
 
+For a command-line tool, the designer owns the commands, options, output and messages, with each command as a page.
+
 Anyone asks for a design with:
 
 ```powershell
@@ -66,6 +68,8 @@ Or install everything at once with the [governed-delivery bundle](../../bundles/
 ## Configure
 
 `"designer": false` turns the UX designer off.
+
+`"itemTypes": { "Feature": "Product Backlog Item" }` maps the repo's own issue types to the workflow's three: Bug, Product Backlog Item and Feedback.
 
 - `.specify/memory/workflow.json` replaces the default workflow (`workflow/workflow.default.json`) as a whole: states, WIP limits, exit policies, proof commands, `operatorOnly` commands.
 - `.specify/memory/done-checks.json` names your build and test commands.
