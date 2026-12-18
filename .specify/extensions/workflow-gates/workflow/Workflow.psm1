@@ -760,6 +760,53 @@ function Get-RecordTermsHash([string]$Text) {
     $sha = [Security.Cryptography.SHA256]::Create()
     try { -join ($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($joined)) | ForEach-Object { $_.ToString('x2') }) } finally { $sha.Dispose() }
 }
+# An approval line written into a spec or item record (Hub #563): approvals and answers are kept in board state, never
+# in the record. Catches "answered by <who>, <date>" and "(<Name>, <date>: ...". $null when there is none.
+function Get-ApprovalLineProblem([string]$Text) {
+    $t = "$Text" -replace "`r`n", "`n"
+    $m = [regex]::Match($t, '(?im)^.*\b(answered|approved|agreed|accepted|decided)\s+by\s+(the\s+)?\w+\b[^\n]*\d{4}-\d{2}-\d{2}.*$')
+    if (-not $m.Success) { $m = [regex]::Match($t, '(?m)^.*[(;]\s*[A-Z][\w-]+,\s*\d{4}-\d{2}-\d{2}\s*:.*$') }
+    if ($m.Success) { return "it holds an approval line ('$($m.Value.Trim())'): approvals and answers are kept in board state, never in the record. Write only the decision itself" }
+    $null
+}
+# Whether the change from $Old to $New only removes approval wording (an item specified before #397 or Hub #563 carries
+# it): every line removed says who approved or answered, and every line changed is the old line with such words taken
+# out. Such a fix changes nothing that is built, whatever its size.
+function Test-OnlyApprovalWordingRemoved([string]$Old, [string]$New) {
+    $said = '(?i)\b(approv\w*|agreed|accept\w*|answered|decided|signed off)\b|\(\s*[A-Z][\w-]+,\s*\d{4}-\d{2}-\d{2}'
+    $d = @(Compare-Object @(("$Old" -replace "`r`n", "`n") -split "`n") @(("$New" -replace "`r`n", "`n") -split "`n"))
+    $gone = [Collections.Generic.List[string]]::new(); @($d | Where-Object SideIndicator -eq '<=' | ForEach-Object { $gone.Add("$($_.InputObject)") })
+    $added = @($d | Where-Object SideIndicator -eq '=>' | ForEach-Object { "$($_.InputObject)" } | Where-Object { $_.Trim() })
+    if (-not $gone.Count) { return $false }
+    foreach ($a in $added) {
+        $tok = @($a -split '\s+' | Where-Object { $_ })
+        $hit = $null
+        foreach ($g in $gone) {
+            $gt = @($g -split '\s+' | Where-Object { $_ }); $i = 0; $dropped = @()
+            foreach ($w in $gt) { if ($i -lt $tok.Count -and $w -eq $tok[$i]) { $i++ } else { $dropped += $w } }
+            if ($i -eq $tok.Count -and $dropped.Count -and (($dropped -join ' ') -match $said)) { $hit = $g; break }
+        }
+        if (-not $hit) { return $false }
+        [void]$gone.Remove($hit)
+    }
+    -not @($gone | Where-Object { $_.Trim() -and $_ -notmatch $said }).Count
+}
+# Which parts of a spec that decide what is built differ between two versions: its paths (front matter), its Permanent
+# names section or line, its Vertical slice section and any "Slice ..." line. $null when none differs.
+function Get-BuildTermsChange([string]$Old, [string]$New) {
+    $parts = {
+        param([string]$t)
+        $t = "$t" -replace "`r`n", "`n"
+        $fm = [regex]::Match($t, '\A---\n(?<f>[\s\S]*?)\n---')
+        $paths = if ($fm.Success) { [regex]::Match($fm.Groups['f'].Value, '(?m)^paths:.*(\n[ \t]+.*)*').Value.Trim() } else { '' }
+        $names = "$(Get-Section $t 'Permanent names')".Trim() + '|' + [regex]::Match($t, '(?m)^Permanent names:.*$').Value.Trim()
+        $slice = "$(Get-Section $t 'Vertical slice')".Trim() + '|' + (@([regex]::Matches($t, '(?m)^Slice\b.*$') | ForEach-Object { $_.Value.Trim() }) -join "`n")
+        @{ paths = $paths; 'permanent names' = $names; 'vertical slice' = $slice }
+    }
+    $a = & $parts $Old; $b = & $parts $New
+    $diff = @('paths', 'permanent names', 'vertical slice' | Where-Object { $a[$_] -ne $b[$_] })
+    if ($diff.Count) { $diff -join ', ' } else { $null }
+}
 function Add-StoredSpecFix([string]$Root = '.', $Id, [string]$Path, [string]$From, [string]$To, [string]$Reason) {
     Update-StoredSpec $Root $Id {
         param($r)
@@ -1244,10 +1291,12 @@ function Set-StoredWorktree($Id, [string]$Path) { $s = Read-BoardState; $r = Get
 # ---------------------------------------------------------------- waits
 # An agent never waits silently: every wait is one record in board state (wait.ps1), read by staffing, the stop
 # hooks and the manager. A wait is cleared by the worker when it resumes, or here once its condition is gone.
-$script:WaitKinds = 'operator', 'ci', 'merge-queue', 'manager', 'slot', 'self', 'review'
-function Set-StoredWait($Id, [string]$On, [string]$What, [string]$State) {
+$script:WaitKinds = 'operator', 'ci', 'merge-queue', 'manager', 'slot', 'self', 'review', 'date'
+function Set-StoredWait($Id, [string]$On, [string]$What, [string]$State, [string]$Until = '') {
     $s = Read-BoardState; $r = Get-ItemRecord $s $Id
-    $r['wait'] = @{ on = $On; what = $What; state = $State; at = (Get-Date).ToUniversalTime().ToString('o') }; Write-BoardState $s
+    $r['wait'] = @{ on = $On; what = $What; state = $State; at = (Get-Date).ToUniversalTime().ToString('o') }
+    if ($Until) { $r['wait']['until'] = $Until }
+    Write-BoardState $s
 }
 function Clear-StoredWait($Id) { $s = Read-BoardState; $k = "$Id"; if ($s.ContainsKey($k) -and $s[$k].ContainsKey('wait')) { $s[$k].Remove('wait'); Write-BoardState $s } }
 function Get-StoredWait($Id) { $s = Read-BoardState; $k = "$Id"; if ($s.ContainsKey($k) -and $s[$k]['wait']) { $s[$k]['wait'] } else { $null } }
@@ -1261,6 +1310,12 @@ function Get-WaitGone($Config, $Item, $Wait, $Adapter, [string]$Root = '.') {
         return $null
     }
     switch ($on) {
+        # A dated wait stands until its day (local date); on that day the manager's next run sees the item free again.
+        'date' {
+            $u = "$($Wait['until'])"
+            if (-not $u) { return 'it names no date' }
+            if ((Get-Date).ToString('yyyy-MM-dd') -ge $u) { return "its date $u has come" }
+        }
         'slot' {
             $order = Get-ItemOrder $Config $Item; $i = Get-StateIndex $order $Item.state
             if ($i -lt 0 -or $i -ge $order.Count - 1) { return $null }
@@ -1309,7 +1364,7 @@ function Test-OperatorActed($Id, [string]$State) {
     $spec = if ($r['spec'] -and $r['spec'] -is [System.Collections.IDictionary] -and $r['spec']['approval']) { @("$($r['spec']['approval']['at'])") } else { @() }
     [bool](@($ap + $spec | Where-Object { $_ -and (-not $entered -or $_ -gt $entered) }).Count)
 }
-function Format-Wait($Wait) { $who = if ("$($Wait['on'])" -eq 'operator') { 'the operator' } elseif ("$($Wait['on'])" -eq 'self') { 'its own run' } elseif ("$($Wait['on'])" -eq 'review') { 'a reviewer (Fable, blind review or a subagent)' } else { "$($Wait['on'])" }; "waiting on ${who}: $($Wait['what'])" }
+function Format-Wait($Wait) { if ("$($Wait['on'])" -eq 'date') { return "waiting until $($Wait['until']): $($Wait['what'])" }; $who = if ("$($Wait['on'])" -eq 'operator') { 'the operator' } elseif ("$($Wait['on'])" -eq 'self') { 'its own run' } elseif ("$($Wait['on'])" -eq 'review') { 'a reviewer (Fable, blind review or a subagent)' } else { "$($Wait['on'])" }; "waiting on ${who}: $($Wait['what'])" }
 
 # ---------------------------------------------------------------- the worker's next step
 # The one next step for an item, read-only: kind 'step' (something to do now), 'wait' (a recorded wait stands) or

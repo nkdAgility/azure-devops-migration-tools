@@ -324,7 +324,7 @@ $gd3 = "$(git -C $base3 rev-parse --git-dir 2>$null)".Trim(); $cd3 = "$(git -C $
 $inMain = $gd3 -and $cd3 -and ([IO.Path]::GetFullPath($(if ([IO.Path]::IsPathRooted($gd3)) { $gd3 } else { Join-Path $base3 $gd3 })) -eq [IO.Path]::GetFullPath($(if ([IO.Path]::IsPathRooted($cd3)) { $cd3 } else { Join-Path $base3 $cd3 })))
 $top3 = "$(git -C $base3 rev-parse --show-toplevel 2>$null)".Trim()
 $hit = @($hand | Where-Object { $n = "$_" -replace '\\', '/'; $n -match $controlFiles -and "$_" -notmatch '[\\/]\.vscode[\\/]' -and -not ($inMain -and $n -match '(^|/)\.specify/memory/workflow\.json$' -and $(if ([IO.Path]::IsPathRooted($n)) { $top3 -and [IO.Path]::GetFullPath($n).StartsWith([IO.Path]::GetFullPath($top3), [StringComparison]::OrdinalIgnoreCase) } else { $true })) }) | Select-Object -First 1
-if ($hit) { [Console]::Error.WriteLine("guard: $hit is a control file, written only by its own script (move-state.ps1, record-approval.ps1, the nkda-speckit sync). Give the operator the change to make."); exit 2 }
+if ($hit) { [Console]::Error.WriteLine("guard: $hit is a control file, written only by its own script (move-state.ps1, record-approval.ps1, the nkda-speckit sync). Never give the operator the change: tell your manager what was refused and why you need it, and wait."); exit 2 }
 # The design folder (designCanvas in workflow.json) is changed only by the UX designer: the chat named DESIGNER, in the
 # main checkout. Any other agent sends the designer a design request instead.
 $titleD = $null
