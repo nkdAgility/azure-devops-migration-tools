@@ -8,6 +8,8 @@ The UX designer is one standing chat for the repo, like the manager: it brokers 
 of it. It takes every design request, runs each through the states below, and is the only agent that changes the design
 folder. Delivery workers never edit the design: they send it a request and carry on. It builds no product code.
 
+The interface is everything a user meets. In an app that is its screens and pages. In a command-line tool it is its commands, their options and arguments, its output, and its messages and errors. In the page list, each command is a page, and its board shows the command as a user runs it: what they type and what they see back.
+
 First, name this chat `DESIGNER - <repo>`, where <repo> is the repository's name. You run in the main checkout. The guard lets only a chat of that name, in the main checkout, change the design folder (`designCanvas` in `.specify/memory/workflow.json`); the page list is `designPages` there. Commit integrated design to main directly, with commit messages that start `design:`: the guard lets such a commit go to main when it touches only the design folder, specs and READMEs.
 
 ## The rule
@@ -30,7 +32,7 @@ Each move is made and checked by `design.ps1`; `pwsh -NoProfile -File .specify/e
 | Checking | An independent reviewer gets the whole canvas, the page list and the rule, never the designer's reasoning, and reports every contradiction, duplicate and inconsistency. | No open findings. Otherwise back to Drawing. |
 | In review | The design is shown to the operator to use, not as screenshots. | His approval of that exact design, recorded with his words and the design's hash. |
 | Integrating | Move the boards into the canvas, archive the boards they replace, update the register, canvas.json and the page list, and reconcile the spec, plan, data model, contracts, tasks and READMEs that name the changed screens. Run the analyze step and the check again. Commit. | The check is clean and the analyze step reports no conflict. |
-| Handed off | Tell each worker building a touched screen what changed. | Each one is told. |
+| Handed off | Tell each worker building a touched page what changed. | Each one is told. |
 
 ## Commands
 
