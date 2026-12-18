@@ -66,14 +66,23 @@ if (-not $old -and (Get-ItemDocsMode '.') -eq 'artifacts') {
     }
 }
 if (-not $old) { Write-Error "The approved text of $rel is not in git or in its artifact's history, so the fix cannot be measured. Commit the approved version before fixing it, or get the operator's approval of the new version."; exit 1 }
-$a = @($old -split "`n"); $b = @(((Get-Content $file -Raw) -replace "`r`n", "`n") -split "`n")
+$newText = (Get-Content $file -Raw) -replace "`r`n", "`n"
+# A small fix never changes what is built, whatever its size (Hub #563): the item's paths, its permanent names or its
+# vertical slice.
+$changed = & (Get-Module Workflow) { param($o, $n) Get-BuildTermsChange $o $n } $old $newText
+if ($changed) { Write-Error "This is not a small fix: it changes the spec's $changed, which changes what is built. Present the spec to the operator again as a DECISION."; exit 1 }
+$apWhy = & (Get-Module Workflow) { param($t) Get-ApprovalLineProblem $t } $newText
+if ($apWhy) { Write-Error "Not recorded: the spec $apWhy."; exit 1 }
+$a = @($old -split "`n"); $b = @($newText -split "`n")
 $diff = @(Compare-Object $a $b)
 $chars = ($diff | ForEach-Object { "$($_.InputObject)".Length } | Measure-Object -Sum).Sum
-if ($diff.Count -gt $MaxLines -or $chars -gt $MaxChars) { Write-Error "This is not a small fix: $($diff.Count) changed lines, $chars characters (at most $MaxLines and $MaxChars). Present the spec to the operator again."; exit 1 }
+$onlyWording = & (Get-Module Workflow) { param($o, $n) Test-OnlyApprovalWordingRemoved $o $n } $old $newText
+if (-not $onlyWording -and ($diff.Count -gt $MaxLines -or $chars -gt $MaxChars)) { Write-Error "This is not a small fix: $($diff.Count) changed lines, $chars characters (at most $MaxLines and $MaxChars). Present the spec to the operator again."; exit 1 }
 if (-not $stored) {
     # Carry the in-flight approval from the legacy lines into board state, so it and this fix are kept together.
     Set-StoredSpecApproval '.' $id (Get-SpecAgreed $text) $approvedPath $approvedHash $legacyFixes @()
 }
 Add-StoredSpecFix '.' $id $rel $from $new $Reason.Trim()
-"small fix recorded ($($diff.Count) lines, $chars characters); the operator's approval stands"
+if ($onlyWording) { "approval wording removed ($($diff.Count) lines); nothing built changes, so the operator's approval stands" }
+else { "small fix recorded ($($diff.Count) lines, $chars characters); the operator's approval stands" }
 exit 0

@@ -2,11 +2,14 @@
 # the manager read. A wait clears itself once its condition is gone (the item moves on, the operator's approval is
 # recorded, the state frees a slot, CI finishes, the other item closes); the worker clears it when it resumes.
 #   pwsh .specify/extensions/workflow-gates/scripts/wait.ps1 -Id <n> -On <operator|ci|merge-queue|manager|slot|self|review|item #m> -What "<one line>"
+#   pwsh .specify/extensions/workflow-gates/scripts/wait.ps1 -Id <n> -On date -Until <yyyy-mm-dd> -What "<one line>"
 #   pwsh .specify/extensions/workflow-gates/scripts/wait.ps1 -Id <n> -Clear
+# -On date: the item waits until a day (a second count, a trial's end). On that day the wait clears, and the manager's
+# next run staffs the item again.
 # -On self: the worker's own background run (a workflow run, a long test run, a subagent review); it clears when the item
 # moves on or the worker clears it on resuming (#200).
 # Prints the line to end the turn with: "waiting on <who>: <what>".
-param([int]$Id, [string]$On, [string]$What, [switch]$Clear, [string]$Root = '.')
+param([int]$Id, [string]$On, [string]$What, [string]$Until, [switch]$Clear, [string]$Root = '.')
 $ErrorActionPreference = 'Stop'
 Import-Module (Join-Path $PSScriptRoot '..\workflow\Workflow.psm1') -Force
 if (-not $Id) {
@@ -21,7 +24,12 @@ if ($Clear) {
     exit 0
 }
 if (-not $On -or -not "$What".Trim()) { Write-Error 'say who the item waits on and what for: wait.ps1 -Id <n> -On <who> -What "<one line>"'; exit 1 }
-if ($On -notin 'operator', 'ci', 'merge-queue', 'manager', 'slot', 'self', 'review' -and $On -notmatch '^item\s*#?\d+$') { Write-Error "-On is one of operator, ci, merge-queue, manager, slot, self, review, or 'item #<n>'; '$On' is none of them"; exit 1 }
+if ($On -notin 'operator', 'ci', 'merge-queue', 'manager', 'slot', 'self', 'review', 'date' -and $On -notmatch '^item\s*#?\d+$') { Write-Error "-On is one of operator, ci, merge-queue, manager, slot, self, review, date, or 'item #<n>'; '$On' is none of them"; exit 1 }
+if ($On -eq 'date') {
+    $d = [datetime]::MinValue
+    if (-not [datetime]::TryParseExact("$Until", 'yyyy-MM-dd', [Globalization.CultureInfo]::InvariantCulture, 'None', [ref]$d)) { Write-Error 'a dated wait names its day: -Until yyyy-mm-dd'; exit 1 }
+    if ($d.Date -le (Get-Date).Date) { Write-Error "-Until $Until is not after today; nothing was recorded"; exit 1 }
+} elseif ($Until) { Write-Error '-Until goes only with -On date'; exit 1 }
 # A wait on the operator at a gate is never a question or a list of choices (#397); a DECISION (no run paused at a
 # gate) keeps its options.
 if ($On -eq 'operator' -and (Test-AtGate $Root)) {
@@ -46,9 +54,9 @@ if ($read) {
     if (-not $state) { Write-Error "the board could not be read ($err) and no state is recorded for #$Id; nothing was recorded. Try again."; exit 1 }
     $note = " (board unreadable: recorded against its last recorded state, $state)"
 }
-& (Get-Module Workflow) { param($r, $i, $o, $w, $s) $script:StoreRoot = $r; Set-StoredWait $i $o $w $s } $full $Id $On $What.Trim() $state
+& (Get-Module Workflow) { param($r, $i, $o, $w, $s, $u) $script:StoreRoot = $r; Set-StoredWait $i $o $w $s $u } $full $Id $On $What.Trim() $state $Until
 if ($note) { [Console]::Error.WriteLine("#$Id$note") }
-Format-Wait @{ on = $On; what = $What.Trim() }
+Format-Wait @{ on = $On; what = $What.Trim(); until = $Until }
 # Nothing in the harness wakes a worker when CI finishes, a pull request merges, a slot frees or another item closes
 # (#332): for those, the worker starts wake.ps1 in the background before ending its turn.
 if ($On -in 'ci', 'merge-queue', 'slot' -or $On -match '^item') {

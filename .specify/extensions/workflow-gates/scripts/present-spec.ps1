@@ -17,6 +17,11 @@ if ($st -and $st.presented -and (Test-TextHash $full "$($st.presented['sha256'])
 # Text shown at a gate is never a question or a list of choices (#397).
 $gateWhy = Get-GateTextProblem (Get-Content $full -Raw)
 if ($gateWhy) { Write-Error "#$Id's spec was not presented: $gateWhy. A gate states what is approved: settle the question or the choice in the spec, then present it."; exit 1 }
+# Approvals are never written into the spec or the item record (Hub #563).
+foreach ($doc in @($full, (Get-ItemRecordPath '.' $Id)) | Where-Object { $_ -and (Test-Path $_) } | Select-Object -Unique) {
+    $apWhy = & (Get-Module Workflow) { param($t) Get-ApprovalLineProblem $t } (Get-Content $doc -Raw)
+    if ($apWhy) { Write-Error "#$Id's spec was not presented: $([IO.Path]::GetFileName($doc)) $apWhy."; exit 1 }
+}
 # Never shown a spec his approval cannot be recorded for (#3427): every check spec-agreed.ps1 and the moves after it
 # make, other than the approval itself, passes first.
 $ready = & pwsh -NoProfile -File (Join-Path $PSScriptRoot 'wf-check.ps1') -Id $Id -Check spec -SpecPath $full 2>&1 | Out-String

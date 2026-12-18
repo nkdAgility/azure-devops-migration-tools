@@ -8,7 +8,10 @@ Import-Module (Join-Path $PSScriptRoot '..\workflow\Workflow.psm1') -Force
 $Id = "$Id".TrimStart('#')
 $skip = @('.specify/')
 if ((Get-ItemDocsMode '.') -eq 'artifacts') { $skip += 'specs/' }
-$paths = @(@(git diff --name-only HEAD) + @(git ls-files --others --exclude-standard) | Where-Object { $p = $_; $_ -and -not ($skip | Where-Object { $p.StartsWith($_) }) } | Sort-Object -Unique)
+# Untracked Spec Kit skill folders (.agents/skills/speckit-*) are written by Spec Kit and the nkda-speckit sync, never
+# by a worker: they are never part of an item's commit (GameKnights #56, ADMT WKR-3505).
+$untracked = @(git ls-files --others --exclude-standard | Where-Object { $_ -notmatch '^\.agents/skills/speckit-' })
+$paths = @(@(git diff --name-only HEAD) + $untracked | Where-Object { $p = $_; $_ -and -not ($skip | Where-Object { $p.StartsWith($_) }) } | Sort-Object -Unique)
 if (-not $paths.Count) { "#${Id}: nothing to commit"; exit 0 }
 git add -A -- @paths
 if ($LASTEXITCODE -ne 0) { Write-Error "git add failed; nothing was committed."; exit 1 }
