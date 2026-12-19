@@ -5,7 +5,7 @@ Read `.github/copilot-instructions.md` and `.github/instructions/*.instructions.
 Unit tests are not enough for changes to migration behaviour, exit codes, validation or error handling. Prove the change by running the built tool against the test organisation, as described in "Validating Changes End to End" in `.github/copilot-instructions.md`:
 
 - Test orgs `https://dev.azure.com/nkdagility-adomt-source` and `https://dev.azure.com/nkdagility-adomt-target`. The harness signs in with Microsoft Entra ID (`az login`); no credential is committed. Set `AMT_TEST_PAT` only to use a PAT instead, and never print it or send it anywhere else.
-- Build `MigrationTools.ConsoleFull`, then run `tools/e2e/Invoke-MigrationE2E.ps1 -Config <scenario.json>`.
+- Build `MigrationTools.ConsoleFull`, then run `.specify/memory/proof.ps1 -Only <scenario>`; the harness and scenarios are in azure-devops-migration-e2e-scenarios, loaded by `tools/Use-E2EScenarios.ps1`.
 - Use your own scratch projects; never modify projects used by the automated tests.
 - Run each scenario on `main` and on the change, cover failure paths as well as the happy path, and report the output and exit codes in the pull request.
 - Live tests (`TestCategory=L2|L3`) need `MigrationTools__Tests__UseEntraId=true`, `MigrationTools__Tests__SourceCollection` and `MigrationTools__Tests__TargetCollection` set to the test orgs; without them they fail with 401 against `nkdagility-preview`.
