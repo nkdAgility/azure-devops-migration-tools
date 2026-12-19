@@ -95,7 +95,7 @@ if ($Integrated) {
     $changed = if ($since) { @(git -C $Root diff --name-only "$since" HEAD -- $canvas 2>$null) } else { @() }
     if (-not $changed.Count) { Stop-Refused "nothing in $canvas has been committed since the approval: move the approved boards in and commit them" }
     if (@(git -C $Root status --porcelain -- $canvas 2>$null).Count) { Stop-Refused "$canvas has changes not committed" }
-    if (-not (Test-Path $review) -or (Get-Item $review).LastWriteTimeUtc -lt [datetime]::Parse("$($d.approval.at)").ToUniversalTime()) { Stop-Refused "run the check again on the integrated design folder: $review is older than the approval" }
+    if (-not (Test-Path $review) -or (Get-Item $review).LastWriteTimeUtc -lt $(if ($d.approval.at -is [datetime]) { $d.approval.at } else { [datetime]::Parse("$($d.approval.at)", [Globalization.CultureInfo]::InvariantCulture) }).ToUniversalTime()) { Stop-Refused "run the check again on the integrated design folder: $review is older than the approval" }
     & pwsh -NoProfile -File (Join-Path $PSScriptRoot 'open-findings.ps1') -File $review
     if ($LASTEXITCODE -ne 0) { Stop-Refused 'the check of the integrated design folder has open findings' }
     $analyze = Join-Path $Root ".specify/reviews/design-analyze-$Id.md"
