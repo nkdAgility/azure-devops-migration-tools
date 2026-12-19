@@ -1,7 +1,9 @@
 # End-to-end scenarios
 
-Each folder under `tools/e2e/scenarios/` is one scenario run against the test organisations with
-`tools/e2e/Invoke-MigrationE2E.ps1`. A scenario seeds its own scratch projects (`amte2e-*`), runs the built tool with
+> The harness and ADMT's scenarios live in [azure-devops-migration-e2e-scenarios](https://github.com/nkdAgility/azure-devops-migration-e2e-scenarios), loaded here by `tools/Use-E2EScenarios.ps1` at a pinned version. Paths below are in that repo.
+
+Each folder under `adapters/admt/scenarios/` is one scenario run against the test organisations with
+`adapters/admt/Invoke-MigrationE2E.ps1`. A scenario seeds its own scratch projects (`amte2e-*`), runs the built tool with
 its configs, and checks the target.
 
 Scratch projects come from the scratch project pool (`amte2e-pool-NN`, see [cleanup.md](cleanup.md)): `New-E2EProject`

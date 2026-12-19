@@ -23,4 +23,4 @@ same option and still ignore it.
 ## Proof
 
 Unit tests `SelectWorkItemsByIdTests` and the validator cases in `TfsWorkItemMigrationProcessorTests`. End-to-end
-scenario `tools/e2e/scenarios/workitemids-3388` (see `platform/specs/e2e-harness/scenarios.md`).
+scenario `adapters/admt/scenarios/workitemids-3388` (see `platform/specs/e2e-harness/scenarios.md`).

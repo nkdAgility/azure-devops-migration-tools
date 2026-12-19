@@ -12,7 +12,7 @@ namespace MigrationTools.Tests
     /// <summary>
     /// Gives this test run its own object-model cache, &lt;root&gt;\&lt;item&gt;\tests-&lt;pid&gt;, so live tests never write to the
     /// shared %LOCALAPPDATA%\Microsoft\Azure DevOps\11.0 (#3418). The root and item follow the e2e harness
-    /// (tools/e2e/E2ERunFolder.psm1): AMTE2E_TEMP_ROOT, else D:\temp where a D: drive exists, else the system temp folder;
+    /// (src/AzureDevOpsMigration.E2EScenarios/E2ERunFolder.psm1): AMTE2E_TEMP_ROOT, else D:\temp where a D: drive exists, else the system temp folder;
     /// AMTE2E_ITEM, else .specify/items/current.json, else no-item. The folder records the test host as its owner, so
     /// a later run under the same item removes it if this run was killed.
     /// </summary>
@@ -87,7 +87,7 @@ namespace MigrationTools.Tests
             {
                 var owners = Path.Combine(dir, OwnersFile);
                 if (!File.Exists(owners)) { continue; }
-                // Same rule as tools/e2e/E2ERunFolder.psm1: removed only when every recorded owner has exited.
+                // Same rule as src/AzureDevOpsMigration.E2EScenarios/E2ERunFolder.psm1: removed only when every recorded owner has exited.
                 var entries = Regex.Matches(File.ReadAllText(owners), "\"pid\"\\s*:\\s*(\\d+)\\s*,\\s*\"start\"\\s*:\\s*\"([^\"]+)\"");
                 if (entries.Count == 0) { continue; }
                 if (entries.Cast<Match>().Any(e => IsAlive(int.Parse(e.Groups[1].Value, CultureInfo.InvariantCulture), e.Groups[2].Value))) { continue; }

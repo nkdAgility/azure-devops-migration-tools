@@ -253,16 +253,16 @@ Discovers and documents:
 
 **Copilot Agent Notes:** This script should be used instead of manually navigating to the ConsoleDataGenerator directory. When documentation updates are needed, recommend using this script for consistency. The script follows PowerShell best practices with proper parameter validation, error handling, and user feedback.
 
-### tools/e2e/Invoke-MigrationE2E.ps1
+### adapters/admt/Invoke-MigrationE2E.ps1
 
-**Path:** `tools/e2e/Invoke-MigrationE2E.ps1`
+**Path:** `adapters/admt/Invoke-MigrationE2E.ps1`
 
 **Purpose:** Runs a built `MigrationTools.ConsoleFull` against the test organisations, signing in with Microsoft Entra ID by default, for end-to-end validation of a change. See [Validating Changes End to End](#validating-changes-end-to-end).
 
 **Usage:**
 ```powershell
-.\tools\e2e\Invoke-MigrationE2E.ps1 -Config .\my-scenario.json
-.\tools\e2e\Invoke-MigrationE2E.ps1 -Config .\my-scenario.json -Filter '.'   # full output
+.\adapters\admt\Invoke-MigrationE2E.ps1 -Config .\my-scenario.json
+.\adapters\admt\Invoke-MigrationE2E.ps1 -Config .\my-scenario.json -Filter '.'   # full output
 ```
 
 **Parameters:** `-Config` (required), `-RepoRoot`, `-BuildOutput` (default `src\MigrationTools.ConsoleFull\bin\Debug\net472`), `-Filter` (regex for the output lines to show), `-AllowedOrganisation` (orgs the config may target; defaults to the test orgs).
@@ -271,25 +271,25 @@ Discovers and documents:
 
 ---
 
-### tools/e2e/Remove-E2EObjects.ps1
+### src/AzureDevOpsMigration.E2EScenarios/Remove-E2EObjects.ps1
 
-**Path:** `tools/e2e/Remove-E2EObjects.ps1`
+**Path:** `src/AzureDevOpsMigration.E2EScenarios/Remove-E2EObjects.ps1`
 
 **Purpose:** Cleans up e2e scratch objects in the test organisations: gives back the pool projects (`amte2e-pool`, never deleted), then deletes inherited processes and `Custom.amte2e*` fields, in that order, and lists leftovers. A process that a project or a leased pool project is still on is kept (`kept process …: in use by …`) for a later clean-up, so another run's proof is never broken; an unavailable Azure DevOps stops it with one line, and no delete is sent again.
 
 **Usage:**
 ```powershell
-.\tools\e2e\Remove-E2EObjects.ps1 -Prefix amte2e-3278- -WhatIf   # list what one issue's cleanup would do
-.\tools\e2e\Remove-E2EObjects.ps1 -Prefix amte2e-3278-           # clean up one issue's objects
-.\tools\e2e\Remove-E2EObjects.ps1 -All                           # clean up every e2e object
-.\tools\e2e\Remove-E2EObjects.ps1 -ClearPool                     # give back every leased pool project, whoever holds it
+.\src\AzureDevOpsMigration.E2EScenarios\Remove-E2EObjects.ps1 -Prefix amte2e-3278- -WhatIf   # list what one issue's cleanup would do
+.\src\AzureDevOpsMigration.E2EScenarios\Remove-E2EObjects.ps1 -Prefix amte2e-3278-           # clean up one issue's objects
+.\src\AzureDevOpsMigration.E2EScenarios\Remove-E2EObjects.ps1 -All                           # clean up every e2e object
+.\src\AzureDevOpsMigration.E2EScenarios\Remove-E2EObjects.ps1 -ClearPool                     # give back every leased pool project, whoever holds it
 ```
 
 **Parameters:** `-Prefix`, `-All` or `-ClearPool` (one is required), `-Organisations` (defaults to the test orgs), `-WhatIf`.
 
 **Scope:** no run deletes a project. `-Prefix amt<issue>-` or `amte2e-<issue>-` gives back that issue's leased pool projects and deletes its processes and the fields named `Custom.amte2e<issue>…`, but not those of a longer number that starts with it. Any other prefix, such as `amte2e-fields-`, gives back its pool projects and deletes its processes but no fields, warns, and exits 1. A prefix that every e2e object starts with (`amte2e-`, `amte2e`, or empty) is refused; use `-All`. Every field a scenario creates is named `amte2e<issue>…`, with the number of the issue it belongs to, so an issue's cleanup removes all its fields.
 
-**Tests:** `tools/e2e/Remove-E2EObjects.Tests.ps1` and `tools/e2e/E2EPool.Tests.ps1` (Pester 5+, every Azure DevOps call mocked), run on pull requests that change `tools/e2e/` by `.github/workflows/e2e-harness-tests.yml`.
+**Tests:** `tests/Remove-E2EObjects.Tests.ps1` and `tests/E2EPool.Tests.ps1` (Pester 5+, every Azure DevOps call mocked), run by the CI of nkdAgility/azure-devops-migration-e2e-scenarios.
 
 ---
 
@@ -325,11 +325,11 @@ Available templates for `init` command:
 Unit tests are not enough for changes to migration behaviour, exit codes, validation or error handling. Prove the change by running the built tool against the test organisation.
 
 - **Test environment:** two dedicated organisations, `https://dev.azure.com/nkdagility-adomt-source` and `https://dev.azure.com/nkdagility-adomt-target`, defined as code in `infra/test-env/` (see `CONTRIBUTING.md`, "Running the tests"). No credential is committed: sign in with `az login` (Microsoft Entra ID). Never print, log or commit a token.
-- **Harness:** build `MigrationTools.ConsoleFull`, then run `tools/e2e/Invoke-MigrationE2E.ps1 -Config <scenario.json>`. It refuses any config whose endpoints are outside the test organisations, switches every endpoint to `AuthenticationMode` `EntraId` through the endpoint environment-variable overrides (TFS and REST, any endpoint name), restores any existing values afterwards, prints `EXIT CODE` and exits with it. The tool runs from `-LogDirectory` (default: a new temp folder that is kept), so its logs are written to `logs\<timestamp>` there; the folder is printed as `LOGS`. If `AMT_TEST_PAT` is set it uses that PAT instead and masks it in output. Scenario files need no token.
+- **Harness:** build `MigrationTools.ConsoleFull`, then run `adapters/admt/Invoke-MigrationE2E.ps1 -Config <scenario.json>`. It refuses any config whose endpoints are outside the test organisations, switches every endpoint to `AuthenticationMode` `EntraId` through the endpoint environment-variable overrides (TFS and REST, any endpoint name), restores any existing values afterwards, prints `EXIT CODE` and exits with it. The tool runs from `-LogDirectory` (default: a new temp folder that is kept), so its logs are written to `logs\<timestamp>` there; the folder is printed as `LOGS`. If `AMT_TEST_PAT` is set it uses that PAT instead and masks it in output. Scenario files need no token.
 - **Processors:** the configuration schema requires `SourceName` and `TargetName` on every processor.
 - **Reflected ID field:** the target process must have `Custom.ReflectedWorkItemId` (or the configured field) on every work item type that is validated, not just the ones being migrated. Use an inherited process for scratch projects.
 - **Projects:** take your own scratch source/target projects for the change from the scratch project pool (for example `amt<PR>-src` / `amt<PR>-tgt`) with `New-E2EProject`, and seed only the work items the scenario needs. Do not modify projects used by the automated tests.
-- **Scratch project pool:** the harness never creates or deletes a project, because a deleted project counts toward the organisation's 1,000-project limit for about 28 days. Each test org keeps a fixed pool of projects named `amte2e-pool-NN`. `New-E2EProject` claims a free one by creating the team `amte2e-pool-lease` in it (Azure DevOps refuses a second team of that name, so only one run gets it, on any machine), clears it, switches it to the requested process, and returns it under its own name, `amte2e-pool-NN`: a pool project is never renamed, because the migration tool's work item store can trail a rename by many minutes (#3366). The name the seed asked for is recorded in the lease as its label; the seed uses the returned name, `proof.ps1` looks each label up after the seed (`Resolve-E2EPoolName`) for the migration config and the assertions, and `Invoke-MigrationE2E.ps1` does the same for a config that names a label. `Remove-E2EProject` gives it back: it clears it, switches it back to `amte2e-agile` and deletes the lease team. A lease lasts two hours and is renewed as the run goes; an expired lease, or one held by a process on this machine that has exited, can be taken over. `tools/e2e/Initialize-E2EPool.ps1` adds idle scratch projects to the pool, and `tools/e2e/Test-E2EPool.ps1` checks the pool live. The one exception is `linkscope`, whose `*-gone` project is created and deleted in the source org only (`New-E2EDisposableProject`), because only a deleted project makes a work item unreadable.
+- **Scratch project pool:** the harness never creates or deletes a project, because a deleted project counts toward the organisation's 1,000-project limit for about 28 days. Each test org keeps a fixed pool of projects named `amte2e-pool-NN`. `New-E2EProject` claims a free one by creating the team `amte2e-pool-lease` in it (Azure DevOps refuses a second team of that name, so only one run gets it, on any machine), clears it, switches it to the requested process, and returns it under its own name, `amte2e-pool-NN`: a pool project is never renamed, because the migration tool's work item store can trail a rename by many minutes (#3366). The name the seed asked for is recorded in the lease as its label; the seed uses the returned name, `proof.ps1` looks each label up after the seed (`Resolve-E2EPoolName`) for the migration config and the assertions, and `Invoke-MigrationE2E.ps1` does the same for a config that names a label. `Remove-E2EProject` gives it back: it clears it, switches it back to `amte2e-agile` and deletes the lease team. A lease lasts two hours and is renewed as the run goes; an expired lease, or one held by a process on this machine that has exited, can be taken over. `src/AzureDevOpsMigration.E2EScenarios/Initialize-E2EPool.ps1` adds idle scratch projects to the pool, and `src/AzureDevOpsMigration.E2EScenarios/Test-E2EPool.ps1` checks the pool live. The one exception is `linkscope`, whose `*-gone` project is created and deleted in the source org only (`New-E2EDisposableProject`), because only a deleted project makes a work item unreadable.
 - **Before and after:** run each scenario on `main` and on the change, and report both results, including the exit code.
 - **Failure scenarios:** cover the failure path as well as the happy path. A reliable way to force a real server-side item failure is to map a work item type to one that is disabled or missing in the target.
 - **Report** the scenarios, the observed output lines and the exit codes in the pull request.

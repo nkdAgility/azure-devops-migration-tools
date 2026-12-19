@@ -1,7 +1,0 @@
-state.local.json
-*.log
-scenarios/users/config*.json
-scenarios/usermapping-3272/config-*.json
-
-*.local.html
-scenarios/reviewlog-3297/config.json

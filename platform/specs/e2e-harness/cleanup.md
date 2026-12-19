@@ -1,6 +1,8 @@
 # e2e harness: cleaning up scratch objects
 
-`tools/e2e/Remove-E2EObjects.ps1` cleans up e2e scratch objects in the test organisations: it gives back the pool
+> The harness and ADMT's scenarios live in [azure-devops-migration-e2e-scenarios](https://github.com/nkdAgility/azure-devops-migration-e2e-scenarios), loaded here by `tools/Use-E2EScenarios.ps1` at a pinned version. Paths below are in that repo.
+
+`src/AzureDevOpsMigration.E2EScenarios/Remove-E2EObjects.ps1` cleans up e2e scratch objects in the test organisations: it gives back the pool
 projects first, then deletes the inherited processes they used, then `Custom.amte2e*` fields. Processes in use and
 fields in use can't be deleted, which is why it works in that order. It lists whatever is left. With
 `-Prefix amte2e-<issue>-` (or `amt<issue>-`) it gives back the pool projects named with the prefix, those whose
@@ -20,7 +22,7 @@ filled up (#3342). Projects come from the scratch project pool instead.
 ## The scratch project pool
 
 Each test org keeps a fixed set of projects named `amte2e-pool-NN`, on `amte2e-agile` while free. They live in
-`tools/e2e/E2EPool.ps1`, used through `New-E2EProject` and `Remove-E2EProject` in `tools/e2e/E2EAzDo.psm1`.
+`src/AzureDevOpsMigration.E2EScenarios/E2EPool.ps1`, used through `New-E2EProject` and `Remove-E2EProject` in `src/AzureDevOpsMigration.E2EScenarios/E2EAzDo.psm1`.
 
 - **Take.** `New-E2EProject -Name <name> -Process <process>` claims a free pool project by creating its lease (see Lease).
   The lease store refuses a second lease for a slot, so exactly one run gets the project, on
@@ -105,7 +107,7 @@ Each test org keeps a fixed set of projects named `amte2e-pool-NN`, on `amte2e-a
   names each stale repo (name and id) and the seconds waited, and the lease is kept. "Cleared" is checked by
   an inventory of those surfaces read from the service (`Get-E2EPoolInventory`), not by the clearing code's own list.
   A repo it cannot read still counts as `-1`, and the failure says which repo and why.
-- **Adding projects.** `tools/e2e/Initialize-E2EPool.ps1` renames idle scratch projects (no lease, nothing changed in
+- **Adding projects.** `src/AzureDevOpsMigration.E2EScenarios/Initialize-E2EPool.ps1` renames idle scratch projects (no lease, nothing changed in
   24 hours, or named with `-Include` by their owner) to `amte2e-pool-NN`. It never touches `migrationSource1` or
   `migrationTarget1`, skips any project whose process is not Agile or inherited from Agile (a take could never switch
   it), creates nothing, supports `-WhatIf`, and changes nothing on a second run.
@@ -156,7 +158,7 @@ A run id given with `-RunId` that starts with 8 digits must be a `MMddHHmm` with
 says when the run started. A hard-killed run leaves at most its current scenario's objects, for up to 36 hours.
 
 A scratch project that is not in the pool is left and reported ("kept project …"); add it with `Initialize-E2EPool.ps1`.
-The mapping is `Get-E2EFieldFilter` in `tools/e2e/E2EAzDo.psm1`, next to `Assert-E2EName`, which decides which names the
+The mapping is `Get-E2EFieldFilter` in `src/AzureDevOpsMigration.E2EScenarios/E2EAzDo.psm1`, next to `Assert-E2EName`, which decides which names the
 harness may touch at all.
 
 ## Dry run
@@ -165,10 +167,10 @@ harness may touch at all.
 field it would delete ("would delete …"), and changes nothing. Every run first prints its field filter.
 
 ```powershell
-./tools/e2e/Remove-E2EObjects.ps1 -Prefix amte2e-3278- -WhatIf
-./tools/e2e/Remove-E2EObjects.ps1 -Prefix amte2e-3278-
-./tools/e2e/Remove-E2EObjects.ps1 -All
-./tools/e2e/Remove-E2EObjects.ps1 -ClearPool -WhatIf
+./src/AzureDevOpsMigration.E2EScenarios/Remove-E2EObjects.ps1 -Prefix amte2e-3278- -WhatIf
+./src/AzureDevOpsMigration.E2EScenarios/Remove-E2EObjects.ps1 -Prefix amte2e-3278-
+./src/AzureDevOpsMigration.E2EScenarios/Remove-E2EObjects.ps1 -All
+./src/AzureDevOpsMigration.E2EScenarios/Remove-E2EObjects.ps1 -ClearPool -WhatIf
 ```
 
 Projects deleted before the pool existed stay in the recycle bin until the service purges them. They are reported as
@@ -176,7 +178,7 @@ leftovers.
 
 ## Local run folders and the object-model cache (#3418)
 
-Every run of `tools/e2e/Invoke-MigrationE2E.ps1` gets its own folder, `<root>\<item>\<run>`, holding the copied build
+Every run of `adapters/admt/Invoke-MigrationE2E.ps1` gets its own folder, `<root>\<item>\<run>`, holding the copied build
 and the run's own object-model cache (`cache`), passed to the tool as `MigrationTools__ObjectModelCacheDirectory` and
 printed as `CACHE: <folder>`. So no run writes to the shared `%LOCALAPPDATA%\Microsoft\Azure DevOps\11.0`, and no run's
 cache growth or cache wipe reaches another run or a migration on the same machine. A build without the setting ignores
@@ -191,12 +193,12 @@ it and uses the shared folder as before.
 - `MigrationTools.Clients.TfsObjectModel.Tests` does the same in its assembly initialise (`TestRunCacheFolder`), with
   `<root>\<item>\tests-<pid>`, removed in its assembly clean-up.
 
-Module: `tools/e2e/E2ERunFolder.psm1`.
+Module: `src/AzureDevOpsMigration.E2EScenarios/E2ERunFolder.psm1`.
 
 ## Tests
 
-`tools/e2e/Remove-E2EObjects.Tests.ps1` and `tools/e2e/E2EPool.Tests.ps1` (Pester 5+) cover the mapping, the refusals,
+`tests/Remove-E2EObjects.Tests.ps1` and `tests/E2EPool.Tests.ps1` (Pester 5+) cover the mapping, the refusals,
 `-WhatIf`, `-ClearPool`, leases, take and give-back, with every Azure DevOps call mocked.
-`tools/e2e/E2ERunFolder.Tests.ps1` covers the run folder's root, item, owners and the sweep of killed runs.
-`.github/workflows/e2e-harness-tests.yml` runs them on pull requests that change `tools/e2e/`.
-`tools/e2e/Test-E2EPool.ps1 -Case Cycle | Race | Lease | Scenario` checks the pool live on the test orgs.
+`tests/E2ERunFolder.Tests.ps1` covers the run folder's root, item, owners and the sweep of killed runs.
+The CI of nkdAgility/azure-devops-migration-e2e-scenarios runs them.
+`src/AzureDevOpsMigration.E2EScenarios/Test-E2EPool.ps1 -Case Cycle | Race | Lease | Scenario` checks the pool live on the test orgs.
