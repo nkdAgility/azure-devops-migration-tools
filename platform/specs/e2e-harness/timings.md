@@ -1,5 +1,7 @@
 # Proof timings
 
+> The harness and ADMT's scenarios live in [azure-devops-migration-e2e-scenarios](https://github.com/nkdAgility/azure-devops-migration-e2e-scenarios), loaded here by `tools/Use-E2EScenarios.ps1` at a pinned version. Paths below are in that repo.
+
 Every proof run (`.specify/memory/proof.ps1`) that reaches its first scenario ends with a table of how long the run
 and each scenario took, one summary line, and the same data in `proof-timings.json` (#3391). They come after the last
 give-back and before the proof's closing lines (`not covered ...`, then `NOT RELEASED`, the failure or the pass line),
@@ -32,7 +34,7 @@ crashed mid-write), and `proof-timings.json not written: <reason>`. Timing never
 
 ## Which waits are counted
 
-Every wait in `tools/e2e/E2EAzDo.psm1`, `E2EPool.ps1` and `proof.ps1` goes through `Wait-E2E -Kind` or
+Every wait in `src/AzureDevOpsMigration.E2EScenarios/E2EAzDo.psm1`, `E2EPool.ps1` and `proof.ps1` goes through `Wait-E2E -Kind` or
 `Measure-E2EWait`, which append one line `{scenario, phase, kind, seconds}` to the run's `waits.jsonl`
 (`AMTE2E_WAITS_LOG`; the proof sets `AMTE2E_TIMING_SCENARIO` and `AMTE2E_TIMING_PHASE` before each step, so the seed's
 and assert's own processes record theirs too). A Pester test fails on any other `Start-Sleep` in those files.

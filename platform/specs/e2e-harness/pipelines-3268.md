@@ -1,6 +1,8 @@
 # Scenario pipelines-3268: release artifacts
 
-`tools/e2e/scenarios/pipelines-3268/` proves that classic release definitions keep their artifacts.
+> The harness and ADMT's scenarios live in [azure-devops-migration-e2e-scenarios](https://github.com/nkdAgility/azure-devops-migration-e2e-scenarios), loaded here by `tools/Use-E2EScenarios.ps1` at a pinned version. Paths below are in that repo.
+
+`adapters/admt/scenarios/pipelines-3268/` proves that classic release definitions keep their artifacts.
 
 - `seed.ps1` creates scratch projects `amte2e-3268-src` (source org) and `amte2e-3268-tgt` (target org), with two
   classic builds and two releases whose deploy job downloads a Build artifact: `amte2e-3268-release` uses

@@ -58,4 +58,4 @@ target, the link is missing again and the repair repoints it.
 
 ## Proof
 
-End-to-end scenario `tools/e2e/scenarios/rerun-3326` (see `platform/specs/e2e-harness/scenarios.md`).
+End-to-end scenario `adapters/admt/scenarios/rerun-3326` (see `platform/specs/e2e-harness/scenarios.md`).

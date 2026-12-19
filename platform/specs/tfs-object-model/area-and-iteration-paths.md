@@ -58,4 +58,4 @@ under it before they delete it, and to delete it in Azure DevOps, which asks whi
 
 L0 tests `TfsNodeStructureHistoricalPathTests`, `TfsNodeStructureHistoricalCheckTests`,
 `TfsNodeStructureOptionsValidatorTests` and `TfsNodeStructureOptionsBindingTests`. End-to-end scenarios
-`tools/e2e/scenarios/historical-3509*`.
+`adapters/admt/scenarios/historical-3509*`.

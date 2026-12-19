@@ -40,6 +40,6 @@ Duplicates left on a target by earlier versions are not removed.
 ## Proof
 
 - Unit: `src/MigrationTools.Clients.TfsObjectModel.Tests/Processors/AttachmentMatchTests.cs`; long names: `src/MigrationTools.Clients.TfsObjectModel.Tests/Tools/TfsAttachmentToolTests.cs`.
-- End to end: `tools/e2e/scenarios/attachdup-3424` (seed, then `assert.ps1`, which migrates and re-runs): each
+- End to end: `adapters/admt/scenarios/attachdup-3424` (seed, then `assert.ps1`, which migrates and re-runs): each
   attachment, including `notes?v1.txt` and one with a 250-character comment, is on the target once after the first
   run and after a re-run.
