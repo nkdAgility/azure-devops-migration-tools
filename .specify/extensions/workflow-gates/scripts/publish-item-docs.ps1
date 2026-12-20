@@ -1,7 +1,9 @@
 # Publishes the current item's own documents to its own issue, in "artifacts" mode. It needs no permission: it writes
 # only to the item's issue, and only the files in the item's folder. With "files" it does nothing.
+#   pwsh .specify/extensions/workflow-gates/scripts/publish-item-docs.ps1 [-Id <issue>]
+param($Id)
 $ErrorActionPreference = 'Stop'
-$id = (Get-Content .specify/items/current.json -Raw | ConvertFrom-Json).number
+$id = if ($Id) { "$Id".TrimStart('#') } else { (Get-Content .specify/items/current.json -Raw | ConvertFrom-Json).number }
 Import-Module (Join-Path $PSScriptRoot '..\workflow\Workflow.psm1') -Force
 if ((Get-ItemDocsMode '.') -ne 'artifacts') { "publish-item-docs: itemDocs is 'files'; nothing to publish."; exit 0 }
 # No folder means nothing was compared: say so, never "already match".

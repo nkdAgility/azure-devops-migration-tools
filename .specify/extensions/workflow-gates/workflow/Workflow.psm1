@@ -336,7 +336,7 @@ function Get-ItemArtifacts([string]$Root = '.', $Id) {
     $r = Get-ItemDocsRepoArgs $Root
     Push-Location $Root
     try {
-        $j = gh issue artifact list $Id @r --json number,name 2>$null
+        $j = gh issue artifact list $Id @r --limit 1000 --json number,name 2>$null
         if ($LASTEXITCODE -ne 0) { throw "could not list the artifacts on #$Id" }
         @($j | ConvertFrom-Json)
     } finally { Pop-Location }
@@ -381,7 +381,14 @@ function Publish-ItemDocs([string]$Root = '.', $Id) {
     $retroOnly = (Get-ItemDocsMode $Root) -ne 'artifacts'
     if ($retroOnly -and -not @(Get-ItemDocFiles $Root $Id | Where-Object { $_.rel -eq 'retro.md' })) { return @() }
     $r = Get-ItemDocsRepoArgs $Root
+    # One publish per item at a time, across every worktree of the repo: two at once on a new issue each create a set.
+    $common = "$(git -C $Root rev-parse --path-format=absolute --git-common-dir 2>$null)".Trim()
+    $lockPath = Join-Path $(if ($common) { $common } else { [IO.Path]::GetTempPath() }) "publish-item-docs-$Id.lock"
+    $lock = $null
+    foreach ($i in 1..120) { try { $lock = [IO.File]::Open($lockPath, 'OpenOrCreate', 'ReadWrite', 'None'); break } catch { Start-Sleep -Milliseconds 500 } }
+    if (-not $lock) { throw "another publish of #$Id is still running ($lockPath); try again when it ends" }
     $existing = @(Get-ItemArtifacts $Root $Id)
+    $dups = @($existing | Group-Object name | Where-Object Count -gt 1 | ForEach-Object { "$($_.Name) ($((@($_.Group.number) | Sort-Object { [int]$_ }) -join ', '))" })
     $done = @()
     Push-Location $Root
     try {
@@ -404,7 +411,8 @@ function Publish-ItemDocs([string]$Root = '.', $Id) {
                 }
             } finally { Remove-Item $tmp -ErrorAction SilentlyContinue }
         }
-    } finally { Pop-Location }
+    } finally { Pop-Location; $lock.Dispose() }
+    if ($dups.Count) { throw "#$Id has duplicate artifacts: $($dups -join '; '). Only the first of each was updated; delete the later ones, then publish again." }
     $done
 }
 
