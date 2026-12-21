@@ -4,7 +4,7 @@
 #   design.ps1 -Request -Item <id> -What "<what is asked>"                  any agent: a new request, printed with its number
 #   design.ps1 -Impact -Id <d> -Pages a,b -Boards x,y [-PageChange "<what>" -Words "<his words>"]
 #   design.ps1 -Drawn -Id <d> -Board <name> -Artifact <name>                one per board; the last moves it to Checking
-#   design.ps1 -Checked -Id <d>                                             reads .specify/reviews/design-check-<d>.md
+#   design.ps1 -Checked -Id <d>                                             reads .specify/reviews/design-check-<d>.md and design-usability-<d>.md
 #   design.ps1 -Approved -Id <d> -Words "<his words>"                       the operator's approval of that exact design
 #   design.ps1 -Integrated -Id <d>                                          after the boards are committed to the design folder
 #   design.ps1 -HandedOff -Id <d> -Told "WKR-1,WKR-2"
@@ -31,6 +31,7 @@ function Set-DesignState([string]$To, [string]$Why) {
     $s.designs["$Id"] = $d; & $write $s; "design $Id is now $To"
 }
 $review = Join-Path $Root ".specify/reviews/design-check-$Id.md"
+$usability = Join-Path $Root ".specify/reviews/design-usability-$Id.md"
 
 if ($Request) {
     if (-not $Item -or -not "$What".Trim()) { Stop-Refused 'a request names the item (-Item) and what is asked (-What)' }
@@ -71,9 +72,12 @@ if ($Drawn) {
 if ($Checked) {
     Assert-State 'Checking'
     if (-not (Test-Path $review)) { Stop-Refused "no check report: the independent reviewer writes $review" }
+    if (-not (Test-Path $usability)) { Stop-Refused "no usability report: the usability reviewer writes $usability" }
     & pwsh -NoProfile -File (Join-Path $PSScriptRoot 'open-findings.ps1') -File $review
     if ($LASTEXITCODE -ne 0) { Set-DesignState 'Drawing' 'the check found contradictions, duplicates or inconsistencies'; exit 1 }
-    $d.checkHash = (Get-FileHash $review -Algorithm SHA256).Hash
+    & pwsh -NoProfile -File (Join-Path $PSScriptRoot 'open-findings.ps1') -File $usability
+    if ($LASTEXITCODE -ne 0) { Set-DesignState 'Drawing' 'the usability check found Critical or High findings'; exit 1 }
+    $d.checkHash = (Get-FileHash $review -Algorithm SHA256).Hash + (Get-FileHash $usability -Algorithm SHA256).Hash
     Set-DesignState 'In review' 'the check is clean'
     exit 0
 }
