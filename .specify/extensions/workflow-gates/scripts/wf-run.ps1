@@ -58,7 +58,13 @@ try {
         $dc = Get-Content .specify/memory/done-checks.json -Raw | ConvertFrom-Json
         foreach ($k in 'build', 'test') {
             foreach ($seg in @("$($dc.$k)" -split ';' | ForEach-Object { $_.Trim() } | Where-Object { $_ -and $_ -notmatch '^\$env:' })) {
-                $w = @($seg -split '\s+' | Select-Object -First 2)
+                $ws = @($seg -split '\s+')
+                # A pwsh command is allowed only for its own script ("pwsh -NoProfile -File ./Build.ps1 *"), never for any
+                # pwsh call: its words run up to and including the script, the first word after pwsh not starting with "-".
+                $w = if ($ws[0] -match '^(pwsh|powershell)(\.exe)?$') {
+                    $i = 1; while ($i -lt $ws.Count -and $ws[$i] -like '-*') { $i++ }
+                    if ($i -lt $ws.Count) { @($ws[0..$i]) } else { @() }
+                } else { @($ws | Select-Object -First 2) }
                 if ($w.Count) { $allowed += "PowerShell($($w -join ' ') *)"; $allowed += "PowerShell($($w -join ' '))" }
             }
         }
