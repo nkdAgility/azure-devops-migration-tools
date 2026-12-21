@@ -33,9 +33,10 @@ if (-not $have) {
         if (-not $token) { throw "$name $Version is not installed, and the GitHub CLI is not signed in: $fix" }
     }
     $feed = 'https://nuget.pkg.github.com/nkdAgility/index.json'
-    if (-not (Get-PSResourceRepository -Name nkdAgility-GitHub -ErrorAction SilentlyContinue)) {
-        Register-PSResourceRepository -Name nkdAgility-GitHub -Uri $feed -Trusted
-    }
+    # The token goes to this repository's address, so an existing registration must point at the nkdAgility feed.
+    $existing = Get-PSResourceRepository -Name nkdAgility-GitHub -ErrorAction SilentlyContinue
+    if (-not $existing) { Register-PSResourceRepository -Name nkdAgility-GitHub -Uri $feed -Trusted }
+    elseif ("$($existing.Uri)".TrimEnd('/') -ne $feed) { throw "the PowerShell repository nkdAgility-GitHub points to $($existing.Uri), not $feed: remove it (Unregister-PSResourceRepository nkdAgility-GitHub) and run again" }
     $cred = [pscredential]::new('token', (ConvertTo-SecureString $token -AsPlainText -Force))
     try { Install-PSResource $name -Version $Version -Repository nkdAgility-GitHub -Credential $cred -Scope CurrentUser -TrustRepository -Reinstall -ErrorAction Stop }
     catch {
