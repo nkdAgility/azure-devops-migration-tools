@@ -20,14 +20,14 @@ if ($env:AMTE2E_SCENARIOS_PATH) {
 
 $have = Get-Module -ListAvailable $name | Where-Object { "$($_.Version)" -eq $Version } | Select-Object -First 1
 if (-not $have) {
-    $fix = "run 'gh auth refresh -s read:packages' (or 'gh auth login -s read:packages')"
+    $fix = "run 'gh auth refresh -h github.com -s read:packages' (or 'gh auth login -h github.com -s read:packages')"
     if ($env:GITHUB_ACTIONS -eq 'true') {
         $token = $env:GITHUB_TOKEN; $from = 'the workflow''s GITHUB_TOKEN'
         if (-not $token) { throw "$name $Version is not installed: pass the workflow's GITHUB_TOKEN (with packages: read) to this step" }
     } else {
         # The stored login only: gh reads GITHUB_TOKEN and GH_TOKEN before it, so both are hidden while it is asked.
         $hidden = @{ GITHUB_TOKEN = $env:GITHUB_TOKEN; GH_TOKEN = $env:GH_TOKEN }
-        try { $env:GITHUB_TOKEN = $null; $env:GH_TOKEN = $null; $token = "$(gh auth token 2>$null)".Trim() }
+        try { $env:GITHUB_TOKEN = $null; $env:GH_TOKEN = $null; $token = "$(gh auth token --hostname github.com 2>$null)".Trim() }
         finally { $env:GITHUB_TOKEN = $hidden.GITHUB_TOKEN; $env:GH_TOKEN = $hidden.GH_TOKEN }
         $from = 'your GitHub CLI login'
         if (-not $token) { throw "$name $Version is not installed, and the GitHub CLI is not signed in: $fix" }
