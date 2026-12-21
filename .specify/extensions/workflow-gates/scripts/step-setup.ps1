@@ -21,5 +21,15 @@ $json = @($out | ForEach-Object { "$_".Trim() } | Where-Object { $_ -like '{*' -
 if (-not $json) { Write-Error "step-setup: $($call.file) printed no JSON for the $Step step: $(($out | ForEach-Object { "$_" }) -join ' ')"; exit 1 }
 New-Item -ItemType Directory -Force .specify | Out-Null
 [IO.File]::WriteAllText((Join-Path (Get-Location) '.specify/step-setup.json'), $json + "`n")
+# Before implement, what is already changed is recorded (.specify/step-baseline.json: HEAD and each changed file's
+# hash), so wf-check -Check changed counts only what the step itself changes.
+if ($Step -eq 'implement') {
+    $files = [ordered]@{}
+    foreach ($f in @(@(git diff --name-only HEAD 2>$null) + @(git ls-files --others --exclude-standard 2>$null) | Where-Object { $_ } | Sort-Object -Unique)) {
+        $files[$f] = if (Test-Path -LiteralPath $f -PathType Leaf) { "$(git hash-object -- $f 2>$null)".Trim() } else { 'deleted' }
+    }
+    $base = [ordered]@{ head = "$(git rev-parse HEAD 2>$null)".Trim(); files = $files }
+    [IO.File]::WriteAllText((Join-Path (Get-Location) '.specify/step-baseline.json'), ($base | ConvertTo-Json -Depth 4) + "`n")
+}
 "step-setup: $Step setup saved to .specify/step-setup.json"
 exit 0

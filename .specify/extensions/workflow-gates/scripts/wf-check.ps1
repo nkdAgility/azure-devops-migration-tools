@@ -53,8 +53,17 @@ switch ($Check) {
     'changed' {
         Push-Location $Root
         try {
-            $changed = @(@(git diff --name-only "$Base...HEAD" 2>$null) + @(git diff --name-only HEAD 2>$null) + @(git ls-files --others --exclude-standard 2>$null) |
-                Where-Object { $_ -and $_ -notmatch '^(specs/|\.specify/|\.[^/]+/worktrees/)' } | Sort-Object -Unique)
+            # With a baseline from step-setup, only what changed since the step started counts: commits made since, and
+            # files whose content differs from what was already there. Without one, everything since $Base counts.
+            $bl = $null; if (Test-Path .specify/step-baseline.json) { try { $bl = Get-Content .specify/step-baseline.json -Raw | ConvertFrom-Json -AsHashtable } catch { $bl = $null } }
+            $all = if ($bl -and $bl['head']) {
+                $was = $bl['files']; if (-not $was) { $was = @{} }
+                @(git diff --name-only "$($bl['head'])..HEAD" 2>$null) +
+                @(@(git diff --name-only HEAD 2>$null) + @(git ls-files --others --exclude-standard 2>$null) | Where-Object { $_ } | Where-Object {
+                    $now = if (Test-Path -LiteralPath $_ -PathType Leaf) { "$(git hash-object -- $_ 2>$null)".Trim() } else { 'deleted' }
+                    -not $was.ContainsKey($_) -or $was[$_] -ne $now })
+            } else { @(git diff --name-only "$Base...HEAD" 2>$null) + @(git diff --name-only HEAD 2>$null) + @(git ls-files --others --exclude-standard 2>$null) }
+            $changed = @($all | Where-Object { $_ -and $_ -notmatch '^(specs/|\.specify/|\.[^/]+/worktrees/|\.[^/]+/skills/speckit-)' } | Sort-Object -Unique)
             if (-not $changed.Count) { $failures.Add("no change: the fix step changed nothing outside specs/ and .specify/ (refused permission, or no edit made)") }
         } finally { Pop-Location }
     }
