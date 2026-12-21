@@ -36,7 +36,7 @@ if (-not $have) {
     # The token goes to this repository's address, so an existing registration must point at the nkdAgility feed.
     $existing = Get-PSResourceRepository -Name nkdAgility-GitHub -ErrorAction SilentlyContinue
     if (-not $existing) { Register-PSResourceRepository -Name nkdAgility-GitHub -Uri $feed -Trusted }
-    elseif ("$($existing.Uri)".TrimEnd('/') -ne $feed) { throw "the PowerShell repository nkdAgility-GitHub points to $($existing.Uri), not $feed: remove it (Unregister-PSResourceRepository nkdAgility-GitHub) and run again" }
+    elseif ("$($existing.Uri)".TrimEnd('/') -ne $feed) { throw "the PowerShell repository nkdAgility-GitHub points to $($existing.Uri), not ${feed}: remove it (Unregister-PSResourceRepository nkdAgility-GitHub) and run again" }
     $cred = [pscredential]::new('token', (ConvertTo-SecureString $token -AsPlainText -Force))
     try { Install-PSResource $name -Version $Version -Repository nkdAgility-GitHub -Credential $cred -Scope CurrentUser -TrustRepository -Reinstall -ErrorAction Stop }
     catch {
