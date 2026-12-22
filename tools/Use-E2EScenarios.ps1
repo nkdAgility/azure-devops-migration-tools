@@ -7,7 +7,7 @@
 # Otherwise the pinned version is installed from GitHub Packages when it is missing. On a workstation that uses only
 # the GitHub CLI's stored login (gh auth login), which needs read:packages; GITHUB_TOKEN and GH_TOKEN are ignored there,
 # since a stray one would hide the login. In GitHub Actions (GITHUB_ACTIONS=true) it uses the workflow's GITHUB_TOKEN.
-param([string]$Version = '0.1.0')
+param([string]$Version = '0.2.0')
 $ErrorActionPreference = 'Stop'
 $name = 'AzureDevOpsMigration.E2EScenarios'
 
