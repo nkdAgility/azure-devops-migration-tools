@@ -92,6 +92,18 @@ function Get-DirectToMainRefusal([string]$dir, [string[]]$pa) {
             }
             $sawWorkflow = $true; continue
         }
+        # An 'architecture:' commit (the architect's) goes to main directly when it touches only the architecture docs
+        # and the documents Integrating reconciles: specs and READMEs.
+        if ($subject0 -match '^architecture(\([^)]*\))?:') {
+            $wa = try { Get-Content $cfgPath -Raw | ConvertFrom-Json } catch { $null }
+            if ($wa -and $wa.PSObject.Properties['architect'] -and $wa.architect -eq $false) { return "commit $($c.Substring(0,8)) is an architecture change, but this repo has no architect (architect is false in workflow.json)." }
+            Import-Module (Join-Path $PSScriptRoot '..\workflow\Workflow.psm1') -Force
+            $drA = if ($wa -and $wa.PSObject.Properties['docsRoot'] -and "$($wa.docsRoot)".Trim()) { "$($wa.docsRoot)".Trim().Trim('/').Replace('\', '/') } elseif ($wa -and $wa.PSObject.Properties['specRoot'] -and "$($wa.specRoot)".Trim()) { "$($wa.specRoot)".Trim().Trim('/').Replace('\', '/') } else { 'docs/specs' }
+            foreach ($f in @(git -C $dir diff-tree --no-commit-id --name-only -r --root $c)) {
+                if (-not ((Test-ArchitectureDoc $f $drA) -or $f -like 'specs/*' -or $f -match '(^|/)README\.md$')) { return "commit $($c.Substring(0,8)) is an architecture change but touches $f, outside the architecture docs, specs and READMEs." }
+            }
+            $sawWorkflow = $true; continue
+        }
         if ($noKinds) { return 'pushing to main is blocked. Merge through a PR and the merge queue (only an approved workflow: change goes to main directly).' }
         # The files nkda-speckit syncs are control paths: a commit changing them goes to main only as the sync itself,
         # whatever its kind (a worker once committed a one-line edit to them as 'chore' and nothing stopped it).
@@ -340,6 +352,23 @@ if ($top3 -and $hand.Count -and -not $isDesigner) {
             $full.Replace('\', '/').StartsWith(([IO.Path]::GetFullPath((Join-Path $top3 $canvas))).Replace('\', '/') + '/', [StringComparison]::OrdinalIgnoreCase)
         }) | Select-Object -First 1
         if ($dHit) { [Console]::Error.WriteLine("guard: $dHit is in the design folder ($canvas), which only the UX designer changes: the chat named DESIGNER - <repo> in the main checkout (/speckit-workflow-gates-designer names it). Otherwise send it a design request: design.ps1 -Request -Item <id> -What `"<what is needed>`"."); exit 2 }
+    }
+}
+# The architecture docs (under docsRoot) are changed only by the architect: the chat named ARCHITECT, in the main
+# checkout. Any other agent sends the architect a request instead.
+$isArchitect = $inMain -and "$titleD" -match '^\s*ARCHITECT\b'
+if ($top3 -and $hand.Count -and -not $isArchitect) {
+    $wjA = Join-Path $top3 '.specify/memory/workflow.json'
+    $wa = if (Test-Path $wjA) { try { Get-Content $wjA -Raw | ConvertFrom-Json } catch { $null } } else { $null }
+    if ($wa -and -not ($wa.PSObject.Properties['architect'] -and $wa.architect -eq $false)) {
+        Import-Module (Join-Path $PSScriptRoot '..\workflow\Workflow.psm1') -Force
+        $drA = if ($wa.PSObject.Properties['docsRoot'] -and "$($wa.docsRoot)".Trim()) { "$($wa.docsRoot)".Trim().Trim('/').Replace('\', '/') } elseif ($wa.PSObject.Properties['specRoot'] -and "$($wa.specRoot)".Trim()) { "$($wa.specRoot)".Trim().Trim('/').Replace('\', '/') } else { 'docs/specs' }
+        $topFull = [IO.Path]::GetFullPath($top3).Replace('\', '/').TrimEnd('/') + '/'
+        $aHit = @($hand | Where-Object { $_ } | Where-Object {
+            $full = $(if ([IO.Path]::IsPathRooted("$_")) { [IO.Path]::GetFullPath("$_") } else { [IO.Path]::GetFullPath((Join-Path $base3 "$_")) }).Replace('\', '/')
+            $full.StartsWith($topFull, [StringComparison]::OrdinalIgnoreCase) -and (Test-ArchitectureDoc $full.Substring($topFull.Length) $drA)
+        }) | Select-Object -First 1
+        if ($aHit) { [Console]::Error.WriteLine("guard: $aHit is an architecture doc, which only the architect changes: the chat named ARCHITECT - <repo> in the main checkout (/speckit-workflow-gates-architect names it; start one if none is running). Otherwise send it a request: arch.ps1 -Request -Item <id> -What `"<what is needed>`"."); exit 2 }
     }
 }
 

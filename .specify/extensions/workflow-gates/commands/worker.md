@@ -90,6 +90,8 @@ If the work needs a permanent name the agreed spec does not list, stop. Tag it w
 
 A worker who finds a design conflict, in a repo with a UX designer (`designer` is not false in workflow.json), sends it to the UX designer as a design request (`design.ps1 -Request -Item <id> -What "<the conflict>"`) and goes on with other work. In a repo without one, it asks the operator.
 
+A worker whose item needs a naming or system change (a system, module, seam, interaction, data contract, storage location, authentication or access rule, port, adapter, API route, MCP tool, or permanent name), in a repo with an architect (`architect` is not false in workflow.json), sends it to the architect as a request (`arch.ps1 -Request -Item <id> -What "<what is needed>"`) and goes on with other work. When no architect chat is running, it starts one named `ARCHITECT - <repo>`. Before moving to In review, it asks the architect for the blind check of its diff.
+
 ## Never ask about a required step
 
 Never ask the operator whether to take a step the workflow already requires (a gate, a check, `pr-ready`, the retro): take it. Ask the operator only what `ask-approver` allows: a decision only he can make.
