@@ -54,6 +54,8 @@ try {
     if ($title -and $title -match '^\s*MANAGER\b') { $isManager = $true } else { $isManager = $false }
     # The UX designer's chat (DESIGNER, in the main checkout) is neither a worker's nor the manager's: nothing to check.
     if ($title -and $title -match '^\s*DESIGNER\b') { exit 0 }
+    # The same for the architect's chat (ARCHITECT, in the main checkout).
+    if ($title -and $title -match '^\s*ARCHITECT\b') { exit 0 }
     $cur = Join-Path $root '.specify/items/current.json'
     if (-not (Test-Path $cur) -or $isManager) {
         # The manager's check runs only in the main checkout (not a worktree) of a repo with a workflow.
