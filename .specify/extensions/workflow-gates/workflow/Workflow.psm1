@@ -1893,7 +1893,7 @@ function Test-Move {
         if ($shift.name -eq 'Ready') {
             $bs = Read-BoardState
             if ($bs.ContainsKey('designs')) {
-                $open = @($bs['designs'].Keys | Where-Object { "$($bs['designs'][$_]['item'])" -eq "$($Item.id)" -and "$($bs['designs'][$_]['state'])" -ne 'Handed off' })
+                $open = @($bs['designs'].Keys | Where-Object { "$($bs['designs'][$_]['item'])" -eq "$($Item.id)" -and "$($bs['designs'][$_]['state'])" -notin @('Handed off', 'Settled') })
                 foreach ($k in $open) { $failures.Add("design $k for this item is in $($bs['designs'][$k]['state']): a screen it touches has no board through Integrating yet (design.ps1 lists it)") }
             }
             # The same for the architecture: every architecture request for the item has reached Handed off.
