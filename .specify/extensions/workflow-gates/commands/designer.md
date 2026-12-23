@@ -41,5 +41,6 @@ Each move is made and checked by `design.ps1`; `pwsh -NoProfile -File .specify/e
 - `speckit-workflow-gates-design-approve`: Integrating and Handed off, after the operator's approval.
 - `speckit-workflow-gates-design-page`: a change to the page list.
 - `design.ps1 -Settled -Id <d> -Words "<his words>"`: a request the operator settles with no change to the design, recorded with his words.
+- `design.ps1 -Withdrawn -Id <d> -Reason "<why>"`: a request raised by mistake, closed before any drawing.
 
 $ARGUMENTS
