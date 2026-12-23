@@ -8,8 +8,9 @@
 #   design.ps1 -Approved -Id <d> -Words "<his words>"                       the operator's approval of that exact design
 #   design.ps1 -Integrated -Id <d>                                          after the boards are committed to the design folder
 #   design.ps1 -HandedOff -Id <d> -Told "WKR-1,WKR-2"
-#   design.ps1 [-Item <id>]                                                 lists the requests and their states
-param([switch]$Request, [switch]$Impact, [switch]$Drawn, [switch]$Checked, [switch]$Approved, [switch]$Integrated, [switch]$HandedOff,
+#   design.ps1 -Settled -Id <d> -Words "<his words>"                         from Requested, Impact or Drawing: settled with no change to the design
+#   design.ps1 [-Item <id>]                                                lists the requests and their states
+param([switch]$Request, [switch]$Impact, [switch]$Drawn, [switch]$Checked, [switch]$Approved, [switch]$Integrated, [switch]$HandedOff, [switch]$Settled,
       [string]$Id, [string]$Item, [string]$What, [string[]]$Pages, [string[]]$Boards, [string]$PageChange, [string]$Words,
       [string]$Board, [string]$Artifact, [string[]]$Told, [string]$Root = '.')
 $ErrorActionPreference = 'Stop'
@@ -24,7 +25,7 @@ $read = { & (Get-Module Workflow) { param($r) $script:StoreRoot = $r; $s = Read-
 $write = { param($s) & (Get-Module Workflow) { param($r, $x) $script:StoreRoot = $r; Write-BoardState $x } (Resolve-Path $Root).Path $s }
 $s = & $read
 $d = if ($Id) { $s.designs["$Id"] } else { $null }
-if (($Impact -or $Drawn -or $Checked -or $Approved -or $Integrated -or $HandedOff) -and -not $d) { Stop-Refused "no design request $Id (design.ps1 lists them)" }
+if (($Impact -or $Drawn -or $Checked -or $Approved -or $Integrated -or $HandedOff -or $Settled) -and -not $d) { Stop-Refused "no design request $Id (design.ps1 lists them)" }
 function Assert-State([string]$Want) { if ("$($d.state)" -ne $Want) { Stop-Refused "design $Id is in $($d.state), not $Want" } }
 function Set-DesignState([string]$To, [string]$Why) {
     $d.state = $To; $d.moves = @(@($d.moves) + @{ to = $To; at = (Get-Date).ToUniversalTime().ToString('o'); why = $Why })
@@ -116,6 +117,15 @@ if ($HandedOff) {
     if (-not $t.Count) { Stop-Refused 'name each worker told (-Told)' }
     $d.told = $t; $d.done = (Get-Date).ToUniversalTime().ToString('o'); $s.designs["$Id"] = $d; & $write $s
     "design $Id handed off to $($t -join ', ')"
+    exit 0
+}
+if ($Settled) {
+    # A request the operator settles with no change to the design: no drawing, nothing to integrate.
+    if ("$($d.state)" -notin @('Requested', 'Drawing')) { Stop-Refused "design $Id is in $($d.state): only a request in Requested, Impact or Drawing can be settled" }
+    if (-not "$Words".Trim()) { Stop-Refused "the operator's words settling this request (-Words)" }
+    if (-not (& (Get-Module Workflow) { param($r, $w) Test-OperatorSaid $r $w } (Resolve-Path $Root).Path $Words)) { Stop-Refused "'$Words' is not in anything the operator typed in this checkout's sessions in the last 3 days" }
+    $d.settled = @{ words = $Words.Trim(); at = (Get-Date).ToUniversalTime().ToString('o') }
+    Set-DesignState 'Settled' 'the operator settled it with no change to the design'
     exit 0
 }
 foreach ($k in @($s.designs.Keys | Sort-Object { [int]$_ })) {
