@@ -3,10 +3,12 @@
 #   1. the working tree is clean (nothing uncommitted or untracked);
 #   2. the branch has a remote branch and matches it (nothing unpushed, nothing to pull);
 #   3. the shared copies under .specify/extensions/ match their source (nkda-speckit's extensions/);
-#   4. the item meets the policy for In review (the build and tests included);
+#   4. the item meets the policy for In review (the build and tests included); for a parent, each of its items the
+#      pull request names ('Refs #n') is in In review or past it;
 #   5. the PR's required CI checks have passed. The end-to-end scenarios run in the merge queue, on the combined result.
 # The source is NKDA_SPECKIT_SOURCE, or `sharedSource` in .specify/memory/workflow.json, relative to the
 # repo's main checkout. In the source repo itself there are no copies to compare.
+[CmdletBinding()]  # an unknown parameter is an error, never ignored
 param([int]$Number)
 $ErrorActionPreference = 'Stop'
 $fail = [Collections.Generic.List[string]]::new()
@@ -109,8 +111,11 @@ if ($temp) { $fail.Add("temporary workflow files are tracked on this branch: $($
 if ((Test-Path .specify/items/current.json) -and -not $isSource) {
     $br = '.specify/reviews/blind-review.md'
     if (-not (Test-Path $br)) { $fail.Add("the blind review has not run ($br is missing)") }
-    else { $last = @(Get-Content $br | Where-Object { $_.Trim() }) | Select-Object -Last 1; $m = [regex]::Match("$last", '^\s*Open findings:\s*(\d+)\s*$')
-        if (-not $m.Success) { $fail.Add("$br does not end with 'Open findings: N'") } elseif ([int]$m.Groups[1].Value -gt 0) { $fail.Add("$br has $($m.Groups[1].Value) open findings") } }
+    else {
+        # open-findings.ps1 is the one reader of the count: the review's Read: section may come before or after it.
+        & pwsh -NoProfile -File (Join-Path $PSScriptRoot 'open-findings.ps1') -File $br 2>&1 | Out-Null
+        if ($LASTEXITCODE -ne 0) { $fail.Add("$br has open findings, or no 'Open findings: N' line after its last finding") }
+    }
     if (-not (Test-Path .specify/reviews/completion-report.md)) { $fail.Add('the completion report has not been written (.specify/reviews/completion-report.md is missing)') }
 }
 
@@ -118,13 +123,18 @@ if ((Test-Path .specify/items/current.json) -and -not $isSource) {
 if (-not $fail.Count -and (Test-Path .specify/items/current.json) -and -not (Test-Path 'extensions/workflow-gates/extension.yml')) {
     $rid = (Get-Content .specify/items/current.json -Raw | ConvertFrom-Json).number
     # An item already in In review or past it (Validating, Delivering) has met that gate: only an earlier one is checked.
-    $past = try {
-        $rcfg = Get-WorkflowConfig -Root '.'; $ritem = & (Get-BoardAdapter $rcfg '.').GetItem "$rid"; $rorder = Get-ItemOrder $rcfg $ritem
-        # A state the item's route skips (a Bug in Validating) is placed by the full order.
-        if ((Get-StateIndex $rorder $ritem.state) -lt 0) { $rorder = @($rcfg.order) }
-        $ri = Get-StateIndex $rorder 'In review'; $ri -ge 0 -and (Get-StateIndex $rorder $ritem.state) -ge $ri
-    } catch { $false }
-    if (-not $past) { $chk = pwsh -NoProfile -File (Join-Path $PSScriptRoot 'move-state.ps1') -Id $rid -To 'In review' -Reason 'pr-ready check' -WhatIf -RunScripts
+    # A parent never enters In review: its work package is checked by its items.
+    $past = $false; $byItems = $false
+    try {
+        $rcfg = Get-WorkflowConfig -Root '.'; $rad = Get-BoardAdapter $rcfg '.'; $ritem = & $rad.GetItem "$rid"
+        $byItems = Test-ReadyByItems $rcfg $ritem
+        if (-not $byItems) { $past = Test-InReviewOrPast $rcfg $ritem }
+    } catch { }
+    if ($byItems) {
+        try { foreach ($p in @(Get-ParentPackageProblems $rcfg $rad $ritem "$($pr.body)")) { $fail.Add($p) } }
+        catch { $fail.Add("#$rid's items could not be checked: $_") }
+    }
+    elseif (-not $past) { $chk = pwsh -NoProfile -File (Join-Path $PSScriptRoot 'move-state.ps1') -Id $rid -To 'In review' -Reason 'pr-ready check' -WhatIf -RunScripts
     if ($LASTEXITCODE -ne 0) { $fail.Add("#$rid does not meet the policies for In review yet: $(($chk | Select-Object -Skip 1) -join ' ')") } }
 }
 if (-not $fail.Count -and $pr) {

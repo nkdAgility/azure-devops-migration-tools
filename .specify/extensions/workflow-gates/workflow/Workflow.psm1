@@ -85,6 +85,29 @@ function Get-ItemOrder($Config, $Item) {
     elseif ((Test-IsParent $Item) -and $Config.ContainsKey('parentOrder')) { $Config.parentOrder }
     else { @($Config.order | Where-Object { $_ -notin $skip }) }
 }
+function Test-InReviewOrPast($Config, $Item) {
+    # A state the item's route skips (a Bug in Validating) is placed by the full order.
+    $order = @(Get-ItemOrder $Config $Item)
+    if ((Get-StateIndex $order 'In review') -lt 0 -or (Get-StateIndex $order "$($Item.state)") -lt 0) { $order = @($Config.order) }
+    $ri = Get-StateIndex $order 'In review'
+    $ri -ge 0 -and (Get-StateIndex $order "$($Item.state)") -ge $ri
+}
+function Test-ReadyByItems($Config, $Item) {
+    # A parent whose route has no In review: its work package is ready by its items, never by its own move.
+    (Test-IsParent $Item) -and (Get-StateIndex @(Get-ItemOrder $Config $Item) 'In review') -lt 0
+}
+function Get-ParentPackageProblems($Config, $Adapter, $Parent, [string]$Body) {
+    # The items of the work package are the parent's items the pull request names ('Refs #n'): each is in In review or
+    # past it.
+    $named = @([regex]::Matches($Body, '(?i)\brefs?\s+#(\d+)\b') | ForEach-Object { $_.Groups[1].Value } | Select-Object -Unique)
+    $mine = @(@($Parent.children) | ForEach-Object { "$_" } | Where-Object { $_ -in $named })
+    if (-not $mine.Count) { return @("the pull request names none of #$($Parent.id)'s items: add 'Refs #n' for each item in this work package") }
+    @(foreach ($n in $mine) {
+        $it = & $Adapter.GetItem $n
+        if (-not $it) { "#$n could not be read" }
+        elseif (-not (Test-InReviewOrPast $Config $it)) { "#$n is in $($it.state), not In review or past it" }
+    })
+}
 function Get-EvidenceItem($Item, $Adapter, [string]$Root = '.') {
     # An item of a parent has no spec of its own: unless it has its own record, its evidence is its parent's.
     if (-not ($Item -is [System.Collections.IDictionary] -and $Item.Contains('parent') -and $Item['parent'])) { return $Item }
@@ -374,12 +397,35 @@ function Get-ItemDocFiles([string]$Root = '.', $Id) {
     @(Get-ChildItem $folder -File -Recurse | ForEach-Object { @{ rel = [IO.Path]::GetRelativePath($folder, $_.FullName).Replace('\', '/'); path = $_.FullName } })
 }
 
+function Get-PersonalDataProblems([string]$Root = '.', $Files) {
+    # The lines of these files that hold a user's home path (as a path, or as an agent's encoded project folder name) or
+    # the git user's full name. An issue may be public, and an artifact keeps every version. Names the file, the line
+    # and the kind, never the text itself. Placeholders and build-agent accounts are nobody's home path.
+    $skip = '(?!<|%|\$|\{|\*|\.|(?:name|user|username|you|me|public|default|runner|runneradmin|vsts|vscode|node|app|site|root)(?![\w.-]))'
+    $windows = "(?i)\b[a-z]:[\\/]+Users[\\/]+$skip[^\\/\s]"
+    $unix = "(?<![\w.~-])(?:/mnt)?(?:/[a-z])?/(?:Users|home)/$skip[^/\s]+/"
+    $encoded = "\b[A-Za-z]--Users-$skip\w"
+    $name = "$(git -C $Root config user.name 2>$null)".Trim()
+    $full = if ($name -match '\S\s+\S') { '(?i)(?<!\w)' + ((@($name -split '\s+') | ForEach-Object { [regex]::Escape($_) }) -join '\s+') + '(?!\w)' } else { $null }
+    @(foreach ($f in @($Files)) {
+        $n = 0
+        foreach ($l in [IO.File]::ReadAllLines($f.path)) {
+            $n++
+            if ($l -match $windows -or $l -cmatch $unix -or $l -cmatch $encoded) { "$($f.rel) line $n (a user's home path)" }
+            if ($full -and $l -match $full) { "$($f.rel) line $n (the git user's full name)" }
+        }
+    })
+}
+
 function Publish-ItemDocs([string]$Root = '.', $Id) {
     # In "artifacts" mode, publishes each file of the item's folder as an artifact on its issue: created when new,
     # edited only when its text changed (so the version history holds real changes only). Returns what it changed.
     # In "files" mode only the retrospective note, retro.md, is published: it is always kept on the issue.
     $retroOnly = (Get-ItemDocsMode $Root) -ne 'artifacts'
     if ($retroOnly -and -not @(Get-ItemDocFiles $Root $Id | Where-Object { $_.rel -eq 'retro.md' })) { return @() }
+    # Checked before anything is sent: nothing is published while one of the files holds personal data.
+    $personal = @(Get-PersonalDataProblems $Root @(Get-ItemDocFiles $Root $Id | Where-Object { -not $retroOnly -or $_.rel -eq 'retro.md' }))
+    if ($personal.Count) { throw "nothing was published: remove the personal data from $($personal -join '; ')" }
     $r = Get-ItemDocsRepoArgs $Root
     # One publish per item at a time, across every worktree of the repo: two at once on a new issue each create a set.
     $common = "$(git -C $Root rev-parse --path-format=absolute --git-common-dir 2>$null)".Trim()
@@ -2468,6 +2514,6 @@ function Test-IsFixedApprovalPhrase([string]$Words) {
     $w -match '^(?:(?:yes|ok|okay|sure)\s)?(?:yes|y|ok|okay|sure|lgtm|go|go ahead|proceed|continue|confirm(?:ed)?|approve[ds]?|accept(?:ed)?|agree[ds]?)(?:\s(?:it|this|that|all|now|the\s)?\s?(?:revised\s)?(?:spec|plan|package|work package|wp|changes?)?(?:\s?as written|\sas is|\sand build)?)?$'
 }
 
-Export-ModuleMember -Function Set-StoredItemConfig, Get-StoredItemConfigHash, Get-ItemConfig, Get-RunGate, Test-GateApproved, Test-AtGate, Get-WorktreeLeftovers, Get-ItemPackages, Update-RunOldPaths, Get-GateTextProblem, Get-ApprovalWordingProblems, Get-WipCount,Get-E2EProofProblem, Test-ArchitectureDoc, Test-RepoRuleFile, Add-StoredChange, Get-StoredChange, Test-ApprovedChangeBlob, Add-StoredTargetedRun, Test-NoCodeChange, Test-CodeFile, Get-CodeOnly, Get-StoredCodeVerdict, Set-StoredCodeVerdict, Get-StoredProof, Set-StoredRepro, Get-StoredRepro, Set-StoredProof, Get-RecordTermsHash, Test-GateVerdict, Get-StoredGate, Set-StoredGate, Test-OperatorActed, Get-OperatorQuestions, Test-QuestionsNeedReview, Set-StoredWait, Clear-StoredWait, Get-StoredWait, Get-WaitGone, Get-ItemWait, Format-Wait, Get-NextStep, Get-ItemWorktrees, Get-StaffingRows, Get-StaffingActions, Test-OperatorSaid, Get-ItemOutstandingWork, Get-BuildState, Test-BeforeBuilding, Test-IsFixedApprovalPhrase, Get-WorkerPrefix, Get-RouteMismatch, Get-OtherItemPrs, Get-TitleWords, Get-DuplicateCandidates, Test-IsSyncedPath, Get-SyncedChangeRefusal, New-ManagerDir, Set-StoredApproval, Get-StoredConfidence, Set-StoredConfidence, Get-BuildCommands, Get-EvidenceItem, Get-TopicBranch, Get-SupportedState, Get-AdoptionPlan, Format-AdoptionPlan, Invoke-AdoptionApply, Test-IsParent, Get-ItemOrder, Get-WorkflowConfig, Get-WorkflowConfigProblem, Get-OperatorOnlyMatch, Get-StateIndex, Get-PullOrder, Test-IsExpedited, Get-AssumptionProblem, Get-SharedDriftAt, Get-SliceLayers, Get-SliceProblem, Get-CategoryState, Get-EntryState, Test-StateFlag, Test-IsFinished, Get-StateDef, New-FileBoardAdapter, New-GitHubBoardAdapter, Get-BoardAdapter,
+Export-ModuleMember -Function Get-PersonalDataProblems, Test-InReviewOrPast, Test-ReadyByItems, Get-ParentPackageProblems, Set-StoredItemConfig, Get-StoredItemConfigHash, Get-ItemConfig, Get-RunGate, Test-GateApproved, Test-AtGate, Get-WorktreeLeftovers, Get-ItemPackages, Update-RunOldPaths, Get-GateTextProblem, Get-ApprovalWordingProblems, Get-WipCount,Get-E2EProofProblem, Test-ArchitectureDoc, Test-RepoRuleFile, Add-StoredChange, Get-StoredChange, Test-ApprovedChangeBlob, Add-StoredTargetedRun, Test-NoCodeChange, Test-CodeFile, Get-CodeOnly, Get-StoredCodeVerdict, Set-StoredCodeVerdict, Get-StoredProof, Set-StoredRepro, Get-StoredRepro, Set-StoredProof, Get-RecordTermsHash, Test-GateVerdict, Get-StoredGate, Set-StoredGate, Test-OperatorActed, Get-OperatorQuestions, Test-QuestionsNeedReview, Set-StoredWait, Clear-StoredWait, Get-StoredWait, Get-WaitGone, Get-ItemWait, Format-Wait, Get-NextStep, Get-ItemWorktrees, Get-StaffingRows, Get-StaffingActions, Test-OperatorSaid, Get-ItemOutstandingWork, Get-BuildState, Test-BeforeBuilding, Test-IsFixedApprovalPhrase, Get-WorkerPrefix, Get-RouteMismatch, Get-OtherItemPrs, Get-TitleWords, Get-DuplicateCandidates, Test-IsSyncedPath, Get-SyncedChangeRefusal, New-ManagerDir, Set-StoredApproval, Get-StoredConfidence, Set-StoredConfidence, Get-BuildCommands, Get-EvidenceItem, Get-TopicBranch, Get-SupportedState, Get-AdoptionPlan, Format-AdoptionPlan, Invoke-AdoptionApply, Test-IsParent, Get-ItemOrder, Get-WorkflowConfig, Get-WorkflowConfigProblem, Get-OperatorOnlyMatch, Get-StateIndex, Get-PullOrder, Test-IsExpedited, Get-AssumptionProblem, Get-SharedDriftAt, Get-SliceLayers, Get-SliceProblem, Get-CategoryState, Get-EntryState, Test-StateFlag, Test-IsFinished, Get-StateDef, New-FileBoardAdapter, New-GitHubBoardAdapter, Get-BoardAdapter,
     Get-ItemEvidence, Get-Section, Get-ItemMoves, Get-StateSince, Test-Check, Test-Move, Move-WorkItem, Invoke-WorkflowManager, Format-AttentionList, Get-OpenQuestions, Sync-ItemWatch,
     Get-SpecAgreed, Get-SpecApprovalProblem, Get-SpecApproval, Get-StoredSpec, Set-StoredSpecPresented, Set-StoredSpecApproval, Add-StoredSpecFix, Get-CurrentItemId, Get-StoredApproval,Resolve-SpecPath, Get-SharedSource, Get-RetroNote, Get-TextHash, Test-TextHash, Get-ItemFolder, Get-ItemRecordPath, New-ItemFolder, Get-ItemDocsMode, Get-ArtifactName, Get-ItemArtifacts, Get-ItemArtifactText, Get-ItemArtifactVersions, Get-ItemDocFiles, Publish-ItemDocs, Get-ItemDocsDrift, Restore-ItemDocs, Get-ItemDocsRepoArgs, Get-LastActivity, Get-StoredWkr, Get-ItemRoot, Get-StoredWorktree, Set-StoredWorktree, Get-FrontMatter, Get-SkillText, Get-SkillCopies, Resolve-SkillsFolder, Get-SharedDrift
