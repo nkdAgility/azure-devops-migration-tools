@@ -8,7 +8,7 @@
 #   design.ps1 -Approved -Id <d> -Words "<his words>"                       the operator's approval of that exact design
 #   design.ps1 -Integrated -Id <d>                                          after the boards are committed to the design folder
 #   design.ps1 -HandedOff -Id <d> -Told "WKR-1,WKR-2"
-#   design.ps1 -Settled -Id <d> -Words "<his words>"                         from Requested, Impact or Drawing: settled with no change to the design
+#   design.ps1 -Settled -Id <d> -Words "<his words>"                         any time before he approves the design: settled with no change to the design
 #   design.ps1 -Withdrawn -Id <d> -Reason "<why>"                            from Requested or Impact: raised by mistake, before any drawing
 #   design.ps1 [-Item <id>]                                               lists the requests and their states
 param([switch]$Request, [switch]$Impact, [switch]$Drawn, [switch]$Checked, [switch]$Approved, [switch]$Integrated, [switch]$HandedOff, [switch]$Settled, [switch]$Withdrawn, [string]$Reason,
@@ -122,7 +122,7 @@ if ($HandedOff) {
 }
 if ($Settled) {
     # A request the operator settles with no change to the design: no drawing, nothing to integrate.
-    if ("$($d.state)" -notin @('Requested', 'Drawing')) { Stop-Refused "design $Id is in $($d.state): only a request in Requested, Impact or Drawing can be settled" }
+    if ("$($d.state)" -notin @('Requested', 'Drawing', 'Checking', 'In review')) { Stop-Refused "design $Id is in $($d.state): only a request in Requested, Impact, Drawing, Checking or In review can be settled" }
     if (-not "$Words".Trim()) { Stop-Refused "the operator's words settling this request (-Words)" }
     if (-not (& (Get-Module Workflow) { param($r, $w) Test-OperatorSaid $r $w } (Resolve-Path $Root).Path $Words)) { Stop-Refused "'$Words' is not in anything the operator typed in this checkout's sessions in the last 3 days" }
     $d.settled = @{ words = $Words.Trim(); at = (Get-Date).ToUniversalTime().ToString('o') }
