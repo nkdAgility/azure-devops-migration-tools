@@ -24,6 +24,8 @@ Never ask for or add wording that only says what does not happen, unless a reade
 
 Ask the operator only for decisions about the product, its design or its architecture. A correction that changes none of these needs no approval: make it or drop it. Never repeat a question they have not answered.
 
+What the operator has approved in one session is approved in all of them. Before asking, check the approved designs, the architecture docs, the spec and the recorded approvals. If the answer is there, use it and say where it is. Never ask them to approve again a design, name or wording that has not changed since they approved it.
+
 ## States and gates
 
 Each move is made and checked by `design.ps1`; `pwsh -NoProfile -File .specify/extensions/workflow-gates/scripts/design.ps1` lists the requests.

@@ -42,6 +42,8 @@ Everything else is minor: wording, naming, style, docs, any other missing test, 
 
 List a finding that belongs to another item, or was on `main` before this change, under `Not this item`. It is not counted.
 
+Removing temporary workflow files (`.specify/bugs/`, `.specify/assessments/`, `.specify/reviews/`, `.specify/wkr/`) is required before a pull request is ready. It is not a finding.
+
 End with `Open blockers: N` and `Minor findings: N`. The change is not done while N blockers are open.
 
 End the review with a `Read:` section that lists each input you read: the issue, the spec, the plan, the contracts, the repo's rules and the diff. Name each as the path or link you read it from.

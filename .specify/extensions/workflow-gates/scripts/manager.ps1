@@ -57,6 +57,7 @@ $report['workers'] = @(& (Get-Module Workflow) {
             pr = if ($pr) { "#$($pr.number)$(if ($pr.draft) { ' draft' })" } else { $null } }
     }
 } $cfg $ad $Root)
+$report['waitingOnOperator'] = @(Get-OperatorWaits $cfg $ad $Root)
 Format-AttentionList $report | Set-Content (Join-Path $dir 'attention.md') -Encoding utf8
 $report | ConvertTo-Json -Depth 6
 exit 0

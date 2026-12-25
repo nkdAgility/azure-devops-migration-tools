@@ -7,7 +7,10 @@
 # so a revised spec needs his approval again.
 # An item already in flight whose approval is in the legacy record lines ("Spec agreed:", "Spec version:") and has no
 # spec record in board state still passes without -Words while that approval stands.
-param([string]$Words)
+#   spec-agreed.ps1 -Answer -Words "<his answer>"   after an approved spec: his answer to a question approves the change it
+# leads to, once a separate reviewer has written 'Verdict: only what was answered' for this version in
+# .specify/reviews/spec-change.md. The change is then shown to him, not asked about again.
+param([string]$Words, [switch]$Answer)
 $ErrorActionPreference = 'Stop'
 $id = (Get-Content .specify/items/current.json -Raw | ConvertFrom-Json).number
 Import-Module (Join-Path $PSScriptRoot '..\workflow\Workflow.psm1') -Force
@@ -34,6 +37,15 @@ if ($words.Length -lt 3) {
 $said = if (Test-IsFixedApprovalPhrase $words) { Test-OperatorSaid '.' $words -Latest } else { Test-OperatorSaid '.' $words }
 if ($null -eq $said) { Write-Error "no session transcript of this checkout was found, so the operator's words cannot be checked; nothing was recorded. Record the approval in the session he gave it in."; exit 1 }
 if (-not $said) { Write-Error "'$words' is not in anything the operator typed in this checkout's sessions in the last 3 days; quote his words exactly. Nothing was recorded."; exit 1 }
+if ($Answer) {
+    if (-not $stored -or -not $stored.approval) { Write-Error "#$id has no approved spec for an answer to change: present the spec and get the operator's approval of it."; exit 1 }
+    $af = Resolve-SpecPath '.' "$($stored.approval['path'])"
+    if (-not $af) { Write-Error "The approved spec $($stored.approval['path']) is missing."; exit 1 }
+    $aWhy = Get-SpecChangeProblem '.' $af 'only what was answered'
+    if (-not $aWhy) { $aWhy = Get-GateTextProblem (Get-Content $af -Raw) }
+    if (-not $aWhy) { $aWhy = & (Get-Module Workflow) { param($t) Get-ApprovalLineProblem $t } (Get-Content $af -Raw) }
+    if ($aWhy) { Write-Error "#${id}: the answer was not recorded as the approval: $aWhy."; exit 1 }
+}
 # The operator's approval cannot be recorded while any step in the plan fails the slice check: every step
 # says where a user sees or uses the result (Shows:), and names each of the repo's layers (sliceLayers) or "not needed: <reason>".
 $slice = Get-SliceProblem $text (Get-SliceLayers (Get-WorkflowConfig -Root '.'))
@@ -45,6 +57,11 @@ $type = try { "$((& (Get-BoardAdapter (Get-WorkflowConfig -Root '.') '.').GetIte
 if ($type -eq 'Bug') {
     $missing = @('Cause', 'Fix' | Where-Object { $text -notmatch "(?m)^$($_):[ \t]*\S" })
     if ($missing.Count) { Write-Error "#$id is a Bug and its record has no $(($missing | ForEach-Object { "'$($_):' line" }) -join ' or '); the approval is not recorded. Add them and present the spec again."; exit 1 }
+}
+# An answer is bound to the version its reviewer read: that version counts as shown from here on.
+if ($Answer) {
+    Set-StoredSpecPresented '.' $id ([IO.Path]::GetRelativePath((Get-Location), $af).Replace('\', '/')) (Get-TextHash $af)
+    $stored = Get-StoredSpec '.' $id
 }
 # The approval binds only the version that was presented to the operator at the review gate. An approval is bound once: a
 # later change needs a new presentation and a new approval, never a rebind.
@@ -74,10 +91,10 @@ if ($prior) {
         # Bound to another version: only an approval given for a later presentation replaces it.
         if (-not $shownAt -or "$($prior['at'])" -gt $shownAt) { Write-Error "This approval is already bound to another version; it is never rebound. Present the spec again and get a new approval."; exit 1 }
         # A fixed button phrase repeats by design; it was already checked as his latest turn, so it is a new approval (#206).
-        if ("$($prior['words'])" -eq $words -and -not (Test-IsFixedApprovalPhrase $words)) { Write-Error "the operator's recorded approval is older than the version presented to him; it needs his approval of the version presented, in his words."; exit 1 }
+        if (-not $Answer -and "$($prior['words'])" -eq $words -and -not (Test-IsFixedApprovalPhrase $words)) { Write-Error "the operator's recorded approval is older than the version presented to him; it needs his approval of the version presented, in his words."; exit 1 }
     }
 }
-if (-not (Test-TextHash $path $shownHash)) { Write-Error "The spec $path changed after it was presented to the operator; present it again and get his approval."; exit 1 }
+if (-not (Test-TextHash $path $shownHash)) { Write-Error "The spec $path changed after it was presented to the operator; present it again and get his approval. A change that only writes in his answer is recorded with -Answer instead."; exit 1 }
 # "Docs unchanged:" reasons already on the record when he approved count as part of what he approved (docs-check.ps1).
 $waivers = @([regex]::Matches($text, '(?m)^\s*(?:-\s*)?Docs unchanged:\s*(?<s>[^:\r\n]+?)\s*:\s*\S') | ForEach-Object { $_.Groups['s'].Value.Trim() } | Sort-Object -Unique)
 Set-StoredSpecApproval '.' $id $words $path $shownHash @() $waivers (Get-RecordTermsHash $text)
