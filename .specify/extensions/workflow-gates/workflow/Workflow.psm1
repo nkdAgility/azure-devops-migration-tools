@@ -2200,7 +2200,7 @@ function Get-GateTextProblem([string]$Text) {
     $t = [regex]::Replace($t, '(?m)^\s*[-*]\s*Q\d*:.*$', ' ')
     $q = [regex]::Match($t, '(?m)^[^\n]*\?[^\n]*$')
     if ($q.Success) { return "it asks a question ('$($q.Value.Trim())')" }
-    $o = [regex]::Match($t, '(?im)^[^\n]*(?:^[ \t]*(?:[-*][ \t]*|#+[ \t]*)?(?:\*\*)?(?:option|choice|alternative)[ \t]+(?:\d+|[a-z])\b|\beither\b[^\n]+\bor\b|(?:^|\s)\(?(?:1|a)[.)][ \t][^\n]+[ \t]\(?(?:2|b)[.)][ \t]|\b(?:choose|pick|reply|answer|say)\b[^\n.]*\bor\b)[^\n]*$')
+    $o = [regex]::Match($t, '(?im)^[^\n]*(?:^[ \t]*(?:[-*][ \t]*|#+[ \t]*)?(?:\*\*)?(?:option|choice|alternative)[ \t]+(?:\d+|[a-z])\b|\beither\b[^\n]+\bor\b|(?:^|\s)\(?(?:1|a)[.)][ \t][^\n]+[ \t]\(?(?:2|b)[.)][ \t]|(?:(?:^|[.:][ \t]+|\bplease[ \t]+)(?:[-*][ \t]+)?(?:\*\*)?(?:choose|pick|reply|answer|say)\b|\b(?:choose|pick|reply|answer|say)[ \t]+["'']?(?:yes|no|option)\b)[^\n.]*\bor\b)[^\n]*$')
     if ($o.Success) { return "it offers a list of choices ('$($o.Value.Trim())')" }
     $null
 }
@@ -2633,7 +2633,9 @@ function Invoke-WorkflowManager {
 
 function Format-AttentionList($Report) {
     $lines = @("# Waiting on the operator ($($Report.at))", '')
-    if (-not $Report.attention) { return ($lines + 'Nothing is waiting on you.') -join "`n" }
+    $waits = @(if ($Report -is [Collections.IDictionary]) { $Report['waitingOnOperator'] | Where-Object { $_ } })
+    foreach ($w in $waits) { $lines += "- $($w.hours) h, $($w.from): $($w.what) (holds $($w.holds))" }
+    if (-not $Report.attention) { return ($lines + @(if (-not $waits.Count) { 'Nothing is waiting on you.' })) -join "`n" }
     foreach ($a in $Report.attention) {
         $lines += switch ($a.kind) {
             'decision'     { "- #$($a.id) is in **$($a.state)**, waiting for your decision ($($a.waitedHours) h)." }
@@ -2649,6 +2651,61 @@ function Format-AttentionList($Report) {
     $lines -join "`n"
 }
 
+# A separate reviewer's word on a changed spec, in .specify/reviews/spec-change.md: 'Spec sha256: <the changed spec's>'
+# (spec-hash.ps1 prints it) and one 'Verdict:' line, 'nothing for people' (nothing they see or do, no permanent name and
+# no scope changes) or 'only what was answered'. Returns why it does not cover this version with $Verdict, or $null.
+function Get-SpecChangeProblem([string]$Root = '.', [string]$SpecFile, [string]$Verdict) {
+    $f = Join-Path $Root '.specify/reviews/spec-change.md'
+    if (-not (Test-Path $f)) { return "no review of the change: a separate reviewer compares the two versions and writes $f with 'Spec sha256: <hash>' and 'Verdict: $Verdict'" }
+    $t = (Get-Content $f -Raw) -replace "`r`n", "`n"
+    $h = [regex]::Matches($t, '(?im)^\W*Spec sha256:\W*(?<h>[0-9a-f]{64})\W*$')
+    if (-not $h.Count -or -not (Test-TextHash $SpecFile $h[$h.Count - 1].Groups['h'].Value.ToLowerInvariant())) { return "the review of the change ($f) is of another version of the spec: have this version reviewed" }
+    $v = [regex]::Matches($t, '(?im)^\W*Verdict:\W*(?<v>.*?)[\W]*$')
+    if ($v.Count -ne 1 -or $v[0].Groups['v'].Value -ne $Verdict) { return "the review of the change does not say 'Verdict: $Verdict'$(if ($v.Count) { " (it says '$($v[0].Groups['v'].Value)')" }): ask the operator" }
+    $null
+}
+# Whether a product file is held while a spec revision waits. With no paths named (set-blocked.ps1 -Holds), all of it is.
+function Test-PathHeld([string]$Root = '.', $Id, [string]$Rel) {
+    $h = @((Get-StoredItem $Root $Id)['holds'] | Where-Object { "$_".Trim() })
+    if (-not $h.Count) { return $true }
+    $r = $Rel.Replace('\', '/').TrimStart('/')
+    foreach ($g in $h) {
+        $p = "$g".Trim().Replace('\', '/').TrimStart('/')
+        if ($p -match '[*?]') { if ($r -match ('(?i)^' + ([regex]::Escape($p) -replace '\\\*\\\*/', '(.*/)?' -replace '\\\*\\\*', '.*' -replace '\\\*', '[^/]*' -replace '\\\?', '[^/]') + '$')) { return $true } }
+        elseif ($r -ieq $p.TrimEnd('/') -or $r.StartsWith($p.TrimEnd('/') + '/', [StringComparison]::OrdinalIgnoreCase)) { return $true }
+    }
+    $false
+}
+# Everything recorded as waiting on the operator, longest first: each item's wait, and each design or architecture
+# request shown to the operator. A permission prompt leaves no record, so it is never here.
+function Get-OperatorWaits($Config, $Adapter, [string]$Root = '.') {
+    $old = $script:StoreRoot
+    try {
+        $script:StoreRoot = (Resolve-Path $Root).Path; $s = Read-BoardState
+        $utc = { param($v) if ($v -is [datetime]) { $v.ToUniversalTime() } else { [datetime]::Parse("$v", [Globalization.CultureInfo]::InvariantCulture).ToUniversalTime() } }
+        $rows = @(
+            foreach ($i in @(& $Adapter.GetItems)) {
+                if (Test-IsFinished $Config $i.state) { continue }
+                $w = Get-ItemWait $Config $i $Adapter $Root -NoWrite
+                if ($w -and "$($w['on'])" -eq 'operator') {
+                    $r = $s["$($i.id)"]; $h = @(if ($r) { $r['holds'] | Where-Object { $_ } })
+                    @{ from = 'worker'; id = "$($i.id)"; what = "$($w['what'])"; since = (& $utc $w['at']); holds = $(if ($h.Count) { "#$($i.id): $($h -join ', ')" } else { "#$($i.id)" }) }
+                }
+            }
+            foreach ($k in 'designs', 'archs') {
+                if (-not $s[$k]) { continue }
+                foreach ($n in @($s[$k].Keys)) {
+                    $d = $s[$k][$n]; if ("$($d['state'])" -ne 'In review') { continue }
+                    $mv = @($d['moves'] | Where-Object { $_ }) | Select-Object -Last 1
+                    @{ from = $(if ($k -eq 'designs') { 'designer' } else { 'architect' }); id = "$n"; what = "approval of $(if ($k -eq 'designs') { 'design' } else { 'architecture' }) request ${n}: $($d['what'])"; since = (& $utc $mv['at']); holds = "#$($d['item'])" }
+                }
+            }
+        )
+        $now = (Get-Date).ToUniversalTime()
+        @($rows | Sort-Object { $_.since } | ForEach-Object { $_['hours'] = [math]::Round(($now - $_.since).TotalHours, 1); $_['since'] = $_.since.ToString('o'); $_ })
+    } finally { $script:StoreRoot = $old }
+}
+
 # A button or menu label the operator picked ("Approve as written", "Yes, approve") is the tool's text, not his words:
 # an approval needs what he said. True when the words are only such a fixed phrase.
 function Test-IsFixedApprovalPhrase([string]$Words) {
@@ -2656,6 +2713,6 @@ function Test-IsFixedApprovalPhrase([string]$Words) {
     $w -match '^(?:(?:yes|ok|okay|sure)\s)?(?:yes|y|ok|okay|sure|lgtm|go|go ahead|proceed|continue|confirm(?:ed)?|approve[ds]?|accept(?:ed)?|agree[ds]?)(?:\s(?:it|this|that|all|now|the\s)?\s?(?:revised\s)?(?:spec|plan|package|work package|wp|changes?)?(?:\s?as written|\sas is|\sand build)?)?$'
 }
 
-Export-ModuleMember -Function Get-ReviewCount, Test-IsParent, Get-ReviewProblem, Get-ItemEscrow, Get-BuildPackage, Get-CurrentPackage, Get-StoredItem, Set-StoredItemValue, Get-Leftovers, Get-LeftoversProblem, Set-StoredLeftovers, Get-UnansweredLeftovers, Get-PersonalDataProblems, Test-InReviewOrPast, Test-ReadyByItems, Get-ParentPackageProblems, Set-StoredItemConfig, Get-StoredItemConfigHash, Get-ItemConfig, Get-RunGate, Test-GateApproved, Test-AtGate, Get-WorktreeLeftovers, Get-ItemPackages, Update-RunOldPaths, Get-GateTextProblem, Get-ApprovalWordingProblems, Get-WipCount,Get-E2EProofProblem, Test-ArchitectureDoc, Test-RepoRuleFile, Add-StoredChange, Get-StoredChange, Test-ApprovedChangeBlob, Add-StoredTargetedRun, Test-NoCodeChange, Test-CodeFile, Get-CodeOnly, Get-StoredCodeVerdict, Set-StoredCodeVerdict, Get-StoredProof, Set-StoredRepro, Get-StoredRepro, Set-StoredProof, Get-RecordTermsHash, Test-GateVerdict, Get-StoredGate, Set-StoredGate, Test-OperatorActed, Get-OperatorQuestions, Test-QuestionsNeedReview, Set-StoredWait, Clear-StoredWait, Get-StoredWait, Get-WaitGone, Get-ItemWait, Format-Wait, Get-NextStep, Get-ItemWorktrees, Get-StaffingRows, Get-StaffingActions, Test-OperatorSaid, Get-ItemOutstandingWork, Get-BuildState, Test-BeforeBuilding, Test-IsFixedApprovalPhrase, Get-WorkerPrefix, Get-RouteMismatch, Get-OtherItemPrs, Get-TitleWords, Get-DuplicateCandidates, Test-IsSyncedPath, Get-SyncedChangeRefusal, New-ManagerDir, Set-StoredApproval, Get-StoredConfidence, Set-StoredConfidence, Get-BuildCommands, Get-EvidenceItem, Get-TopicBranch, Get-SupportedState, Get-AdoptionPlan, Format-AdoptionPlan, Invoke-AdoptionApply, Test-IsParent, Get-ItemOrder, Get-WorkflowConfig, Get-WorkflowConfigProblem, Get-OperatorOnlyMatch, Get-StateIndex, Get-PullOrder, Test-IsExpedited, Get-AssumptionProblem, Get-SharedDriftAt, Get-SliceLayers, Get-SliceProblem, Get-CategoryState, Get-EntryState, Test-StateFlag, Test-IsFinished, Get-StateDef, New-FileBoardAdapter, New-GitHubBoardAdapter, Get-BoardAdapter,
+Export-ModuleMember -Function Get-SpecChangeProblem, Test-PathHeld, Get-OperatorWaits, Get-ReviewCount, Test-IsParent, Get-ReviewProblem, Get-ItemEscrow, Get-BuildPackage, Get-CurrentPackage, Get-StoredItem, Set-StoredItemValue, Get-Leftovers, Get-LeftoversProblem, Set-StoredLeftovers, Get-UnansweredLeftovers, Get-PersonalDataProblems, Test-InReviewOrPast, Test-ReadyByItems, Get-ParentPackageProblems, Set-StoredItemConfig, Get-StoredItemConfigHash, Get-ItemConfig, Get-RunGate, Test-GateApproved, Test-AtGate, Get-WorktreeLeftovers, Get-ItemPackages, Update-RunOldPaths, Get-GateTextProblem, Get-ApprovalWordingProblems, Get-WipCount,Get-E2EProofProblem, Test-ArchitectureDoc, Test-RepoRuleFile, Add-StoredChange, Get-StoredChange, Test-ApprovedChangeBlob, Add-StoredTargetedRun, Test-NoCodeChange, Test-CodeFile, Get-CodeOnly, Get-StoredCodeVerdict, Set-StoredCodeVerdict, Get-StoredProof, Set-StoredRepro, Get-StoredRepro, Set-StoredProof, Get-RecordTermsHash, Test-GateVerdict, Get-StoredGate, Set-StoredGate, Test-OperatorActed, Get-OperatorQuestions, Test-QuestionsNeedReview, Set-StoredWait, Clear-StoredWait, Get-StoredWait, Get-WaitGone, Get-ItemWait, Format-Wait, Get-NextStep, Get-ItemWorktrees, Get-StaffingRows, Get-StaffingActions, Test-OperatorSaid, Get-ItemOutstandingWork, Get-BuildState, Test-BeforeBuilding, Test-IsFixedApprovalPhrase, Get-WorkerPrefix, Get-RouteMismatch, Get-OtherItemPrs, Get-TitleWords, Get-DuplicateCandidates, Test-IsSyncedPath, Get-SyncedChangeRefusal, New-ManagerDir, Set-StoredApproval, Get-StoredConfidence, Set-StoredConfidence, Get-BuildCommands, Get-EvidenceItem, Get-TopicBranch, Get-SupportedState, Get-AdoptionPlan, Format-AdoptionPlan, Invoke-AdoptionApply, Test-IsParent, Get-ItemOrder, Get-WorkflowConfig, Get-WorkflowConfigProblem, Get-OperatorOnlyMatch, Get-StateIndex, Get-PullOrder, Test-IsExpedited, Get-AssumptionProblem, Get-SharedDriftAt, Get-SliceLayers, Get-SliceProblem, Get-CategoryState, Get-EntryState, Test-StateFlag, Test-IsFinished, Get-StateDef, New-FileBoardAdapter, New-GitHubBoardAdapter, Get-BoardAdapter,
     Get-ItemEvidence, Get-Section, Get-ItemMoves, Get-StateSince, Test-Check, Test-Move, Move-WorkItem, Invoke-WorkflowManager, Format-AttentionList, Get-OpenQuestions, Sync-ItemWatch,
     Get-SpecAgreed, Get-SpecApprovalProblem, Get-SpecApproval, Get-StoredSpec, Set-StoredSpecPresented, Set-StoredSpecApproval, Add-StoredSpecFix, Get-CurrentItemId, Get-StoredApproval,Resolve-SpecPath, Get-SharedSource, Get-RetroNote, Get-TextHash, Test-TextHash, Get-ItemFolder, Get-ItemRecordPath, New-ItemFolder, Get-ItemDocsMode, Get-ArtifactName, Get-ItemArtifacts, Get-ItemArtifactText, Get-ItemArtifactVersions, Get-ItemDocFiles, Publish-ItemDocs, Get-ItemDocsDrift, Restore-ItemDocs, Get-ItemDocsRepoArgs, Get-LastActivity, Get-StoredWkr, Get-ItemRoot, Get-StoredWorktree, Set-StoredWorktree, Get-FrontMatter, Get-SkillText, Get-SkillCopies, Resolve-SkillsFolder, Get-SharedDrift

@@ -581,15 +581,17 @@ if ($scopeRoot -and (Test-Path (Join-Path $scopeRoot '.specify/memory/workflow.j
                 [Console]::Error.WriteLine("guard: $($productTargets[0]) is product code, and #$itemId is in $state. Product code is changed only in $($codeStates): through Refining, the operator's approval of the spec, and the Ready gate.")
                 exit 2
             }
-            if (@($gItem.tags) -contains 'spec-reconcile-required') {
-                [Console]::Error.WriteLine("guard: $($productTargets[0]) is product code, and #$itemId is tagged spec-reconcile-required. Revise the spec and get the operator's approval of the new version first; then clear the tag with set-blocked.ps1 -Clear.")
+            # Only the product code the revision affects is held (set-blocked.ps1 -Holds); with none named, all of it.
+            $heldTargets = @($productTargets | Where-Object { Test-PathHeld $scopeRoot $itemId $_ })
+            if ($heldTargets.Count -and @($gItem.tags) -contains 'spec-reconcile-required') {
+                [Console]::Error.WriteLine("guard: $($heldTargets[0]) is product code, and #$itemId is tagged spec-reconcile-required. Revise the spec and get the operator's approval of the new version first; then clear the tag with set-blocked.ps1 -Clear.")
                 exit 2
             }
             # While a wait on the operator is recorded for the item, no product code changes: his answer comes first (#296).
             # A wait whose condition is gone (the item moved on, his approval recorded since) does not hold the edit.
             $opWait = Get-StoredWait $itemId
-            if ($opWait -and "$($opWait['on'])" -eq 'operator' -and -not (Get-WaitGone $wcfg $gItem $opWait (Get-BoardAdapter $wcfg $scopeRoot) $scopeRoot)) {
-                [Console]::Error.WriteLine("guard: $($productTargets[0]) is product code, and #$itemId waits on the operator ($($opWait['what'])). Get his answer first; then clear the wait with wait.ps1 -Clear.")
+            if ($heldTargets.Count -and $opWait -and "$($opWait['on'])" -eq 'operator' -and -not (Get-WaitGone $wcfg $gItem $opWait (Get-BoardAdapter $wcfg $scopeRoot) $scopeRoot)) {
+                [Console]::Error.WriteLine("guard: $($heldTargets[0]) is product code, and #$itemId waits on the operator ($($opWait['what'])). Get his answer first; then clear the wait with wait.ps1 -Clear.")
                 exit 2
             }
         }

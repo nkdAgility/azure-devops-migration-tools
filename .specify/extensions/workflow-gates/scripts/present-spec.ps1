@@ -28,5 +28,7 @@ $ready = & pwsh -NoProfile -File (Join-Path $PSScriptRoot 'wf-check.ps1') -Id $I
 $res = try { ($ready.Trim() -split "`n" | Select-Object -Last 1) | ConvertFrom-Json } catch { $null }
 if (-not $res -or -not $res.ok) { Write-Error "#$Id's spec is not ready to present, so it was not presented: $(if ($res) { $res.failures } else { $ready.Trim() })"; exit 1 }
 Set-StoredSpecPresented '.' $Id $rel (Get-TextHash $full)
+$quiet = @(if ($st -and $st.approval) { $st.approval['fixes'] | Where-Object { $_ } | ForEach-Object { "- $($_['reason'])" } })
+if ($quiet.Count) { "changes recorded without asking since the last approval; list them when you show the spec:`n$($quiet -join "`n")" }
 "#$Id`: presented $rel$(if ($reapprove) { '; the earlier approval no longer stands: the operator must approve this version (spec-agreed.ps1)' })"
 exit 0
