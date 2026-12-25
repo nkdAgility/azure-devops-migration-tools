@@ -49,7 +49,7 @@ The existing feature it changes, and what changes.
 ### Step 1: <what a customer can do once it is done>
 - Shows: <where a user sees or uses it>
 - <each of the repo's layers>: <what>, or not needed: <reason>
-One step unless one part must be done before another.
+List every outcome a user could use on its own. One outcome is one work package. With more than one, write a `### WP<n>: <what a customer can do>` section for each, in the order that is useful soonest, each with its own `Shows:` and layers. Never split by layer. When outcomes that could be split are kept together, give the reason.
 
 ## Permanent names
 Every name this item creates that cannot easily be changed later without a lot of work: Azure resource names, database tables and columns, API routes, MCP tool names, package IDs, configuration keys, public URLs, issue types and fields. One line each: the name, what it names, and why it is right. Write "None" if there are none. The operator approves them with the spec.

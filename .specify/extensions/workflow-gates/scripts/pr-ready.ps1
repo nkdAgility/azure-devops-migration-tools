@@ -107,16 +107,27 @@ if (Test-Path .specify/items/current.json) {
 $temp = @(git ls-files -- .specify/bugs .specify/assessments .specify/reviews .specify/wkr 2>$null)
 if ($temp) { $fail.Add("temporary workflow files are tracked on this branch: $($temp -join ', '). Fold what matters into the item's record or the docs, then remove them (git rm) in this pull request") }
 
-# The blind review has run with no open findings, and the completion report is written, before the PR is ready (#160).
+# The blind review has run with no open blockers (or the item is in escrow), and the completion report is written, before the PR is ready (#160).
 if ((Test-Path .specify/items/current.json) -and -not $isSource) {
     $br = '.specify/reviews/blind-review.md'
     if (-not (Test-Path $br)) { $fail.Add("the blind review has not run ($br is missing)") }
     else {
-        # open-findings.ps1 is the one reader of the count: the review's Read: section may come before or after it.
-        & pwsh -NoProfile -File (Join-Path $PSScriptRoot 'open-findings.ps1') -File $br 2>&1 | Out-Null
-        if ($LASTEXITCODE -ne 0) { $fail.Add("$br has open findings, or no 'Open findings: N' line after its last finding") }
+        # Get-ReviewProblem is the one reader of the counts: the review's Read: section may come before or after them.
+        if ($why = Get-ReviewProblem $br '.' $curId) { $fail.Add($why) }
     }
     if (-not (Test-Path .specify/reviews/completion-report.md)) { $fail.Add('the completion report has not been written (.specify/reviews/completion-report.md is missing)') }
+    elseif ($why = Get-LeftoversProblem '.specify/reviews/completion-report.md' $br '.' $curId) { $fail.Add($why) }
+    # Escrow never passes a home path (it names a person) that this change adds.
+    if (Get-ItemEscrow '.' $curId) {
+        $added = @(git diff --name-only --diff-filter=ACMR 'origin/main...HEAD' 2>$null | ForEach-Object {
+            $p = $_; $tmp = [IO.Path]::GetTempFileName()
+            [IO.File]::WriteAllLines($tmp, [string[]]@(git diff -U0 'origin/main...HEAD' -- $p | Where-Object { $_ -match '^\+(?!\+\+)' } | ForEach-Object { $_.Substring(1) }))
+            @{ rel = $p; path = $tmp }
+        })
+        $personal = @(Get-PersonalDataProblems '.' $added | Where-Object { $_ -match 'home path' } | ForEach-Object { $_ -replace ' line \d+', '' } | Select-Object -Unique)
+        $added | ForEach-Object { Remove-Item $_.path -ErrorAction SilentlyContinue }
+        if ($personal.Count) { $fail.Add("the change adds personal data: $($personal -join '; ')") }
+    }
 }
 
 # Ready means the item is in In review, or its move there passes.
@@ -165,6 +176,8 @@ if (-not $mine) { Write-Error 'this branch has no open pull request.'; exit 1 }
 if ($Number -and $Number -ne $mine.number) { Write-Error "PR #$Number is not this branch's pull request (#$($mine.number)); only the branch that passed the checks can be marked ready."; exit 1 }
 gh pr ready $mine.number
 if ($LASTEXITCODE -ne 0) { exit 1 }
+# The leftovers are kept for the operator's answer: the reviews folder does not outlive the worktree.
+if ($curId) { $lo = Get-Leftovers '.specify/reviews/completion-report.md'; if ($null -ne $lo) { Set-StoredLeftovers '.' $curId $lo } }
 # The guard's cached answer for this branch said draft: it is ready now, so the guard reads it again.
 $gd = git rev-parse --absolute-git-dir 2>$null; if ($gd) { Remove-Item (Join-Path $gd 'nkda-guard-pr.json') -ErrorAction SilentlyContinue }
 exit 0

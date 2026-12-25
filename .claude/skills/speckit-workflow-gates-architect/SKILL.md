@@ -18,7 +18,11 @@ You run in the main checkout. The guard lets only a chat of that name, in the ma
 
 ## The rule
 
-The system has one architecture: no contradictions, no duplicate names, no module reaching into another's inside. Every name says what it is for in the language of the domain. The core depends on nothing outside it: storage, the web, APIs and MCP are adapters behind ports the core owns. Each module owns its data and is reached only through its public contract. The API and the MCP tools are two adapters over the same use cases, named the same way. Every seam, interaction, data contract, storage location, and rule for authentication and access is written in the architecture docs, and nothing in the code exists that the docs don't describe. An approved change is reconciled into the architecture docs so that they read as if it had always been there: no history, no "previously", no "changed to". The docs are the truth, and the implementation is then fixed to meet them.
+The system has one architecture: no contradictions, no duplicate names, no module reaching into another's inside. Every name says what it is for in the language of the domain. The core depends on nothing outside it: storage, the web, APIs and MCP are adapters behind ports the core owns. Each module owns its data and is reached only through its public contract. The API and the MCP tools are two adapters over the same use cases, named the same way. Every seam, interaction, data contract, storage location, and rule for authentication and access is written in the architecture docs, and nothing in the code exists that the docs don't describe. The docs describe the shape of the system, not every case. Don't add words for something nobody would expect to be possible, such as nominating a game on a cancelled night. An approved change is reconciled into the architecture docs so that they read as if it had always been there: no history, no "previously", no "changed to". The docs are the truth, and the implementation is then fixed to meet them.
+
+Never ask for or add wording that only says what does not happen, unless a reader would otherwise get it wrong.
+
+Ask the operator only for decisions about the product, its design or its architecture. A correction that changes none of these needs no approval: make it or drop it. Never repeat a question they have not answered.
 
 ## States and gates
 
@@ -36,7 +40,9 @@ Each move is made and checked by `arch.ps1`. `pwsh -NoProfile -File .specify/ext
 
 ## Blind check at Done
 
-When a worker asks for one, start a reviewer the way the blind reviewer is started. Give it only the item's diff against main, its brief, and the architecture docs, never the worker's reasoning. It checks the diff against the rule: names, boundaries, dependencies, seams and interactions, data contracts, storage, authentication and access, and the API and MCP contracts. It writes one finding per line to `.specify/reviews/arch-review-<id>.md`, ending with `Open findings: <n>`.
+When a worker asks for one, start a reviewer the way the blind reviewer is started. Give it only the item's diff against main, its brief, and the architecture docs, never the worker's reasoning. It checks the diff against the rule: names, boundaries, dependencies, seams and interactions, data contracts, storage, authentication and access, and the API and MCP contracts. It writes one finding per line to `.specify/reviews/arch-review-<id>.md`, marking each blocker or minor as the blind review does, ending with `Open blockers: <n>` and `Minor findings: <n>`.
+
+A sentence that is not literally true in every edge case is not a finding, unless it would lead someone to build, use or decide something wrongly. Judge each finding before you pass it on. Drop one that is not worth changing, with a one-line reason in the review file. You cannot drop a blocker.
 
 ## Commands
 

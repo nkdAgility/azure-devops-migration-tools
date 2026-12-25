@@ -3,7 +3,8 @@
 # (mergeMinConfidence in .specify/memory/workflow.json; default minConfidence, then 85), the automated reviewers have
 # reviewed the latest push (or 10 minutes have passed since it with no review), and no review thread is still open.
 # Below the threshold, auto-merge is turned off and the step fails,
-# so the PR stays open until its worker raises the confidence. The merge method is the repo's mergeMethod (squash, the default; merge; or rebase). Idempotent.
+# so the PR stays open until its worker raises the confidence. In escrow (escrow.ps1) the confidence and open threads do not hold it.
+# The merge method is the repo's mergeMethod (squash, the default; merge; or rebase). Idempotent.
 param([int]$ReviewWaitMinutes = 10, [int]$PollSeconds = 30)
 $ErrorActionPreference = 'Stop'
 $min = 85; $method = 'squash'
@@ -29,8 +30,9 @@ $ref = $null
 if ($id) { $t = Get-TopicBranch '.' $id; if ((gh pr view $t --json number 2>$null | ConvertFrom-Json -ErrorAction SilentlyContinue).number) { $ref = $t } }
 if (-not $ref) { $ref = "$((gh pr view --json number 2>$null | ConvertFrom-Json -ErrorAction SilentlyContinue).number)" }
 if (-not $ref) { Write-Error "no pull request found for #$id (its topic branch or this branch): run open-pr.ps1 first."; exit 1 }
-if (-not $stored -or $null -eq $stored['value']) { gh pr merge $ref --disable-auto 2>$null; Write-Error "no Output Done confidence is recorded in board state for #${id} (gate-done.ps1 records it); auto-merge is off."; exit 1 }
-if ([int]$stored['value'] -lt $min) { gh pr merge $ref --disable-auto 2>$null; Write-Error "#${id}: Output Done confidence $($stored['value'])% is below this repo's merge threshold of $min%; auto-merge is off."; exit 1 }
+$escrow = if ($id) { Get-ItemEscrow '.' $id } else { $null }
+if (-not $escrow -and (-not $stored -or $null -eq $stored['value'])) { gh pr merge $ref --disable-auto 2>$null; Write-Error "no Output Done confidence is recorded in board state for #${id} (gate-done.ps1 records it); auto-merge is off."; exit 1 }
+if (-not $escrow -and [int]$stored['value'] -lt $min) { gh pr merge $ref --disable-auto 2>$null; Write-Error "#${id}: Output Done confidence $($stored['value'])% is below this repo's merge threshold of $min%; auto-merge is off."; exit 1 }
 # The end-to-end proof is checked again here, against the head the queue would merge (#266).
 $mcfg = @{ e2eProof = $(if ($c -and $c.PSObject.Properties['e2eProof']) { "$($c.e2eProof)" } else { '' }) }
 if ($mcfg.e2eProof) {
@@ -56,7 +58,7 @@ $raw = gh api graphql -f query=$q -f o=$owner -f n=$name -F "p=$($pr.number)"
 if ($LASTEXITCODE -ne 0) { Write-Error "the review threads of PR #$($pr.number) could not be read: $raw"; exit 1 }
 $threads = @(($raw | ConvertFrom-Json).data.repository.pullRequest.reviewThreads.nodes | Where-Object { $_ })
 $open = @($threads | Where-Object { -not $_.isResolved })
-if ($open.Count) { gh pr merge $ref --disable-auto 2>$null; Write-Error "$($open.Count) review thread(s) still open ($((@($open | ForEach-Object path) | Select-Object -Unique) -join ', ')): fix each finding, reply with the commit and resolve it; auto-merge is off."; exit 1 }
+if ($open.Count -and -not $escrow) { gh pr merge $ref --disable-auto 2>$null; Write-Error "$($open.Count) review thread(s) still open ($((@($open | ForEach-Object path) | Select-Object -Unique) -join ', ')): fix each finding, reply with the commit and resolve it; auto-merge is off."; exit 1 }
 
 gh pr merge $ref --auto "--$method"
 exit $LASTEXITCODE

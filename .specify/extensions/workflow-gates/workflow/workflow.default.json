@@ -365,14 +365,14 @@
       {
         "type": "script",
         "run": "pwsh -NoProfile -File .specify/extensions/workflow-gates/scripts/review-done.ps1",
-        "message": "the blind review (unedited, of the current commit, no open findings) or the completion report is missing"
+        "message": "the blind review (unedited, of the current commit, no open blockers) or the completion report is missing"
       },
         {
           "type": "e2eProof",
           "message": "no end-to-end proof for the item's current diff: run at least one relevant end-to-end scenario through the repo's e2eProof command"
         },
         { "type": "prDraft", "message": "no draft pull request for the item: open it with open-pr.ps1" },
-        { "type": "prLinksItem", "message": "the pull request does not name the item (Closes #<id>)" },
+        { "type": "prLinksItem", "message": "the pull request does not name the item (Refs #<id>)" },
         { "type": "noOpen", "name": "Spec departures", "message": "'Spec departures' lists a change from the agreed spec that the operator has not approved" },
         { "id": "INREVIEW-SCREENSHOT", "type": "design", "name": "Screenshot", "message": "the item changes what users see: add a screenshot of the built result" },
         { "type": "featureCheck", "message": "the Feature check does not mark every feature in the repo's feature list as used in the browser at phone and desktop width" },

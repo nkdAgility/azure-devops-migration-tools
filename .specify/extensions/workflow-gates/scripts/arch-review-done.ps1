@@ -1,5 +1,6 @@
 # The architect's blind check, checked before Building > In review: .specify/reviews/arch-review-<id>.md exists, is the
-# file recorded by arch.ps1 -Reviewed (same hash), reviewed the current commit, and has no open findings.
+# file recorded by arch.ps1 -Reviewed (same hash), reviewed the current commit, and has no open blockers.
+# In escrow (escrow.ps1) open findings and an older review pass.
 # Passes when the repo has no architect ("architect": false in workflow.json).
 param([string]$Root = '.')
 $ErrorActionPreference = 'Stop'
@@ -14,9 +15,8 @@ $kept = & (Get-Module Workflow) { param($r, $i) $script:StoreRoot = $r; $s = Rea
 $fail = [System.Collections.Generic.List[string]]::new()
 if (-not $kept) { $fail.Add('the architecture review was never recorded (the architect runs arch.ps1 -Reviewed in this worktree)') }
 elseif ("$($kept['hash'])" -ne (Get-FileHash $file -Algorithm SHA256).Hash) { $fail.Add("arch-review-$id.md differs from the file the reviewer wrote: it was edited afterwards") }
-elseif ("$($kept['head'])" -ne $head -and -not (Test-NoCodeChange $Root "$($kept['head'])" $head $cfg)) { $fail.Add("the architecture review is of $("$($kept['head'])".Substring(0,7)), not the current commit $($head.Substring(0,7)): ask the architect to check the latest code again") }
-& pwsh -NoProfile -File (Join-Path $PSScriptRoot 'open-findings.ps1') -File $file 2>&1 | Out-Null
-if ($LASTEXITCODE -ne 0) { $fail.Add('the architecture review has open findings') }
+elseif (-not (Get-ItemEscrow $Root $id) -and "$($kept['head'])" -ne $head -and -not (Test-NoCodeChange $Root "$($kept['head'])" $head $cfg)) { $fail.Add("the architecture review is of $("$($kept['head'])".Substring(0,7)), not the current commit $($head.Substring(0,7)): ask the architect to check the latest code again") }
+if ($why = Get-ReviewProblem $file $Root $id) { $fail.Add($why) }
 if ($fail.Count) { Write-Error ($fail -join '; '); exit 1 }
 "architecture review ok"
 exit 0
