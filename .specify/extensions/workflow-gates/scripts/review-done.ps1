@@ -2,8 +2,9 @@
 #   review-done.ps1 -Record   run right after the blind reviewer writes .specify/reviews/blind-review.md: keeps its hash
 #                             and the commit it reviewed in board state. A second, different file for the same commit is
 #                             refused: the review was edited after the reviewer wrote it.
-#   review-done.ps1           the check: the review exists, has no open findings, is the file the reviewer wrote (same
-#                             hash) and reviewed the current commit; the completion report exists.
+#   review-done.ps1           the check: the review exists, has no open blockers, is the file the reviewer wrote (same
+#                             hash) and reviewed the current commit; the completion report exists, and lists the minor
+#                             findings under '## Leftovers'. In escrow (escrow.ps1) open findings and an older review pass.
 #   review-done.ps1 -Brief    writes .specify/reviews/review-inputs.md, the list of this item's inputs the reviewer reads
 #                             and names in its Read: section; the workflow runs it before the blind review starts.
 param([switch]$Record, [switch]$Brief, [string]$Root = '.')
@@ -28,25 +29,44 @@ function Get-ReviewInputs {
     if ($folder -and (Test-Path (Join-Path $folder 'contracts'))) { $in['the contracts'] = @{ pat = '(?i)\bcontracts?\b'; line = "- the contracts: $rel/contracts/" } }
     $in
 }
+$file = $review
+$kept = (Get-StoredItem $Root $id)['blindReview']
+$wp = Get-BuildPackage $Root $id
+# A later review of the same work package reads only what changed since the last one. A new branch, or the next package,
+# starts again with a complete review.
+$later = $kept -and [int]$kept['wp'] -eq $wp -and "$($kept['head'])" -ne $head
+if ($later) { git -C $Root merge-base --is-ancestor "$($kept['head'])" $head 2>$null; $later = $LASTEXITCODE -eq 0 }
+$round = if (-not $kept -or ("$($kept['head'])" -ne $head -and -not $later)) { 1 } else { [Math]::Max(1, [int]$kept['round']) + [int][bool]$later }
 if ($Brief) {
-    $lines = @((Get-ReviewInputs).Values | ForEach-Object { $_.line })
+    $in = Get-ReviewInputs
+    if ($later) { $in['the diff'].line = "- the diff: git diff $($kept['head'])..HEAD, only the files that git diff --name-only origin/main...HEAD lists`n- the last review: .specify/reviews/blind-review.md, for the blockers to check; write yours over it" }
+    $lines = @($in.Values | ForEach-Object { $_.line })
+    $which = if ($later) { "This is a later review: read only the changes since the last one." } else { "This is the first review: it is complete." }
     $out = Join-Path $Root '.specify/reviews/review-inputs.md'
     New-Item -ItemType Directory -Force (Split-Path $out) | Out-Null
-    Set-Content $out (@("Inputs for the blind review of #$id. Read each one. End the review with a Read: section that lists them, then the line Open findings: N, the number of findings still open.", '') + $lines)
+    Set-Content $out (@("Inputs for the blind review of #$id. $which Read each one. End the review with the lines Open blockers: N and Minor findings: N, then a Read: section that lists each input.", '') + $lines)
     $lines
     exit 0
 }
 if (-not (Test-Path $review)) { Write-Error "no blind review: .specify/reviews/blind-review.md was not written (run the blind review)."; exit 1 }
 $hash = (Get-FileHash $review -Algorithm SHA256).Hash
-$kept = & (Get-Module Workflow) { param($i) $s = Read-BoardState; (Get-ItemRecord $s $i)['blindReview'] } $id
+# The result of the review just recorded: open blockers fail the step, and after two rounds of fixes the operator chooses.
+function Exit-WithReview([int]$Round) {
+    $why = Get-ReviewProblem $file $Root $id
+    if (-not $why) { 'no open blockers'; exit 0 }
+    if ($Round -ge 3 -and -not (Get-ItemEscrow $Root $id)) { $why += ". That is two rounds of fixes: stop, show the operator the blockers, and ask him to choose: move that part to the next work package, accept the risk (escrow.ps1 -Id $id -Accept), or allow one more round" }
+    [Console]::Error.WriteLine($why); exit 1
+}
 if ($Record) {
-    # The review ends with its count, 'Open findings: N'. A review without one is not recorded; one recorded without it
-    # (before this check) counts as no review, so the review step runs again for the same commit.
-    if (-not (@(Get-Content $review) | Where-Object { $_ -match '^\s*\**Open findings:?\**:?\s*\d+\s*\.?\s*$' })) {
-        if ($kept -and "$($kept['hash'])" -eq $hash) { & (Get-Module Workflow) { param($i) $s = Read-BoardState; (Get-ItemRecord $s $i).Remove('blindReview'); Write-BoardState $s } $id }
-        Write-Error "the blind review has no 'Open findings: N' line, so it is not a review: run the blind review step again."
+    # The review ends with its counts, 'Open blockers: N' and 'Minor findings: N'. A review without them is not recorded; one
+    # recorded without any count (before this check) counts as no review, so the review step runs again for the same commit.
+    $count = Get-ReviewCount $review
+    if (-not (@(Get-Content $review) | Where-Object { $_ -match '^\s*\**Open blockers:?\**:?\s*\d+\s*\.?\s*$' })) {
+        if ($kept -and "$($kept['hash'])" -eq $hash -and $count.problem) { Set-StoredItemValue $Root $id 'blindReview' $null }
+        Write-Error "the blind review has no 'Open blockers: N' line, so it is not a review: run the blind review step again."
         exit 1
     }
+    if ($count.unread.Count) { Write-Error "the blind review is not complete: these files were not read. Have them reviewed, then record it again: $($count.unread -join '; ')"; exit 1 }
     # The review ends with a 'Read:' section naming each input it read (#284): the issue, the repo's rules and the diff
     # always, and the spec, plan and contracts where the item has them. A review that misses one is not recorded.
     $rt = (Get-Content $review -Raw) -replace "`r`n", "`n"
@@ -66,21 +86,21 @@ if ($Record) {
     }
     # One review per head commit (#284): a second, different review of a commit already reviewed is refused. The same
     # file recorded again is the same review.
-    if ($kept -and "$($kept['head'])" -eq $head -and "$($kept['hash'])" -ne $hash) { Write-Error "a blind review of $($head.Substring(0,7)) is already recorded, and there is one review per head commit: fix its findings together in one commit, then review that commit."; exit 1 }
-    if ($kept -and "$($kept['head'])" -eq $head) { "blind review of $($head.Substring(0,7)) already recorded" ; & pwsh -NoProfile -File (Join-Path $PSScriptRoot 'open-findings.ps1') -File $review; exit $LASTEXITCODE }
-    & (Get-Module Workflow) { param($i, $h, $c) $s = Read-BoardState; (Get-ItemRecord $s $i)['blindReview'] = @{ hash = $h; head = $c; at = (Get-Date).ToUniversalTime().ToString('o') }; Write-BoardState $s } $id $hash $head
-    "blind review of $($head.Substring(0,7)) recorded"
-    # Recording is the review step's own check too: open findings fail it.
-    & pwsh -NoProfile -File (Join-Path $PSScriptRoot 'open-findings.ps1') -File $review
-    exit $LASTEXITCODE
+    if ($kept -and "$($kept['head'])" -eq $head -and "$($kept['hash'])" -ne $hash) { Write-Error "a blind review of $($head.Substring(0,7)) is already recorded, and there is one review per head commit: fix its blockers together in one commit, then review that commit."; exit 1 }
+    if ($kept -and "$($kept['head'])" -eq $head) { "blind review of $($head.Substring(0,7)) already recorded"; Exit-WithReview $round }
+    Set-StoredItemValue $Root $id 'blindReview' @{ hash = $hash; head = $head; round = $round; wp = $wp; at = (Get-Date).ToUniversalTime().ToString('o') }
+    "blind review of $($head.Substring(0,7)) recorded (review $round of this work package)"
+    # Recording is the review step's own check too: open blockers fail it.
+    Exit-WithReview $round
 }
+$escrow = Get-ItemEscrow $Root $id
 $fail = [System.Collections.Generic.List[string]]::new()
 if (-not $kept) { $fail.Add('the blind review was never recorded (review-done.ps1 -Record runs right after the reviewer writes it)') }
 elseif ("$($kept['hash'])" -ne $hash) { $fail.Add('blind-review.md differs from the file the reviewer wrote: it was edited afterwards') }
-elseif ("$($kept['head'])" -ne $head -and -not (Test-NoCodeChange $Root "$($kept['head'])" $head (Get-WorkflowConfig))) { $fail.Add("the blind review is of $("$($kept['head'])".Substring(0,7)), not the current commit $($head.Substring(0,7)): review the latest code again") }
-& pwsh -NoProfile -File (Join-Path $PSScriptRoot 'open-findings.ps1') -File $review 2>&1 | Out-Null
-if ($LASTEXITCODE -ne 0) { $fail.Add('the blind review has open findings') }
+elseif (-not $escrow -and "$($kept['head'])" -ne $head -and -not (Test-NoCodeChange $Root "$($kept['head'])" $head (Get-WorkflowConfig))) { $fail.Add("the blind review is of $("$($kept['head'])".Substring(0,7)), not the current commit $($head.Substring(0,7)): review the latest code again") }
+if ($why = Get-ReviewProblem $review $Root $id) { $fail.Add($why) }
 if (-not (Test-Path $report) -or -not "$(Get-Content $report -Raw)".Trim()) { $fail.Add('no completion report: .specify/reviews/completion-report.md') }
+elseif ($why = Get-LeftoversProblem $report $review $Root $id) { $fail.Add($why) }
 if ($fail.Count) { Write-Error ($fail -join '; '); exit 1 }
 "blind review and completion report ok"
 exit 0

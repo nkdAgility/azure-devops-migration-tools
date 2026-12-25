@@ -11,6 +11,8 @@ if ($From) {
     if ("$($item.state)" -ne $From) {
         $full = @($cfg.order); $fi = Get-StateIndex $full $From; $ci = Get-StateIndex $full "$($item.state)"
         if ($fi -ge 0 -and $ci -gt $fi) { "#$id is already past $From (now $($item.state)): nothing to move"; exit 0 }
+        $pk = Get-ItemPackages '.' $id
+        if ($pk.left -and "$($item.state)" -eq (Get-BuildState $cfg)) { "#$id stays in $($item.state): WP$($pk.current) of $($pk.total) is not its last work package. Build WP$($pk.current + 1) next"; exit 0 }
         Write-Error "#$id is in $($item.state), not $From; this step moves it only from $From."; exit 1
     }
 }

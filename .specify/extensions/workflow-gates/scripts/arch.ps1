@@ -30,13 +30,14 @@ if ($Reviewed) {
     if (-not $Item) { $Item = "$((Get-Content (Join-Path $Root '.specify/items/current.json') -Raw | ConvertFrom-Json).number)" }
     $file = Join-Path $Root ".specify/reviews/arch-review-$Item.md"
     if (-not (Test-Path $file)) { Stop-Refused "no architecture review: the reviewer writes $file" }
-    if (-not (@(Get-Content $file) | Where-Object { $_ -match '^\s*\**Open findings:?\**:?\s*\d+\s*\.?\s*$' })) { Stop-Refused "the architecture review has no 'Open findings: N' line, so it is not a review" }
+    if (-not (@(Get-Content $file) | Where-Object { $_ -match '^\s*\**Open blockers:?\**:?\s*\d+\s*\.?\s*$' })) { Stop-Refused "the architecture review has no 'Open blockers: N' line, so it is not a review" }
     $head = "$(git -C $Root rev-parse HEAD 2>$null)".Trim()
     $hash = (Get-FileHash $file -Algorithm SHA256).Hash
     & (Get-Module Workflow) { param($r, $i, $h, $c) $script:StoreRoot = $r; $s = Read-BoardState; (Get-ItemRecord $s $i)['archReview'] = @{ hash = $h; head = $c; at = (Get-Date).ToUniversalTime().ToString('o') }; Write-BoardState $s } (Resolve-Path $Root).Path $Item $hash $head
     "architecture review of $($head.Substring(0, [Math]::Min(7, $head.Length))) recorded for #$Item"
-    & pwsh -NoProfile -File (Join-Path $PSScriptRoot 'open-findings.ps1') -File $file
-    exit $LASTEXITCODE
+    if ($why = Get-ReviewProblem $file $Root $Item) { Stop-Refused $why }
+    'no open blockers'
+    exit 0
 }
 
 $s = & $read

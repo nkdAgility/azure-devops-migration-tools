@@ -26,6 +26,10 @@ page as it is, with every approved part in place in every frame where it applies
 a feature. A shared part's board draws the pattern only, and lists the pages that use it. Before anything goes to the
 operator, every board is checked against the page list and every other board, and each conflict is fixed first.
 
+Never ask for or add wording that only says what does not happen, unless a reader would otherwise get it wrong.
+
+Ask the operator only for decisions about the product, its design or its architecture. A correction that changes none of these needs no approval: make it or drop it. Never repeat a question they have not answered.
+
 ## States and gates
 
 Each move is made and checked by `design.ps1`; `pwsh -NoProfile -File .specify/extensions/workflow-gates/scripts/design.ps1` lists the requests.

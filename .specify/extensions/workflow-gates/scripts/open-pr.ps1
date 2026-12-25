@@ -1,7 +1,8 @@
 # Opens a PR naming the item and attaches the completion report. Idempotent. State is moved by the policy, not here.
 # A parent's work package: -Wp <n> opens that WP's own PR from its own branch (topic/<id>-wp<n>-<short name>). The
 # parent's spec lists the WP's items under "### WP<n>" (in its "Work packages" section) as #<issue> references; the PR
-# names the parent and refers to those items (closing only Bugs), never the parent itself.
+# refers to the parent and those items. An item with no sub-issues has "### WP<n>" sections too: its PR refers to the item.
+# The package being built is kept, so a later run without -Wp updates the same PR; the first run opens WP1.
 param([int]$Wp)
 $ErrorActionPreference = 'Stop'
 # gh never asks: every value it needs is passed, and a missing one fails instead of waiting for an answer.
@@ -15,15 +16,23 @@ $topic = Get-TopicBranch '.' $id
 $cfg = Get-WorkflowConfig -Root '.'; $ad = Get-BoardAdapter $cfg '.'
 # Never a closing keyword: the merge must not close the item; it closes when it reaches Closed (the operator, #133).
 function Get-ItemLink($n) { "Refs #$n" }
+$record = Get-Content (Get-ItemRecordPath '.' $id) -Raw -ErrorAction SilentlyContinue
+$packages = Get-ItemPackages '.' $id
+if (-not $Wp) { $Wp = Get-CurrentPackage '.' $id }
+# The first section is opened by default only where the sections are the item's own, not a parent's lists of issues.
+if (-not $Wp -and $packages.total -and "$record" -match '(?m)^###[ \t]+WP1\b[^\n]*\n(?<b>[\s\S]*?)(?=^#{2,3}\s|\z)' -and $Matches['b'] -notmatch '#\d+') { $Wp = 1 }
 if ($Wp) {
-    $record = Get-Content (Get-ItemRecordPath '.' $id) -Raw -ErrorAction SilentlyContinue
     $section = [regex]::Match(("$record" -replace "`r`n", "`n"), "(?ms)^###\s*WP$Wp\b[^\n]*\n(.*?)(?=^#{2,3}\s|\z)")
-    if (-not $section.Success) { Write-Error "#$id's spec has no '### WP$Wp' section listing its items."; exit 1 }
+    # Without the record (removed before ready), the packages counted from it earlier still say which there are.
+    if (-not $section.Success -and ("$record" -or $Wp -gt $packages.total)) { Write-Error "#$id's spec has no '### WP$Wp' section."; exit 1 }
     $items = @([regex]::Matches($section.Groups[1].Value, '#(\d+)') | ForEach-Object { $_.Groups[1].Value } | Where-Object { $_ -ne "$id" } | Select-Object -Unique)
-    if (-not $items) { Write-Error "WP$Wp in #$id's spec lists no items (#<issue>)."; exit 1 }
-    $head = $topic -replace "^topic/$id-", "topic/$id-wp$Wp-"
+    $isParent = Test-IsParent (& $ad.GetItem $id)
+    if (-not $items -and $isParent) { Write-Error "WP$Wp in #$id's spec lists no items (#<issue>)."; exit 1 }
+    if (-not $isParent) { $items = @() }
+    Set-StoredItemValue '.' $id 'workPackage' @{ current = $Wp; total = [Math]::Max($Wp, [int]$packages.total) }
+    $head = Get-TopicBranch '.' $id
     $title = "$($title): WP$Wp"
-    $closes = @($items | ForEach-Object { Get-ItemLink $_ })
+    $closes = @(@($id) + $items | ForEach-Object { Get-ItemLink $_ })
     $body = "Part of #$id, WP$Wp.`n`n$($closes -join "`n")`n`n"
     $mustClose = $items
 }
