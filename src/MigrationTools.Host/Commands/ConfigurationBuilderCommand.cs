@@ -22,18 +22,15 @@ namespace MigrationTools.Host.Commands
         private IServiceProvider _services;
         private readonly ILogger _logger;
         private readonly ITelemetryLogger Telemetery;
-        private readonly IHostApplicationLifetime _appLifetime;
 
         public ConfigurationBuilderCommand(
             IServiceProvider services,
             ILogger<InitMigrationCommand> logger,
-            ITelemetryLogger telemetryLogger,
-            IHostApplicationLifetime appLifetime)
+            ITelemetryLogger telemetryLogger)
         {
             _services = services;
             _logger = logger;
             Telemetery = telemetryLogger;
-            _appLifetime = appLifetime;
         }
 
         Layout layout = new Layout("Root");
@@ -106,11 +103,6 @@ namespace MigrationTools.Host.Commands
                 Telemetery.TrackException(ex, null);
                 _logger.LogCommandFailure(context.Name, ex);
                 _exitCode = 1;
-            }
-            finally
-            {
-                // Stop the application once the work is done
-                _appLifetime.StopApplication();
             }
             return Task.FromResult(_exitCode);
         }

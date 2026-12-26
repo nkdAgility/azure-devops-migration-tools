@@ -93,7 +93,6 @@ namespace MigrationTools.Host.Commands
                 }
                 finally
                 {
-                    Lifetime.StopApplication();
                     CommandActivity?.Stop();
                     _logger.LogInformation("Command {CommandName} completed in {Elapsed}", this.GetType().Name, CommandActivity?.Duration);
                     _logger.LogInformation("Check the logs for errors: {LogPath}", LogLocationService.GetLogPath());
