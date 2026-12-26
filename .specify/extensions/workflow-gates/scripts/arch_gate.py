@@ -234,14 +234,16 @@ def report_of(transcript, tool_id):
 
 # A step is run at most this many times, until the operator next replies: they are told why it cannot be completed.
 TRIES = 3
-CITED = re.compile(r"((?:[A-Za-z]:)?[\w./\\@+-]*\w\.\w+):(\d+)")
+CITED = re.compile(r"((?:(?<!\w)[A-Za-z]:(?=[\\/])|(?<![\w./\\-])[\w-]+:(?=\w))?[\w./\\@+-]*\w\.\w+):(\d+)")
+# A folder the report names in full, for which it may then write a short name before each path.
+FOLDER = re.compile(r"(?<!\w)[A-Za-z]:[\\/][^\s`'\"<>|*?,;()]+|(?<![\w./\\])/[^\s`'\"<>|*?,;()]+")
 
 
 def evidence_of(report):
     text = re.sub(r"[*`#]", "", report)
     result = re.search(r"(?im)^\s*Result\s*:\s*(holds|broken|not affected)\b", text)
     reason = re.search(r"(?im)^\s*Reason\s*:\s*(\S.*)$", text)
-    part = re.search(r"(?ims)^\s*Evidence\s*:(.*)\Z", text)
+    part = re.search(r"(?ims)^\s*Evidence\b[^\n]*?(?::|$)(.*)\Z", text)
     every = re.findall(r"(?m)^\s*[-+]\s+(\S.*)$", part.group(1)) if part else []
     rows = [r for r in every if re.match(r"(?i)(holds|broken)\b", r)]
     # One broken line breaks the rule, whatever the result above it says.
@@ -262,6 +264,7 @@ class Report:
     def __init__(self, text, opened):
         self.result, self.reason, rows = evidence_of(text)
         self.opened = {o.lower(): o for o in opened}
+        self.folders = {f.replace("\\", "/").rstrip("/.").lower() for f in FOLDER.findall(text)}
         self.files, self.rows, whys = [], [], []
         for r in rows:
             why = self.unverified(r)
@@ -276,7 +279,7 @@ class Report:
             return "names no file and line"
         for name, line in cited:
             want = name.replace("\\", "/").lower().removeprefix("./")
-            hit = next((o for o in self.opened if o == want or o.endswith("/" + want)), None)
+            hit = next((o for o in self.opened if o == want or o.endswith("/" + want)), None) or self.short(want)
             if not hit:
                 return f"cites a file it never opened: {name}"
             real = Path(self.opened[hit])
@@ -285,6 +288,12 @@ class Report:
             hits.append(hit)
         self.files += hits
         return None
+
+    def short(self, want):
+        """The opened file cited with a short name for its folder ("W/src/a.cs", "branch:src/a.cs"): only where the report
+        names that folder in full, so a file opened in one checkout never stands for the same file in another."""
+        m = re.match(r"[\w-]+(?::/?|/)(.+)$", want)
+        return next((f"{f}/{m.group(1)}" for f in self.folders if f"{f}/{m.group(1)}" in self.opened), None) if m else None
 
     def why_not(self, rows, whys):
         """Why this report does not complete its step, or None."""
