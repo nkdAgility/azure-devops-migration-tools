@@ -643,7 +643,8 @@ function Get-ItemOutstandingWork([string]$Root = '.', $Id, [object[]]$Pulls, [st
 # is not his. $null when no transcript is found at all. NKDA_TRANSCRIPT_DIR names the folder directly (tests) (#182).
 # -Latest: the words must be the whole of the operator's latest turn in this checkout, as a clicked button is. A short
 # fixed answer ("Accept as written") is then tied to the gate just shown, not to any earlier "yes".
-function Test-OperatorSaid([string]$Root = '.', [string]$Words, [int]$Days = 3, [switch]$Latest) {
+function Test-OperatorSaid([string]$Root = '.', [string]$Words, [int]$Days = 3, [switch]$Latest, $Since) {
+    # -Since: only what they said after that time counts; a turn with no time is then not counted.
     $want = ("$Words" -replace '\s+', ' ').Trim().ToLowerInvariant()
     if (-not $want) { return $false }
     $dirs = if ($env:NKDA_TRANSCRIPT_DIR) { @($env:NKDA_TRANSCRIPT_DIR) } else {
@@ -659,6 +660,10 @@ function Test-OperatorSaid([string]$Root = '.', [string]$Words, [int]$Days = 3, 
             if ($l -notmatch '"type"\s*:\s*"user"') { continue }
             try { $e = $l | ConvertFrom-Json } catch { continue }
             if ($e.type -ne 'user' -or -not $e.PSObject.Properties['message'] -or -not $e.message -or ($e.PSObject.Properties['isMeta'] -and $e.isMeta)) { continue }
+            if ($Since) {
+                $when = if ($e.PSObject.Properties['timestamp']) { $e.timestamp } else { $null }
+                if (-not $when -or ([datetime]$when).ToUniversalTime() -le ([datetime]$Since).ToUniversalTime()) { continue }
+            }
             $c = $e.message.content
             $text = if ($c -is [string]) { $c } else { (@($c) | Where-Object { $_.type -eq 'text' } | ForEach-Object text) -join "`n" }
             # An answer the operator picked in a question card: the app records it in toolUseResult.answers, which an
@@ -887,11 +892,11 @@ function Get-BuildTermsChange([string]$Old, [string]$New) {
     $diff = @('paths', 'permanent names', 'vertical slice' | Where-Object { $a[$_] -ne $b[$_] })
     if ($diff.Count) { $diff -join ', ' } else { $null }
 }
-function Add-StoredSpecFix([string]$Root = '.', $Id, [string]$Path, [string]$From, [string]$To, [string]$Reason) {
+function Add-StoredSpecFix([string]$Root = '.', $Id, [string]$Path, [string]$From, [string]$To, [string]$Reason, [hashtable]$More = @{}) {
     Update-StoredSpec $Root $Id {
         param($r)
         $a = $r['approvals']['Spec']
-        $a['fixes'] = @(@($a['fixes'] | Where-Object { $_ }) + @(@{ path = $Path; from = $From; to = $To; reason = $Reason; at = (Get-Date).ToUniversalTime().ToString('o') }))
+        $a['fixes'] = @(@($a['fixes'] | Where-Object { $_ }) + @(@{ path = $Path; from = $From; to = $To; reason = $Reason; at = (Get-Date).ToUniversalTime().ToString('o') } + $More))
     }.GetNewClosure()
 }
 
@@ -2081,6 +2086,10 @@ function Test-Move {
                 foreach ($k in $openA) { $failures.Add("architecture request $k for this item is in $($bs['archs'][$k]['state']): a part it touches is not through Integrating yet (arch.ps1 lists it)") }
             }
         }
+        # The operator approves the small changes made to the spec while building, together, before In review.
+        if ($shift.name -eq 'OutputDone') {
+            foreach ($i in @("$($Item.id)", "$(Get-CurrentItemId $Root)" | Where-Object { $_ } | Select-Object -Unique)) { if ($why = Get-SmallSpecChangeProblem $Root $i) { $failures.Add($why) } }
+        }
         # The architect's blind check of the diff, before Building > In review, in every repo with an architect.
         if ($shift.name -eq 'OutputDone' -and -not ($Config.ContainsKey('architect') -and $Config.architect -eq $false)) {
             $archMsg = "the architect's blind check (.specify/reviews/arch-review-$($Item.id).md, of the current commit, no open blockers) is missing"
@@ -2651,9 +2660,43 @@ function Format-AttentionList($Report) {
     $lines -join "`n"
 }
 
+# The small changes made to an approved spec while building (spec-fix.ps1 -Small), which the operator approves together at
+# the end (spec-changes.ps1). Each has a number, what was approved, what was built and why.
+function Get-SmallSpecChanges([string]$Root = '.', $Id) {
+    $st = Get-StoredSpec $Root $Id
+    if (-not $st -or -not $st.approval) { return }
+    $st.approval['fixes'] | Where-Object { $_ -and $_['small'] }
+}
+# Why the item cannot go to In review or merge because of them, or $null: one is not approved, or was rejected and is still there.
+function Get-SmallSpecChangeProblem([string]$Root = '.', $Id) {
+    $all = @(Get-SmallSpecChanges $Root $Id)
+    $wait = @($all | Where-Object { -not $_['decided'] }); $back = @($all | Where-Object { $_['decided'] -eq 'rejected' -and -not $_['putBack'] })
+    $why = @()
+    if ($wait.Count) { $why += "the operator has not approved $($wait.Count) small change(s) made while building ($(($wait | ForEach-Object { $_['n'] }) -join ', ')). Show them the list from spec-changes.ps1 once, then record their answer with spec-changes.ps1 -Words ""<their words>""" }
+    if ($back.Count) { $why += "the operator rejected small change(s) $(($back | ForEach-Object { $_['n'] }) -join ', '): put each back in the spec and the code, then record it with spec-fix.ps1 -PutsBack <number>" }
+    if ($why) { "#${Id}: $($why -join '; ')" } else { $null }
+}
+function Set-SmallSpecChangesShown([string]$Root = '.', $Id, [int[]]$Numbers) {
+    Update-StoredSpec $Root $Id { param($r) $r['specChangesShown'] = @{ numbers = @($Numbers); at = (Get-Date).ToUniversalTime().ToString('o') } }.GetNewClosure()
+}
+function Set-SmallSpecChangesDecided([string]$Root = '.', $Id, [string]$Words, [int[]]$Reject = @()) {
+    Update-StoredSpec $Root $Id {
+        param($r)
+        foreach ($f in @($r['approvals']['Spec']['fixes'] | Where-Object { $_ -and $_['small'] -and -not $_['decided'] })) {
+            $f['decided'] = $(if ([int]$f['n'] -in $Reject) { 'rejected' } else { 'approved' }); $f['words'] = $Words; $f['decidedAt'] = (Get-Date).ToUniversalTime().ToString('o')
+        }
+        $r.Remove('specChangesShown')
+    }.GetNewClosure()
+}
+function Set-SmallSpecChangePutBack([string]$Root = '.', $Id, [int]$Number) {
+    Update-StoredSpec $Root $Id { param($r) foreach ($f in @($r['approvals']['Spec']['fixes'] | Where-Object { $_ -and $_['small'] -and [int]$_['n'] -eq $Number })) { $f['putBack'] = (Get-Date).ToUniversalTime().ToString('o') } }.GetNewClosure()
+}
+
 # A separate reviewer's word on a changed spec, in .specify/reviews/spec-change.md: 'Spec sha256: <the changed spec's>'
 # (spec-hash.ps1 prints it) and one 'Verdict:' line, 'nothing for people' (nothing they see or do, no permanent name and
-# no scope changes) or 'only what was answered'. Returns why it does not cover this version with $Verdict, or $null.
+# no scope changes), 'small change' (made for a good reason; the scope, the outcome and every acceptance check stand, and no
+# permanent name, data contract or rule for who can see or do what changes), 'put back' (a rejected change is out again), or
+# 'only what was answered'. Returns why it does not cover this version with $Verdict, or $null.
 function Get-SpecChangeProblem([string]$Root = '.', [string]$SpecFile, [string]$Verdict) {
     $f = Join-Path $Root '.specify/reviews/spec-change.md'
     if (-not (Test-Path $f)) { return "no review of the change: a separate reviewer compares the two versions and writes $f with 'Spec sha256: <hash>' and 'Verdict: $Verdict'" }
@@ -2713,6 +2756,6 @@ function Test-IsFixedApprovalPhrase([string]$Words) {
     $w -match '^(?:(?:yes|ok|okay|sure)\s)?(?:yes|y|ok|okay|sure|lgtm|go|go ahead|proceed|continue|confirm(?:ed)?|approve[ds]?|accept(?:ed)?|agree[ds]?)(?:\s(?:it|this|that|all|now|the\s)?\s?(?:revised\s)?(?:spec|plan|package|work package|wp|changes?)?(?:\s?as written|\sas is|\sand build)?)?$'
 }
 
-Export-ModuleMember -Function Get-SpecChangeProblem, Test-PathHeld, Get-OperatorWaits, Get-ReviewCount, Test-IsParent, Get-ReviewProblem, Get-ItemEscrow, Get-BuildPackage, Get-CurrentPackage, Get-StoredItem, Set-StoredItemValue, Get-Leftovers, Get-LeftoversProblem, Set-StoredLeftovers, Get-UnansweredLeftovers, Get-PersonalDataProblems, Test-InReviewOrPast, Test-ReadyByItems, Get-ParentPackageProblems, Set-StoredItemConfig, Get-StoredItemConfigHash, Get-ItemConfig, Get-RunGate, Test-GateApproved, Test-AtGate, Get-WorktreeLeftovers, Get-ItemPackages, Update-RunOldPaths, Get-GateTextProblem, Get-ApprovalWordingProblems, Get-WipCount,Get-E2EProofProblem, Test-ArchitectureDoc, Test-RepoRuleFile, Add-StoredChange, Get-StoredChange, Test-ApprovedChangeBlob, Add-StoredTargetedRun, Test-NoCodeChange, Test-CodeFile, Get-CodeOnly, Get-StoredCodeVerdict, Set-StoredCodeVerdict, Get-StoredProof, Set-StoredRepro, Get-StoredRepro, Set-StoredProof, Get-RecordTermsHash, Test-GateVerdict, Get-StoredGate, Set-StoredGate, Test-OperatorActed, Get-OperatorQuestions, Test-QuestionsNeedReview, Set-StoredWait, Clear-StoredWait, Get-StoredWait, Get-WaitGone, Get-ItemWait, Format-Wait, Get-NextStep, Get-ItemWorktrees, Get-StaffingRows, Get-StaffingActions, Test-OperatorSaid, Get-ItemOutstandingWork, Get-BuildState, Test-BeforeBuilding, Test-IsFixedApprovalPhrase, Get-WorkerPrefix, Get-RouteMismatch, Get-OtherItemPrs, Get-TitleWords, Get-DuplicateCandidates, Test-IsSyncedPath, Get-SyncedChangeRefusal, New-ManagerDir, Set-StoredApproval, Get-StoredConfidence, Set-StoredConfidence, Get-BuildCommands, Get-EvidenceItem, Get-TopicBranch, Get-SupportedState, Get-AdoptionPlan, Format-AdoptionPlan, Invoke-AdoptionApply, Test-IsParent, Get-ItemOrder, Get-WorkflowConfig, Get-WorkflowConfigProblem, Get-OperatorOnlyMatch, Get-StateIndex, Get-PullOrder, Test-IsExpedited, Get-AssumptionProblem, Get-SharedDriftAt, Get-SliceLayers, Get-SliceProblem, Get-CategoryState, Get-EntryState, Test-StateFlag, Test-IsFinished, Get-StateDef, New-FileBoardAdapter, New-GitHubBoardAdapter, Get-BoardAdapter,
+Export-ModuleMember -Function Get-SpecChangeProblem, Get-SmallSpecChanges, Get-SmallSpecChangeProblem, Set-SmallSpecChangesShown, Set-SmallSpecChangesDecided, Set-SmallSpecChangePutBack, Test-PathHeld, Get-OperatorWaits, Get-ReviewCount, Test-IsParent, Get-ReviewProblem, Get-ItemEscrow, Get-BuildPackage, Get-CurrentPackage, Get-StoredItem, Set-StoredItemValue, Get-Leftovers, Get-LeftoversProblem, Set-StoredLeftovers, Get-UnansweredLeftovers, Get-PersonalDataProblems, Test-InReviewOrPast, Test-ReadyByItems, Get-ParentPackageProblems, Set-StoredItemConfig, Get-StoredItemConfigHash, Get-ItemConfig, Get-RunGate, Test-GateApproved, Test-AtGate, Get-WorktreeLeftovers, Get-ItemPackages, Update-RunOldPaths, Get-GateTextProblem, Get-ApprovalWordingProblems, Get-WipCount,Get-E2EProofProblem, Test-ArchitectureDoc, Test-RepoRuleFile, Add-StoredChange, Get-StoredChange, Test-ApprovedChangeBlob, Add-StoredTargetedRun, Test-NoCodeChange, Test-CodeFile, Get-CodeOnly, Get-StoredCodeVerdict, Set-StoredCodeVerdict, Get-StoredProof, Set-StoredRepro, Get-StoredRepro, Set-StoredProof, Get-RecordTermsHash, Test-GateVerdict, Get-StoredGate, Set-StoredGate, Test-OperatorActed, Get-OperatorQuestions, Test-QuestionsNeedReview, Set-StoredWait, Clear-StoredWait, Get-StoredWait, Get-WaitGone, Get-ItemWait, Format-Wait, Get-NextStep, Get-ItemWorktrees, Get-StaffingRows, Get-StaffingActions, Test-OperatorSaid, Get-ItemOutstandingWork, Get-BuildState, Test-BeforeBuilding, Test-IsFixedApprovalPhrase, Get-WorkerPrefix, Get-RouteMismatch, Get-OtherItemPrs, Get-TitleWords, Get-DuplicateCandidates, Test-IsSyncedPath, Get-SyncedChangeRefusal, New-ManagerDir, Set-StoredApproval, Get-StoredConfidence, Set-StoredConfidence, Get-BuildCommands, Get-EvidenceItem, Get-TopicBranch, Get-SupportedState, Get-AdoptionPlan, Format-AdoptionPlan, Invoke-AdoptionApply, Test-IsParent, Get-ItemOrder, Get-WorkflowConfig, Get-WorkflowConfigProblem, Get-OperatorOnlyMatch, Get-StateIndex, Get-PullOrder, Test-IsExpedited, Get-AssumptionProblem, Get-SharedDriftAt, Get-SliceLayers, Get-SliceProblem, Get-CategoryState, Get-EntryState, Test-StateFlag, Test-IsFinished, Get-StateDef, New-FileBoardAdapter, New-GitHubBoardAdapter, Get-BoardAdapter,
     Get-ItemEvidence, Get-Section, Get-ItemMoves, Get-StateSince, Test-Check, Test-Move, Move-WorkItem, Invoke-WorkflowManager, Format-AttentionList, Get-OpenQuestions, Sync-ItemWatch,
     Get-SpecAgreed, Get-SpecApprovalProblem, Get-SpecApproval, Get-StoredSpec, Set-StoredSpecPresented, Set-StoredSpecApproval, Add-StoredSpecFix, Get-CurrentItemId, Get-StoredApproval,Resolve-SpecPath, Get-SharedSource, Get-RetroNote, Get-TextHash, Test-TextHash, Get-ItemFolder, Get-ItemRecordPath, New-ItemFolder, Get-ItemDocsMode, Get-ArtifactName, Get-ItemArtifacts, Get-ItemArtifactText, Get-ItemArtifactVersions, Get-ItemDocFiles, Publish-ItemDocs, Get-ItemDocsDrift, Restore-ItemDocs, Get-ItemDocsRepoArgs, Get-LastActivity, Get-StoredWkr, Get-ItemRoot, Get-StoredWorktree, Set-StoredWorktree, Get-FrontMatter, Get-SkillText, Get-SkillCopies, Resolve-SkillsFolder, Get-SharedDrift

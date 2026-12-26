@@ -131,6 +131,12 @@ if ((Test-Path .specify/items/current.json) -and -not $isSource) {
     }
 }
 
+# Nothing merges until the operator has approved the small changes made to the spec while building, whatever the item's state.
+if (-not $fail.Count -and (Test-Path .specify/items/current.json)) {
+    Import-Module (Join-Path $PSScriptRoot '..\workflow\Workflow.psm1') -Force
+    if ($why = Get-SmallSpecChangeProblem '.' (Get-CurrentItemId '.')) { $fail.Add($why) }
+}
+
 # Ready means the item is in In review, or its move there passes.
 if (-not $fail.Count -and (Test-Path .specify/items/current.json) -and -not (Test-Path 'extensions/workflow-gates/extension.yml')) {
     $rid = (Get-Content .specify/items/current.json -Raw | ConvertFrom-Json).number
