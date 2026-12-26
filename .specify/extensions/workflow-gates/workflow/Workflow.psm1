@@ -689,6 +689,30 @@ function Test-OperatorSaid([string]$Root = '.', [string]$Words, [int]$Days = 3, 
     $false
 }
 
+# What this checkout's chat has running in the background now (background_runs.py), one line each; $null when that cannot
+# be told: no transcript here, or no Python.
+function Get-BackgroundRuns([string]$Root = '.') {
+    $dirs = if ($env:NKDA_TRANSCRIPT_DIR) { @($env:NKDA_TRANSCRIPT_DIR) } else {
+        $top = git -C $Root rev-parse --show-toplevel 2>$null
+        $mangled = ([IO.Path]::GetFullPath($(if ($top) { $top } else { $Root }))) -replace '[:\\/.]', '-'
+        @(Get-ChildItem $HOME -Directory -Force -Filter '.*' -ErrorAction SilentlyContinue | ForEach-Object { Join-Path $_.FullName "projects/$mangled" })
+    }
+    $f = @($dirs | Where-Object { Test-Path $_ } | ForEach-Object { Get-ChildItem $_ -Filter *.jsonl -File }) | Sort-Object LastWriteTime | Select-Object -Last 1
+    if (-not $f) { return $null }
+    try { $o = @(python3 -I (Join-Path $PSScriptRoot '../scripts/background_runs.py') $f.FullName 2>$null); if ($LASTEXITCODE -ne 0) { return $null } } catch { return $null }
+    , @($o | Where-Object { "$_".Trim() })
+}
+# Why a wait would not be true about who is working, or $null: another agent has the work, or nothing of the worker's own runs.
+function Get-FalseWait([string]$On, [string]$What, [string]$Root = '.') {
+    if ($On -notin 'self', 'review', 'manager') { return $null }
+    $m = [regex]::Match($What, '(?i)(^\W*(the\s+)?|\b(waiting (on|for)|with|from|by)\s+the\s+)(?<who>architect|designer)\b')
+    if ($m.Success) { $who = $m.Groups['who'].Value.ToLowerInvariant(); return "the $who has this, not $(if ($On -eq 'manager') { 'the manager' } elseif ($On -eq 'review') { 'a reviewer you started' } else { 'a run of your own' }): use -On $who" }
+    if ($On -eq 'manager') { return $null }
+    $runs = Get-BackgroundRuns $Root
+    if ($null -ne $runs -and -not $runs.Count) { return "nothing you started is running, so you are not waiting on $(if ($On -eq 'review') { 'a review' } else { 'your own run' }). Name who has the work (-On architect, designer, manager, operator or 'item #<n>'), or start it first" }
+    $null
+}
+
 # The state where building starts: Building, or the first In Progress state after Specified if a repo names it otherwise.
 function Get-BuildState($Config) {
     if (@($Config.order) -contains 'Building') { return 'Building' }
@@ -1382,7 +1406,7 @@ function Set-StoredWorktree($Id, [string]$Path) { $s = Read-BoardState; $r = Get
 # ---------------------------------------------------------------- waits
 # An agent never waits silently: every wait is one record in board state (wait.ps1), read by staffing, the stop
 # hooks and the manager. A wait is cleared by the worker when it resumes, or here once its condition is gone.
-$script:WaitKinds = 'operator', 'ci', 'merge-queue', 'manager', 'slot', 'self', 'review', 'date'
+$script:WaitKinds = 'operator', 'ci', 'merge-queue', 'manager', 'architect', 'designer', 'slot', 'self', 'review', 'date'
 function Set-StoredWait($Id, [string]$On, [string]$What, [string]$State, [string]$Until = '') {
     $s = Read-BoardState; $r = Get-ItemRecord $s $Id
     $r['wait'] = @{ on = $On; what = $What; state = $State; at = (Get-Date).ToUniversalTime().ToString('o') }
@@ -1455,7 +1479,7 @@ function Test-OperatorActed($Id, [string]$State) {
     $spec = if ($r['spec'] -and $r['spec'] -is [System.Collections.IDictionary] -and $r['spec']['approval']) { @("$($r['spec']['approval']['at'])") } else { @() }
     [bool](@($ap + $spec | Where-Object { $_ -and (-not $entered -or $_ -gt $entered) }).Count)
 }
-function Format-Wait($Wait) { if ("$($Wait['on'])" -eq 'date') { return "waiting until $($Wait['until']): $($Wait['what'])" }; $who = if ("$($Wait['on'])" -eq 'operator') { 'the operator' } elseif ("$($Wait['on'])" -eq 'self') { 'its own run' } elseif ("$($Wait['on'])" -eq 'review') { 'a reviewer (Fable, blind review or a subagent)' } else { "$($Wait['on'])" }; "waiting on ${who}: $($Wait['what'])" }
+function Format-Wait($Wait) { if ("$($Wait['on'])" -eq 'date') { return "waiting until $($Wait['until']): $($Wait['what'])" }; $who = if ("$($Wait['on'])" -eq 'operator') { 'the operator' } elseif ("$($Wait['on'])" -eq 'self') { 'its own run' } elseif ("$($Wait['on'])" -eq 'review') { 'a reviewer (Fable, blind review or a subagent)' } elseif ("$($Wait['on'])" -in 'manager', 'architect', 'designer') { "the $($Wait['on'])" } else { "$($Wait['on'])" }; "waiting on ${who}: $($Wait['what'])" }
 
 # ---------------------------------------------------------------- the worker's next step
 # The one next step for an item, read-only: kind 'step' (something to do now), 'wait' (a recorded wait stands) or
@@ -2756,6 +2780,6 @@ function Test-IsFixedApprovalPhrase([string]$Words) {
     $w -match '^(?:(?:yes|ok|okay|sure)\s)?(?:yes|y|ok|okay|sure|lgtm|go|go ahead|proceed|continue|confirm(?:ed)?|approve[ds]?|accept(?:ed)?|agree[ds]?)(?:\s(?:it|this|that|all|now|the\s)?\s?(?:revised\s)?(?:spec|plan|package|work package|wp|changes?)?(?:\s?as written|\sas is|\sand build)?)?$'
 }
 
-Export-ModuleMember -Function Get-SpecChangeProblem, Get-SmallSpecChanges, Get-SmallSpecChangeProblem, Set-SmallSpecChangesShown, Set-SmallSpecChangesDecided, Set-SmallSpecChangePutBack, Test-PathHeld, Get-OperatorWaits, Get-ReviewCount, Test-IsParent, Get-ReviewProblem, Get-ItemEscrow, Get-BuildPackage, Get-CurrentPackage, Get-StoredItem, Set-StoredItemValue, Get-Leftovers, Get-LeftoversProblem, Set-StoredLeftovers, Get-UnansweredLeftovers, Get-PersonalDataProblems, Test-InReviewOrPast, Test-ReadyByItems, Get-ParentPackageProblems, Set-StoredItemConfig, Get-StoredItemConfigHash, Get-ItemConfig, Get-RunGate, Test-GateApproved, Test-AtGate, Get-WorktreeLeftovers, Get-ItemPackages, Update-RunOldPaths, Get-GateTextProblem, Get-ApprovalWordingProblems, Get-WipCount,Get-E2EProofProblem, Test-ArchitectureDoc, Test-RepoRuleFile, Add-StoredChange, Get-StoredChange, Test-ApprovedChangeBlob, Add-StoredTargetedRun, Test-NoCodeChange, Test-CodeFile, Get-CodeOnly, Get-StoredCodeVerdict, Set-StoredCodeVerdict, Get-StoredProof, Set-StoredRepro, Get-StoredRepro, Set-StoredProof, Get-RecordTermsHash, Test-GateVerdict, Get-StoredGate, Set-StoredGate, Test-OperatorActed, Get-OperatorQuestions, Test-QuestionsNeedReview, Set-StoredWait, Clear-StoredWait, Get-StoredWait, Get-WaitGone, Get-ItemWait, Format-Wait, Get-NextStep, Get-ItemWorktrees, Get-StaffingRows, Get-StaffingActions, Test-OperatorSaid, Get-ItemOutstandingWork, Get-BuildState, Test-BeforeBuilding, Test-IsFixedApprovalPhrase, Get-WorkerPrefix, Get-RouteMismatch, Get-OtherItemPrs, Get-TitleWords, Get-DuplicateCandidates, Test-IsSyncedPath, Get-SyncedChangeRefusal, New-ManagerDir, Set-StoredApproval, Get-StoredConfidence, Set-StoredConfidence, Get-BuildCommands, Get-EvidenceItem, Get-TopicBranch, Get-SupportedState, Get-AdoptionPlan, Format-AdoptionPlan, Invoke-AdoptionApply, Test-IsParent, Get-ItemOrder, Get-WorkflowConfig, Get-WorkflowConfigProblem, Get-OperatorOnlyMatch, Get-StateIndex, Get-PullOrder, Test-IsExpedited, Get-AssumptionProblem, Get-SharedDriftAt, Get-SliceLayers, Get-SliceProblem, Get-CategoryState, Get-EntryState, Test-StateFlag, Test-IsFinished, Get-StateDef, New-FileBoardAdapter, New-GitHubBoardAdapter, Get-BoardAdapter,
+Export-ModuleMember -Function Get-FalseWait, Get-BackgroundRuns, Get-SpecChangeProblem, Get-SmallSpecChanges, Get-SmallSpecChangeProblem, Set-SmallSpecChangesShown, Set-SmallSpecChangesDecided, Set-SmallSpecChangePutBack, Test-PathHeld, Get-OperatorWaits, Get-ReviewCount, Test-IsParent, Get-ReviewProblem, Get-ItemEscrow, Get-BuildPackage, Get-CurrentPackage, Get-StoredItem, Set-StoredItemValue, Get-Leftovers, Get-LeftoversProblem, Set-StoredLeftovers, Get-UnansweredLeftovers, Get-PersonalDataProblems, Test-InReviewOrPast, Test-ReadyByItems, Get-ParentPackageProblems, Set-StoredItemConfig, Get-StoredItemConfigHash, Get-ItemConfig, Get-RunGate, Test-GateApproved, Test-AtGate, Get-WorktreeLeftovers, Get-ItemPackages, Update-RunOldPaths, Get-GateTextProblem, Get-ApprovalWordingProblems, Get-WipCount,Get-E2EProofProblem, Test-ArchitectureDoc, Test-RepoRuleFile, Add-StoredChange, Get-StoredChange, Test-ApprovedChangeBlob, Add-StoredTargetedRun, Test-NoCodeChange, Test-CodeFile, Get-CodeOnly, Get-StoredCodeVerdict, Set-StoredCodeVerdict, Get-StoredProof, Set-StoredRepro, Get-StoredRepro, Set-StoredProof, Get-RecordTermsHash, Test-GateVerdict, Get-StoredGate, Set-StoredGate, Test-OperatorActed, Get-OperatorQuestions, Test-QuestionsNeedReview, Set-StoredWait, Clear-StoredWait, Get-StoredWait, Get-WaitGone, Get-ItemWait, Format-Wait, Get-NextStep, Get-ItemWorktrees, Get-StaffingRows, Get-StaffingActions, Test-OperatorSaid, Get-ItemOutstandingWork, Get-BuildState, Test-BeforeBuilding, Test-IsFixedApprovalPhrase, Get-WorkerPrefix, Get-RouteMismatch, Get-OtherItemPrs, Get-TitleWords, Get-DuplicateCandidates, Test-IsSyncedPath, Get-SyncedChangeRefusal, New-ManagerDir, Set-StoredApproval, Get-StoredConfidence, Set-StoredConfidence, Get-BuildCommands, Get-EvidenceItem, Get-TopicBranch, Get-SupportedState, Get-AdoptionPlan, Format-AdoptionPlan, Invoke-AdoptionApply, Test-IsParent, Get-ItemOrder, Get-WorkflowConfig, Get-WorkflowConfigProblem, Get-OperatorOnlyMatch, Get-StateIndex, Get-PullOrder, Test-IsExpedited, Get-AssumptionProblem, Get-SharedDriftAt, Get-SliceLayers, Get-SliceProblem, Get-CategoryState, Get-EntryState, Test-StateFlag, Test-IsFinished, Get-StateDef, New-FileBoardAdapter, New-GitHubBoardAdapter, Get-BoardAdapter,
     Get-ItemEvidence, Get-Section, Get-ItemMoves, Get-StateSince, Test-Check, Test-Move, Move-WorkItem, Invoke-WorkflowManager, Format-AttentionList, Get-OpenQuestions, Sync-ItemWatch,
     Get-SpecAgreed, Get-SpecApprovalProblem, Get-SpecApproval, Get-StoredSpec, Set-StoredSpecPresented, Set-StoredSpecApproval, Add-StoredSpecFix, Get-CurrentItemId, Get-StoredApproval,Resolve-SpecPath, Get-SharedSource, Get-RetroNote, Get-TextHash, Test-TextHash, Get-ItemFolder, Get-ItemRecordPath, New-ItemFolder, Get-ItemDocsMode, Get-ArtifactName, Get-ItemArtifacts, Get-ItemArtifactText, Get-ItemArtifactVersions, Get-ItemDocFiles, Publish-ItemDocs, Get-ItemDocsDrift, Restore-ItemDocs, Get-ItemDocsRepoArgs, Get-LastActivity, Get-StoredWkr, Get-ItemRoot, Get-StoredWorktree, Set-StoredWorktree, Get-FrontMatter, Get-SkillText, Get-SkillCopies, Resolve-SkillsFolder, Get-SharedDrift
