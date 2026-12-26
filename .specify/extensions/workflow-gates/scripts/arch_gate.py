@@ -38,7 +38,7 @@ STEPS = [
      "each name and fact touched, and the one place that defines it"),
     ("Docs come first", "An approved change is written into the docs as if it had always been there, and the code is then fixed to match.",
      "each place where the docs and the code differ, or the lines that show they agree"),
-    ("Only needed dependencies", "Each page, API call and MCP tool loads only what it uses.",
+    ("Only needed dependencies", "Each page, API call and MCP tool loads only what it uses. A change breaks this rule when it adds loading that isn't used, or makes existing unused loading worse. Unused loading that is already on main is a note, and goes to the item that fixes slow loading.",
      "everything each page, API call and MCP tool touched loads, followed from its entry point to storage, and where each thing is used"),
 ]
 
@@ -181,7 +181,7 @@ You check one architecture rule. Judge from the code and the architecture docs, 
 
 1. Read what the architecture docs under `{docs_root()}` say about the parts touched, and this repo's own rules for this one in `.specify/memory/constitution.md` where it has them.
 2. Find every part touched. Open its code with the Read tool. Search results are not evidence.
-3. Write one line of evidence for each part. If something is wrong or slow, find the cause in the code. A proposal that only reduces the effect of a fault, and leaves its cause, breaks the rule.
+3. Write one line of evidence for each part. If something is wrong or slow, find the cause in the code. A proposal made to fix a fault breaks the rule when it only reduces the effect and leaves the cause.
 
 Change no file.
 
