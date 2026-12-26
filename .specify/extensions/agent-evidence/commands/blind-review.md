@@ -15,7 +15,7 @@ Do not read run logs, completion reports, or any reasoning from whoever made the
 
 The first review of a work package is complete: read every file in the diff except generated ones, compare each screen with its approved board, and check what happens when two people act at once or a page is out of date. Split a large diff between several reviewers. List any file not read under `Not read`; the review is not complete until that list is empty.
 
-A later review reads only the changes since the last one. It checks that each blocker is fixed and that the fixes broke nothing. A new blocker it meets elsewhere counts only if it is lost data or a security or privacy hole; any other is minor.
+A later review reads only the changes since the last one. The blockers to check are listed in `.specify/reviews/review-inputs.md`. Do not look for or read an earlier review. It checks that each blocker is fixed and that the fixes broke nothing. A new blocker it meets elsewhere counts only if it is lost data or a security or privacy hole; any other is minor.
 
 Never ask for or add wording that only says what does not happen, unless a reader would otherwise get it wrong.
 
