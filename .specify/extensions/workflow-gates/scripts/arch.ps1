@@ -25,6 +25,18 @@ $docsRoot = if ($cfg.ContainsKey('docsRoot') -and $cfg.docsRoot) { "$($cfg.docsR
 $read = { & (Get-Module Workflow) { param($r) $script:StoreRoot = $r; $s = Read-BoardState; if (-not $s.ContainsKey('archs')) { $s['archs'] = @{} }; $s } (Resolve-Path $Root).Path }
 $write = { param($s) & (Get-Module Workflow) { param($r, $x) $script:StoreRoot = $r; Write-BoardState $x } (Resolve-Path $Root).Path $s }
 
+# The gate (arch_gate.py) leaves a record of each report it wrote from the eight steps: for this move, this text and this
+# commit. It is used once. Without it the report is not taken: it is an old one, or one written by hand.
+function Assert-GateWrote([string]$File, [string]$Move, [string]$Commit = '', $Since = $null) {
+    $proof = Join-Path $Root ".specify/manager/arch-gate/$([IO.Path]::GetFileNameWithoutExtension($File)).pass"
+    $why = "$File was not written by the architecture gate for this move. In the architect's chat, run arch.ps1 by its full path, as a command of its own, so that the gate sees it"
+    if (-not (Test-Path $proof)) { Stop-Refused $why }
+    $p = Get-Content $proof -Raw | ConvertFrom-Json -AsHashtable
+    Remove-Item $proof -Force
+    $at = ([datetime]$p.at).ToUniversalTime()
+    if ("$($p.move)" -ne $Move -or "$($p.hash)" -ne (Get-FileHash $File -Algorithm SHA256).Hash -or ($Commit -and "$($p.head)" -ne $Commit) -or ($Since -and $at -lt ([datetime]$Since).ToUniversalTime())) { Stop-Refused $why }
+}
+
 if ($Reviewed) {
     # The blind check at Done, run by the architect from the worker's worktree: keeps the file's hash and the commit.
     if (-not $Item) { $Item = "$((Get-Content (Join-Path $Root '.specify/items/current.json') -Raw | ConvertFrom-Json).number)" }
@@ -32,6 +44,7 @@ if ($Reviewed) {
     if (-not (Test-Path $file)) { Stop-Refused "no architecture review: the reviewer writes $file" }
     if (-not (@(Get-Content $file) | Where-Object { $_ -match '^\s*\**Open blockers:?\**:?\s*\d+\s*\.?\s*$' })) { Stop-Refused "the architecture review has no 'Open blockers: N' line, so it is not a review" }
     $head = "$(git -C $Root rev-parse HEAD 2>$null)".Trim()
+    Assert-GateWrote $file 'reviewed' $head
     $hash = (Get-FileHash $file -Algorithm SHA256).Hash
     & (Get-Module Workflow) { param($r, $i, $h, $c) $script:StoreRoot = $r; $s = Read-BoardState; (Get-ItemRecord $s $i)['archReview'] = @{ hash = $h; head = $c; at = (Get-Date).ToUniversalTime().ToString('o') }; Write-BoardState $s } (Resolve-Path $Root).Path $Item $hash $head
     "architecture review of $($head.Substring(0, [Math]::Min(7, $head.Length))) recorded for #$Item"
@@ -80,6 +93,7 @@ if ($Drafted) {
 if ($Checked) {
     Assert-State 'Checking'
     if (-not (Test-Path $review)) { Stop-Refused "no check report: the independent reviewer writes $review" }
+    Assert-GateWrote $review 'checked' -Since @($a.moves)[-1].at
     & pwsh -NoProfile -File (Join-Path $PSScriptRoot 'open-findings.ps1') -File $review
     if ($LASTEXITCODE -ne 0) { Set-ArchState 'Drafting' 'the check found contradictions, duplicates, leaks or gaps'; exit 1 }
     $a.checkHash = (Get-FileHash $review -Algorithm SHA256).Hash
@@ -105,6 +119,7 @@ if ($Integrated) {
     if (@(git -C $Root status --porcelain -- $docsRoot 2>$null).Count) { Stop-Refused "$docsRoot has changes not committed" }
     $at = $(if ($a.approval.at -is [datetime]) { $a.approval.at } else { [datetime]::Parse("$($a.approval.at)", [Globalization.CultureInfo]::InvariantCulture) }).ToUniversalTime()
     if (-not (Test-Path $review) -or (Get-Item $review).LastWriteTimeUtc -lt $at) { Stop-Refused "run the check again on the integrated docs: $review is older than the approval" }
+    Assert-GateWrote $review 'integrated' -Since $a.approval.at
     & pwsh -NoProfile -File (Join-Path $PSScriptRoot 'open-findings.ps1') -File $review
     if ($LASTEXITCODE -ne 0) { Stop-Refused 'the check of the integrated docs has open findings' }
     # The docs read as if the change had always been there: none of them describes it as a change.

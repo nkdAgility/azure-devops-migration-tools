@@ -13,11 +13,13 @@ Whether a step is complete is worked out from what the harness recorded, never f
 A chat is the architect's when its title starts with ARCHITECT, and stays so when renamed. "architect": false in
 workflow.json turns this off.
 """
+import hashlib
 import json
 import os
 import re
 import subprocess
 import sys
+from datetime import datetime, timezone
 from pathlib import Path
 
 ROOT = Path(os.environ.get("NKDA_GATE_ROOT") or Path(__file__).resolve().parents[4])
@@ -471,6 +473,16 @@ def arch_move(call, command):
     # The file arch.ps1 reads is made from the steps' own reports, never one the architect wrote.
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_text("\n".join(steps.report() + ["## Broken", ""] + (found or ["None."]) + tail) + "\n", encoding="utf-8")
+    # A record that this gate wrote that report, for this move, now. arch.ps1 takes no report without one, and uses it once,
+    # so a move this gate did not see is refused however arch.ps1 was started.
+    proof = target.parent.parent / "manager/arch-gate" / f"{target.stem}.pass"
+    proof.parent.mkdir(parents=True, exist_ok=True)
+    ignore = proof.parent / ".gitignore"
+    if not ignore.exists():
+        ignore.write_text("*\n", encoding="utf-8")
+    name = "reviewed" if kind.startswith("rev") else "checked" if kind.startswith("che") else "integrated"
+    proof.write_text(json.dumps({"move": name, "hash": hashlib.sha256(target.read_bytes()).hexdigest().upper(),
+                                 "head": head if name == "reviewed" else "", "at": datetime.now(timezone.utc).isoformat()}), encoding="utf-8")
     return None
 
 
