@@ -6,7 +6,10 @@
 #                             hash) and reviewed the current commit; the completion report exists, and lists the minor
 #                             findings under '## Leftovers'. In escrow (escrow.ps1) open findings and an older review pass.
 #   review-done.ps1 -Brief    writes .specify/reviews/review-inputs.md, the list of this item's inputs the reviewer reads
-#                             and names in its Read: section; the workflow runs it before the blind review starts.
+#                             and names in its Read: section; the workflow runs it before the blind review starts. The
+#                             last report is moved out of the worktree: the reviewer gets only its open blockers.
+# Every review is kept, with its commit, round and work package, and its report beside board state, in
+# .specify/manager/reviews of the main checkout. So a rebase or a branch that goes back loses no review and no round.
 param([switch]$Record, [switch]$Brief, [string]$Root = '.')
 $ErrorActionPreference = 'Stop'
 Import-Module (Join-Path $PSScriptRoot '..\workflow\Workflow.psm1') -Force
@@ -30,23 +33,79 @@ function Get-ReviewInputs {
     $in
 }
 $file = $review
-$kept = (Get-StoredItem $Root $id)['blindReview']
 $wp = Get-BuildPackage $Root $id
-# A later review of the same work package reads only what changed since the last one. A new branch, or the next package,
-# starts again with a complete review.
-$later = $kept -and [int]$kept['wp'] -eq $wp -and "$($kept['head'])" -ne $head
-if ($later) { git -C $Root merge-base --is-ancestor "$($kept['head'])" $head 2>$null; $later = $LASTEXITCODE -eq 0 }
-$round = if (-not $kept -or ("$($kept['head'])" -ne $head -and -not $later)) { 1 } else { [Math]::Max(1, [int]$kept['round']) + [int][bool]$later }
+$stored = Get-StoredItem $Root $id
+$all = @($stored['blindReviews'] | Where-Object { $_ })
+# The one review kept before every review was.
+$one = $stored['blindReview']
+if ($one -and -not @($all | Where-Object { "$($_['head'])" -eq "$($one['head'])" -and "$($_['hash'])" -eq "$($one['hash'])" }).Count) { $all += $one }
+$store = & (Get-Module Workflow) { param($r) $script:StoreRoot = $r; Join-Path (Split-Path (Get-BoardStatePath) -Parent) 'reviews' } (Resolve-Path $Root).Path
+function Get-FileSha([string]$Path) { if (Test-Path $Path) { (Get-FileHash $Path -Algorithm SHA256).Hash } else { '' } }
+function Get-KeptPath($Entry) { Join-Path $store "$id-$("$($Entry['hash'])".ToLowerInvariant().Substring(0, 16)).md" }
+# The report a kept review left, when it is still there unchanged.
+function Get-KeptReport($Entry) {
+    if ("$($Entry['hash'])".Length -lt 16) { return $null }
+    $p = Get-KeptPath $Entry
+    if ((Get-FileSha $p) -eq "$($Entry['hash'])") { return $p }
+    if ((Get-FileSha $review) -ne "$($Entry['hash'])") { return $null }
+    New-Item -ItemType Directory -Force $store | Out-Null; Copy-Item $review $p -Force; $p
+}
+# Puts a kept review's report back as blind-review.md, over nothing or over another kept review's report. An edited or a new
+# report is left as it is, unless -Force.
+function Restore-Review($Entry, [switch]$Force) {
+    $now = Get-FileSha $review
+    if ($now -eq "$($Entry['hash'])") { return $true }
+    if ($now -and -not $Force -and -not @($all | Where-Object { "$($_['hash'])" -eq $now }).Count) { return $false }
+    if ($now) { @($all | Where-Object { "$($_['hash'])" -eq $now }) | ForEach-Object { Get-KeptReport $_ | Out-Null } }
+    $p = Get-KeptReport $Entry
+    if (-not $p) { return $false }
+    New-Item -ItemType Directory -Force (Split-Path $review) | Out-Null; Copy-Item $p $review -Force; $true
+}
+$atHead = @($all | Where-Object { "$($_['head'])" -eq $head }) | Select-Object -Last 1
+# Rounds are counted by work package, whatever happened to the branch since.
+$ofPackage = @($all | Where-Object { [int]$_['wp'] -eq $wp })
+$last = [int](($ofPackage | ForEach-Object { [Math]::Max(1, [int]$_['round']) } | Measure-Object -Maximum).Maximum)
+$round = if ($atHead) { [Math]::Max(1, [int]$atHead['round']) } else { $last + 1 }
+# A later review reads what changed since the newest review of this package still on the branch, and checks the blockers it
+# left open. With none on the branch, or one whose blockers cannot be listed, the review is complete.
+$base = $null; $toCheck = @()
+if (-not $atHead) {
+    for ($i = $ofPackage.Count - 1; $i -ge 0 -and -not $base; $i--) {
+        git -C $Root merge-base --is-ancestor "$($ofPackage[$i]['head'])" $head 2>$null
+        if ($LASTEXITCODE -eq 0) { $base = $ofPackage[$i] }
+    }
+    $p = if ($base) { Get-KeptReport $base }
+    $c = if ($p) { Get-ReviewCount $p }
+    if (-not $c -or $c.problem -or $c.marked.Count -lt $c.blockers) { $base = $null }
+    else { $ok = @($stored['acceptedBlockers'] | Where-Object { $_ } | ForEach-Object { $_['line'] }); $toCheck = @($c.marked | Where-Object { $_ -notin $ok }) }
+}
 if ($Brief) {
     $in = Get-ReviewInputs
-    if ($later) { $in['the diff'].line = "- the diff: git diff $($kept['head'])..HEAD, only the files that git diff --name-only origin/main...HEAD lists`n- the last review: .specify/reviews/blind-review.md, for the blockers to check; write yours over it" }
+    $back = $atHead -and (Restore-Review $atHead)
+    # An earlier report is kept with the others and leaves the worktree, so that no reviewer reads it.
+    $now = Get-FileSha $review
+    if (-not $back -and $now) {
+        $known = @($all | Where-Object { "$($_['hash'])" -eq $now }) | Select-Object -Last 1
+        if ($known -and (Get-KeptReport $known)) { Remove-Item $review -Force }
+    }
+    if ($base) { $in['the diff'].line = "- the diff: git diff $($base['head'])..HEAD, only the files that git diff --name-only origin/main...HEAD lists`n- the blockers to check:$(if ($toCheck.Count) { "`n" + (@($toCheck | ForEach-Object { "  $_" }) -join "`n") } else { ' none' })" }
     $lines = @($in.Values | ForEach-Object { $_.line })
-    $which = if ($later) { "This is a later review: read only the changes since the last one." } else { "This is the first review: it is complete." }
+    $which = if ($back) { "This commit is already reviewed, and its review is in .specify/reviews/blind-review.md: do not review it again." } elseif ($base) { "This is a later review: read only the changes since the last one." } else { "This is the first review: it is complete." }
     $out = Join-Path $Root '.specify/reviews/review-inputs.md'
     New-Item -ItemType Directory -Force (Split-Path $out) | Out-Null
     Set-Content $out (@("Inputs for the blind review of #$id. $which Read each one. End the review with the lines Open blockers: N and Minor findings: N, then a Read: section that lists each input.", '') + $lines)
     $lines
     exit 0
+}
+# The check reads the review of the current code: of this commit, or of one with the same code, or else the newest.
+$kept = $atHead
+if (-not $Record) {
+    if (-not $kept -and $all.Count) {
+        $cfg = Get-WorkflowConfig
+        for ($i = $all.Count - 1; $i -ge 0 -and -not $kept; $i--) { if (Test-NoCodeChange $Root "$($all[$i]['head'])" $head $cfg) { $kept = $all[$i] } }
+        if (-not $kept) { $kept = $all[-1] }
+    }
+    if ($kept) { Restore-Review $kept | Out-Null }
 }
 if (-not (Test-Path $review)) { Write-Error "no blind review: .specify/reviews/blind-review.md was not written (run the blind review)."; exit 1 }
 $hash = (Get-FileHash $review -Algorithm SHA256).Hash
@@ -62,7 +121,10 @@ if ($Record) {
     # recorded without any count (before this check) counts as no review, so the review step runs again for the same commit.
     $count = Get-ReviewCount $review
     if (-not (@(Get-Content $review) | Where-Object { $_ -match '^\s*\**Open blockers:?\**:?\s*\d+\s*\.?\s*$' })) {
-        if ($kept -and "$($kept['hash'])" -eq $hash -and $count.problem) { Set-StoredItemValue $Root $id 'blindReview' $null }
+        if ($count.problem -and @($all | Where-Object { "$($_['hash'])" -eq $hash }).Count) {
+            Set-StoredItemValue $Root $id 'blindReviews' @($all | Where-Object { "$($_['hash'])" -ne $hash })
+            Set-StoredItemValue $Root $id 'blindReview' $null
+        }
         Write-Error "the blind review has no 'Open blockers: N' line, so it is not a review: run the blind review step again."
         exit 1
     }
@@ -86,9 +148,15 @@ if ($Record) {
     }
     # One review per head commit (#284): a second, different review of a commit already reviewed is refused. The same
     # file recorded again is the same review.
-    if ($kept -and "$($kept['head'])" -eq $head -and "$($kept['hash'])" -ne $hash) { Write-Error "a blind review of $($head.Substring(0,7)) is already recorded, and there is one review per head commit: fix its blockers together in one commit, then review that commit."; exit 1 }
-    if ($kept -and "$($kept['head'])" -eq $head) { "blind review of $($head.Substring(0,7)) already recorded"; Exit-WithReview $round }
-    Set-StoredItemValue $Root $id 'blindReview' @{ hash = $hash; head = $head; round = $round; wp = $wp; at = (Get-Date).ToUniversalTime().ToString('o') }
+    if ($kept -and "$($kept['hash'])" -ne $hash) {
+        $put = if (Restore-Review $kept -Force) { ' The recorded review is back in blind-review.md.' } else { '' }
+        Write-Error "a blind review of $($head.Substring(0,7)) is already recorded, and there is one review per head commit: fix its blockers together in one commit, then review that commit.$put"; exit 1
+    }
+    if ($kept) { "blind review of $($head.Substring(0,7)) already recorded"; Exit-WithReview $round }
+    $new = @{ hash = $hash; head = $head; round = $round; wp = $wp; at = (Get-Date).ToUniversalTime().ToString('o') }
+    Get-KeptReport $new | Out-Null
+    Set-StoredItemValue $Root $id 'blindReviews' @($all + $new)
+    Set-StoredItemValue $Root $id 'blindReview' $new
     "blind review of $($head.Substring(0,7)) recorded (review $round of this work package)"
     # Recording is the review step's own check too: open blockers fail it.
     Exit-WithReview $round
