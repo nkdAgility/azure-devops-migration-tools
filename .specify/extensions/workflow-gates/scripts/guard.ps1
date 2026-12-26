@@ -327,7 +327,7 @@ function Get-ShellWriteTargets([string]$Command) {
 # The control files are written only by their scripts (move-state, record-approval, the nkda-speckit sync), never by
 # hand: the workflow's definition, the board's own records, and the agent's permissions (settings.json in the agent's
 # dot folder at the repo root) (#182). A change the operator approved goes to the operator to make, or through the sync.
-$controlFiles = '(^|[\\/])(\.specify[\\/]memory[\\/]workflow\.json|\.specify[\\/]manager[\\/]board-state\.json|\.[A-Za-z]+[\\/]settings(\.local)?\.json)$'
+$controlFiles = '(^|[\\/])(\.specify[\\/]memory[\\/]workflow\.json|\.specify[\\/]manager[\\/]board-state\.json|\.specify[\\/]manager[\\/]arch-gate[\\/].+|\.[A-Za-z]+[\\/]settings(\.local)?\.json)$'
 $hand = if ($call.tool_name -match '^(Write|Edit|MultiEdit|NotebookEdit)$') { @("$($inputs.file_path)$($inputs.notebook_path)") } elseif ($call.tool_name -match '^(Bash|PowerShell)$') { @(Get-ShellWriteTargets "$($inputs.command)") } else { @() }
 # Route 3: the manager edits its repo's workflow.json in the main checkout (never a worker's worktree); the push checks
 # the text against the operator's recorded approval.

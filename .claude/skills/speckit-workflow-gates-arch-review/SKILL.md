@@ -1,6 +1,6 @@
 ---
 name: speckit-workflow-gates-arch-review
-description: 'Architecture: the blind check of a worker''s diff at Done'
+description: 'Architecture: the eight steps, run on a worker''s diff at Done'
 compatibility: Requires spec-kit project structure with .specify/ directory
 metadata:
   author: nkdAgility
@@ -10,10 +10,6 @@ metadata:
 
 # Architecture: review
 
-When a worker asks for one, start a reviewer the way the blind reviewer is started. Give it only the item's diff against main, its brief, and the architecture docs, never the worker's reasoning. It checks the diff against the rule in `architect`: names, boundaries, dependencies, seams and interactions, data contracts, storage, authentication and access, and the API and MCP contracts. It writes one finding per line to `.specify/reviews/arch-review-<id>.md` in the worker's worktree, marking each blocker or minor as the blind review does, ending with `Open blockers: <n>` and `Minor findings: <n>`.
-
-A sentence that is not literally true in every edge case is not a finding, unless it would lead someone to build, use or decide something wrongly. Judge each finding before you pass it on. Drop one that is not worth changing, with a one-line reason in the review file. You cannot drop a blocker.
-
-Then record it from that worktree: `arch.ps1 -Reviewed -Item <id>`. It keeps the file's hash and the commit it reviewed; the Done gate checks both.
+When a worker asks for one, run `arch.ps1 -Reviewed -Item <id>` from the worker's worktree. It gives the exact prompt of each of the eight architecture steps that is not complete for that commit. Start them with the Agent tool, all in one message, with nothing added. When they have reported, run it again: it writes `.specify/reviews/arch-review-<id>.md` in the worktree from their evidence, with each broken rule as a blocker, and records it. The Done gate checks the file and the commit.
 
 $ARGUMENTS
