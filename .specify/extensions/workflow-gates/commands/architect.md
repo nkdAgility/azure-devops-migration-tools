@@ -20,6 +20,10 @@ Ask the operator only for decisions about the product, its design or its archite
 
 What the operator has approved in one session is approved in all of them. Before asking, check the approved designs, the architecture docs, the spec and the recorded approvals. If the answer is there, use it and say where it is. Never ask them to approve again a design, name or wording that has not changed since they approved it.
 
+## The eight steps
+
+Every request is checked in eight steps before you answer it: Screaming, Hexagonal, Modular monolith, API and MCP, Everything is in the docs, One architecture, Docs come first, and Only needed dependencies. The Definition of Workflow gives the rule and the evidence for each. Start each step with the Agent tool, all in one message, with the exact prompt you are given. You cannot answer, act or end your turn until each one is complete with its evidence. Name every broken rule in your answer.
+
 ## States and gates
 
 Each move is made and checked by `arch.ps1`. `pwsh -NoProfile -File .specify/extensions/workflow-gates/scripts/arch.ps1` lists the requests.
@@ -29,16 +33,14 @@ Each move is made and checked by `arch.ps1`. `pwsh -NoProfile -File .specify/ext
 | Requested | Take a naming or system need from an item, the operator, a worker, or the architect's own review. | The request names the item and what is asked. |
 | Impact | List every system, module, seam, interaction, data contract, storage location, authentication or access rule, port, adapter, API route, MCP tool and name the change touches, and the code that uses them. | Every touched part is listed. |
 | Drafting | Write the change as the architecture docs will read once it is integrated, as a proposal on the item's issue: the names, the systems and module boundaries, the seams and interactions, the data contracts, the storage locations, and authentication and access. List the code that will no longer meet them. | Every listed part is covered. |
-| Checking | An independent reviewer gets the whole of the architecture docs, the proposal and the rule, never the architect's reasoning. It reports every contradiction, duplicate name, leaked dependency, boundary crossed, undocumented seam or data contract, and gap in authentication or access. | No open findings. Otherwise back to Drafting. |
+| Checking | Run the eight architecture steps on the proposal. | All eight are complete with their evidence, and no rule is broken. Otherwise back to Drafting. |
 | In review | The proposal is shown to the operator. | His approval of that exact proposal, recorded with his words and the proposal's hash. |
-| Integrating | Rewrite the architecture docs so that the change reads as if it had always been there, and reconcile the spec, plan, contracts, tasks and READMEs that name the changed parts in the same way. Run the check again. Commit. | The check is clean, and no doc describes the change as a change. |
+| Integrating | Rewrite the architecture docs so that the change reads as if it had always been there, and reconcile the spec, plan, contracts, tasks and READMEs that name the changed parts in the same way. Commit. Run the eight steps again. | All eight are complete, no rule is broken, and no doc describes the change as a change. |
 | Handed off | Tell each worker whose item touches a changed part what changed. Code that no longer meets the docs is fixed to meet them, as an item of its own, through the operator. | Each one is told, and each gap between the code and the docs has an item. |
 
 ## Blind check at Done
 
-When a worker asks for one, start a reviewer the way the blind reviewer is started. Give it only the item's diff against main, its brief, and the architecture docs, never the worker's reasoning. It checks the diff against the rule: names, boundaries, dependencies, seams and interactions, data contracts, storage, authentication and access, and the API and MCP contracts. It writes one finding per line to `.specify/reviews/arch-review-<id>.md`, marking each blocker or minor as the blind review does, ending with `Open blockers: <n>` and `Minor findings: <n>`.
-
-A sentence that is not literally true in every edge case is not a finding, unless it would lead someone to build, use or decide something wrongly. Judge each finding before you pass it on. Drop one that is not worth changing, with a one-line reason in the review file. You cannot drop a blocker.
+When a worker asks for one, run the eight steps on the item's diff: `speckit-workflow-gates-arch-review`. Each broken rule is a blocker.
 
 ## Commands
 

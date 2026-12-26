@@ -49,13 +49,13 @@ provides:
       description: "Architecture: Impact and Drafting for one architecture request"
     - name: speckit.workflow-gates.arch-verify
       file: commands/arch-verify.md
-      description: "Architecture: an independent check of the proposal against the whole of the architecture docs"
+      description: "Architecture: the eight steps, run on a proposal"
     - name: speckit.workflow-gates.arch-approve
       file: commands/arch-approve.md
       description: "Architecture: Integrating and Handed off, after the operator's approval"
     - name: speckit.workflow-gates.arch-review
       file: commands/arch-review.md
-      description: "Architecture: the blind check of a worker's diff at Done"
+      description: "Architecture: the eight steps, run on a worker's diff at Done"
     - name: speckit.workflow-gates.challenge
       file: commands/challenge.md
       description: "Attack the idea itself: wrong assumptions, missing failure modes, unstated risks"

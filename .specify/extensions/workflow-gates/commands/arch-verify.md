@@ -1,11 +1,9 @@
 ---
-description: "Architecture: an independent check of the proposal against the whole of the architecture docs"
+description: "Architecture: the eight steps, run on a proposal"
 ---
 
 # Architecture: verify
 
-Start a reviewer the way the blind reviewer is started. Give it only the whole of the architecture docs (`docsRoot`), the proposal for request `<a>` and the rule in `architect`, never the architect's reasoning. It reports every contradiction, duplicate name, leaked dependency, boundary crossed, undocumented seam or data contract, and gap in authentication or access, one per line, to `.specify/reviews/arch-check-<a>.md`, and ends with `Open findings: <n>`.
-
-Then run `arch.ps1 -Checked -Id <a>`. Open findings send the request back to Drafting.
+Run `arch.ps1 -Checked -Id <a>`. It gives the exact prompt of each of the eight architecture steps that is not complete for this proposal. Start them with the Agent tool, all in one message, with nothing added. When they have reported, run it again: it writes `.specify/reviews/arch-check-<a>.md` from their evidence. A broken rule sends the request back to Drafting.
 
 $ARGUMENTS
