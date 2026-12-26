@@ -1,22 +1,18 @@
-"""Holds the architect's chat until all eight architecture steps have run, each with its own evidence.
+"""Holds architecture work until all eight architecture steps have run on it, each with its own evidence.
 
 The steps are the operator's architecture rules (STEPS below, and "Architecture steps" in the Definition of Workflow). Each
-is checked on its own, by its own agent. They are asked for in three places: for every request the architect answers, for a
-proposal (arch.ps1 -Checked and -Integrated), and for finished code (arch.ps1 -Reviewed).
+is checked on its own, by its own agent. They are asked for in two places: for a proposal (arch.ps1 -Checked and
+-Integrated), and for finished code (arch.ps1 -Reviewed). The architect's conversation is never held.
 
-One script for three hooks, wired by sync-to-repo.ps1. Each reads the hook payload on stdin:
-  UserPromptSubmit  tells the architect that the steps must run
-  PreToolUse        while a step is missing, refuses every tool except reading and starting the steps (exit 2)
-  Stop              while a step is missing, refuses to end the turn, unless the rest are running (exit 2)
+A PreToolUse hook, wired by sync-to-repo.ps1. It reads the hook payload on stdin, and refuses with exit 2.
 
 Whether a step is complete is worked out from what the harness recorded, never from what the architect says or writes:
-  - it was started after the request, with the one fixed prompt, so the architect cannot steer it;
-  - its brief is the text this script wrote, holding the request word for word;
-  - its first report gives a result and evidence, and every file and line it cites was opened in its own transcript.
+  - it was started after the proposal was drafted or approved, with the one fixed prompt, so the architect cannot steer it;
+  - its brief is the text this script wrote;
+  - its first report gives a result and evidence, and the files and lines it cites were opened in its own transcript.
 A chat is the architect's when its title starts with ARCHITECT, and stays so when renamed. "architect": false in
 workflow.json turns this off.
 """
-import hashlib
 import json
 import os
 import re
@@ -27,10 +23,6 @@ from pathlib import Path
 ROOT = Path(os.environ.get("NKDA_GATE_ROOT") or Path(__file__).resolve().parents[4])
 GATE = ".specify/manager/arch-gate"
 PROMPT = "Read {path} and do exactly what it says."
-# Used while held: reading, the check itself, the plan, and naming the chat. Everything else reaches someone or changes something.
-FREE = re.compile(r"^(Read|Grep|Glob|ToolSearch|TaskStop|Skill|mcp__ccd_turn__update_plan|mcp__ccd_session_mgmt__set_session_title)$")
-# A bare yes adds nothing to check: the check of the request before it stands.
-BARE = re.compile(r"^\W*(approved?|yes|yep|ok|okay|agreed|go|go ahead|do it|thanks|thank you)\W*$", re.I)
 STEPS = [
     ("Screaming", "Folders, modules and names say what the business does.",
      "every folder, module and name touched, and the term in the lexicon that each one matches"),
@@ -115,20 +107,21 @@ def folder():
         ignore.write_text("*\n", encoding="utf-8")
 
 
-def is_request(text):
-    """The operator's words, or another session's message. Not a notice that background work has ended."""
+def is_operator(text):
+    """The operator's words: not a notice, and not another session's or agent's message."""
     start = text.lstrip()
-    if start.startswith(("<command-", "<local-command")):
-        # A slash command is a request only when something was typed after it.
-        return bool(re.search(r"<command-args>\s*[^<\s]", start))
-    if start.startswith(("<task-notification", "<agent-message", "[Request interrupted")):
+    if start.startswith(("<task-notification", "<agent-message", "<cross-session-message", "<command-", "<local-command", "[Request interrupted")):
         return False
-    return not (start.startswith("Another ") and "<agent-message from=" in start[:400])
+    if "hook feedback:" in start[:60]:
+        return False
+    return not (start.startswith("Another ") and re.search(r"<(agent|cross-session)-message from", start[:400]))
 
 
 def read_chat(path):
-    """The requests, the checks started and the arch.ps1 moves, each with its place in the transcript."""
-    requests, agents, moves = [], [], []
+    """The checks started, the arch.ps1 moves, and where the operator last spoke, each by its place in the transcript.
+
+    Only the rows of the chat itself count. The app also keeps copies of what it sent to the model, which repeat them."""
+    agents, moves, spoke, seen = [], [], -1, set()
     DELIVERED.clear()
     for n, line in enumerate(lines_of(path)):
         if '"type":"queue-operation"' in line:
@@ -138,30 +131,33 @@ def read_chat(path):
         if '"tool_result"' in line and "agent launched" not in line:
             DELIVERED.update(re.findall(r'"tool_use_id":"([\w-]+)"', line))
         if '"queued_command"' in line:
-            row = parse(line)
-            a = row.get("attachment")
+            a = parse(line).get("attachment")
             if isinstance(a, dict) and a.get("type") == "queued_command":
                 p = a.get("prompt")
                 text = p if isinstance(p, str) else "\n".join(str(b.get("text", "")) for b in p or [] if isinstance(b, dict))
-                if text.strip() and is_request(text):
-                    requests.append((n, str(row.get("uuid") or n), text))
+                if text.strip() and is_operator(text):
+                    spoke = n
         elif '"type":"user"' in line and '"tool_result"' not in line:
             row = parse(line)
             if row.get("type") != "user" or row.get("isMeta") or row.get("isSidechain") or row.get("isCompactSummary") or row.get("rowSource") == "harness":
                 continue
             text = "\n".join(str(b.get("text", "")) for b in blocks(row) if b.get("type") == "text")
-            if text.strip() and is_request(text) and "hook feedback:" not in text[:60]:
-                requests.append((n, str(row.get("uuid") or n), text))
+            if text.strip() and is_operator(text):
+                spoke = n
         elif '"tool_use"' in line and ('"Agent"' in line or '"Task"' in line or "arch.ps1" in line):
-            for b in blocks(parse(line)):
-                if b.get("type") != "tool_use":
+            row = parse(line)
+            if row.get("type") != "assistant":
+                continue
+            for b in blocks(row):
+                if b.get("type") != "tool_use" or b.get("id") in seen:
                     continue
+                seen.add(b.get("id"))
                 i = b.get("input") or {}
                 if b.get("name") in ("Agent", "Task"):
                     agents.append((n, b.get("id"), str(i.get("prompt", "")).strip()))
                 elif "arch.ps1" in str(i.get("command", "")):
                     moves.append((n, str(i["command"])))
-    return requests, agents, moves
+    return agents, moves, spoke
 
 
 def same(a, b):
@@ -189,7 +185,7 @@ You check one architecture rule. Judge from the code and the architecture docs, 
 
 Change no file.
 
-Report in exactly this form. Every holds and broken line cites at least one file and line that you opened with the Read tool. When the result is not affected, at least one note does, showing what you looked at:
+Report in exactly this form. Every holds and broken line cites at least one file and line that you opened with the Read tool, and between them they cite the code and the architecture docs. When the result is not affected, at least one note does, showing what you looked at:
 
 Result: <holds, broken or not affected>
 Reason: <one sentence>
@@ -236,7 +232,7 @@ def report_of(transcript, tool_id):
     return None
 
 
-# A step is run at most this many times for one request: after that the operator is told why it cannot be completed.
+# A step is run at most this many times, until the operator next replies: they are told why it cannot be completed.
 TRIES = 3
 CITED = re.compile(r"((?:[A-Za-z]:)?[\w./\\@+-]*\w\.\w+):(\d+)")
 
@@ -258,47 +254,66 @@ def evidence_of(report):
     return said, (reason.group(1).strip() if reason else ""), rows
 
 
-def broken_in(report):
-    return [re.sub(r"(?i)^broken\s*:\s*", "", r) for r in evidence_of(report)[2] if re.match(r"(?i)broken\b", r)]
+class Report:
+    """A step's report, with each line of its evidence verified against the files its checker opened.
 
+    A line that cannot be verified is set aside and marked, and the rest still counts. A rule reported broken stays broken."""
 
-def problem(report, opened):
-    """Why this report does not complete its step, or None."""
-    result, reason, rows = evidence_of(report)
-    if not result:
-        return "its report has no 'Result: holds, broken or not affected'"
-    if not reason:
-        return "its report gives no 'Reason:'"
-    if not rows:
-        return "its report has no evidence"
-    bare = [r for r in rows if not CITED.search(r)]
-    if bare:
-        return f"a line of its evidence names no file and line: {bare[0][:120]}"
-    if result == "broken" and not broken_in(report):
-        return "it says broken, but no line of its evidence shows it"
-    low = {o.lower(): o for o in opened}
-    for name, line in (c for r in rows for c in CITED.findall(r)):
-        want = name.replace("\\", "/").lower().removeprefix("./")
-        hit = next((o for o in low if o == want or o.endswith("/" + want)), None)
-        if not hit:
-            return f"it cites a file it never opened: {name}"
-        real = Path(low[hit])
-        if real.exists() and int(line) > sum(1 for _ in lines_of(real)):
-            return f"it cites a line that is not there: {name}:{line}"
-    if result == "not affected":
+    def __init__(self, text, opened):
+        self.result, self.reason, rows = evidence_of(text)
+        self.opened = {o.lower(): o for o in opened}
+        self.files, self.rows, whys = [], [], []
+        for r in rows:
+            why = self.unverified(r)
+            whys += [why] if why else []
+            self.rows.append(f"{r} (unverified: {why})" if why else r)
+        self.broken = [re.sub(r"(?i)^broken\s*:\s*", "", r) for r in self.rows if re.match(r"(?i)broken\b", r)]
+        self.problem = self.why_not(rows, whys)
+
+    def unverified(self, row):
+        cited, hits = CITED.findall(row), []
+        if not cited:
+            return "names no file and line"
+        for name, line in cited:
+            want = name.replace("\\", "/").lower().removeprefix("./")
+            hit = next((o for o in self.opened if o == want or o.endswith("/" + want)), None)
+            if not hit:
+                return f"cites a file it never opened: {name}"
+            real = Path(self.opened[hit])
+            if int(line) < 1 or real.exists() and int(line) > sum(1 for _ in lines_of(real)):
+                return f"cites a line that is not there: {name}:{line}"
+            hits.append(hit)
+        self.files += hits
         return None
-    docs = f"/{docs_root().lower()}/"
-    if not any(docs in o for o in low):
-        return f"it opened no architecture doc under {docs_root()}"
-    product = [str(p).strip("/").replace("\\", "/").lower() for p in (config() or {}).get("productPaths") or []]
-    if product:
-        code = any(f"/{p}/" in o for p in product for o in low)
-    else:
-        code = any(docs not in o and "/.specify/" not in o and not o.endswith(".md") for o in low)
-    return None if code else "it opened no code"
 
-def judge(transcript, agents, since, rel, text):
-    """The step as started with the fixed prompt since then: ('pass', report), ('running', '') or ('none', why)."""
+    def why_not(self, rows, whys):
+        """Why this report does not complete its step, or None."""
+        if not self.result:
+            return "its report has no 'Result: holds, broken or not affected'"
+        if not self.reason:
+            return "its report gives no 'Reason:'"
+        if not rows:
+            return "its report has no evidence"
+        if self.result == "broken" and not self.broken:
+            return "it says broken, but no line of its evidence shows it"
+        also = f"; a line {whys[0]}" if whys else ""
+        if not self.files:
+            return "no line of its evidence is verified" + also
+        if self.result == "not affected":
+            return None
+        docs = f"/{docs_root().lower()}/"
+        if not any(docs in f for f in self.files):
+            return f"no verified line cites an architecture doc under {docs_root()}" + also
+        product = [str(p).strip("/").replace("\\", "/").lower() for p in (config() or {}).get("productPaths") or []]
+        if product:
+            code = any(f"/{p}/" in f for p in product for f in self.files)
+        else:
+            code = any(docs not in f and "/.specify/" not in f and not f.endswith(".md") for f in self.files)
+        return None if code else "no verified line cites code" + also
+
+
+def judge(transcript, agents, since, spoke, rel, text):
+    """The step as started with the fixed prompt since then: ('pass', Report), ('running', ''), ('none', why) or ('stuck', why)."""
     prompt = PROMPT.format(path=rel)
     started = [a for a in agents if a[0] > since and a[2] == prompt]
     if not started:
@@ -310,12 +325,16 @@ def judge(transcript, agents, since, rel, text):
     why = None
     for a in started:
         got = report_of(transcript, a[1])
-        why = problem(*got) if got else None
-        if got and not why:
-            return "pass", got[0]
-    if any(report_of(transcript, a[1]) is None for a in started[-1:]):
+        if got is None:
+            continue
+        report = Report(*got)
+        why = report.problem
+        if not why:
+            return "pass", report
+    if report_of(transcript, started[-1][1]) is None:
         return "running", ""
-    return ("stuck" if len(started) >= TRIES else "none"), why
+    # The operator's next reply allows three more runs.
+    return ("stuck" if sum(1 for a in started if a[0] > spoke) >= TRIES else "none"), why
 
 
 def rel_of(key, step):
@@ -323,12 +342,13 @@ def rel_of(key, step):
 
 
 class Steps:
-    """The eight steps for one request, proposal or work item: which are complete, running or missing."""
+    """The eight steps for one proposal or work item: which are complete, running or missing."""
 
-    def __init__(self, transcript, agents, since, key, body):
+    def __init__(self, transcript, chat, since, key, body):
+        agents, _, spoke = chat
         self.key, self.body, self.reports, self.running, self.missing, self.stuck = key, body, {}, [], {}, {}
         for i in range(len(STEPS)):
-            verdict, detail = judge(transcript, agents, since, rel_of(key, i), brief(i, body))  # pass, running, none or stuck
+            verdict, detail = judge(transcript, agents, since, spoke, rel_of(key, i), brief(i, body))
             if verdict == "pass":
                 self.reports[i] = detail
             elif verdict == "running":
@@ -350,11 +370,11 @@ class Steps:
         return "; ".join(f"{STEPS[i][0]}: {w}" for i, w in self.stuck.items())
 
     def broken(self):
-        return {i: broken_in(r) for i, r in self.reports.items() if broken_in(r)}
+        return {i: r.broken for i, r in self.reports.items() if r.broken}
 
     def why(self):
         if self.stuck and not self.missing and not self.running:
-            return "these architecture steps gave no usable evidence in " + str(TRIES) + " runs, so nothing can go ahead: " + self.stuck_text() + ". Tell the operator which steps and why, and end your turn."
+            return "these architecture steps gave no usable evidence in " + str(TRIES) + " runs, so this cannot go ahead: " + self.stuck_text() + ". Tell the operator which steps and why. Their next reply allows three more runs."
         if not self.missing:
             return "these architecture steps are still running: " + ", ".join(STEPS[i][0] for i in self.running) + ". End your turn; you are woken when they report."
         self.write()
@@ -365,41 +385,9 @@ class Steps:
         """Every step's result and evidence, for the files arch.ps1 reads."""
         out = []
         for i, r in sorted(self.reports.items()):
-            result, reason, rows = evidence_of(r)
-            out += [f"## {i + 1}. {STEPS[i][0]}: {result}", "", reason, ""] + [f"- {x}" for x in rows if not re.match(r"(?i)broken\b", x)] + [""]
+            out += [f"## {i + 1}. {STEPS[i][0]}: {r.result}", "", r.reason, ""] + [f"- {x}" for x in r.rows if not re.match(r"(?i)broken\b", x)] + [""]
         return out
 
-
-def quote(text):
-    return "\n".join("> " + x for x in text.strip().splitlines())
-
-
-def request_steps(transcript, requests, agents):
-    """The request the architect is answering, with the bare yeses after it left out."""
-    asked = [r for r in requests if not BARE.match(r[2])]
-    if not asked:
-        return None
-    n, uid, text = asked[-1]
-    return Steps(transcript, agents, n, hashlib.sha256(uid.encode()).hexdigest()[:12], f"The request, word for word:\n\n{quote(text)}")
-
-def pending(call):
-    return ROOT / GATE / (re.sub(r"[^\w-]", "", str(call.get("session_id") or "none")) + ".pending")
-
-
-def state(call):
-    """The steps for the request being answered, or why they cannot be read. Both None: there is no request yet."""
-    transcript = call.get("transcript_path")
-    if not transcript or not os.path.exists(transcript):
-        return None, "there is no transcript to check, so this is held."
-    # The newest prompt may not be in the transcript yet: until it is, nothing passes on the steps of the one before it.
-    late = pending(call)
-    if late.exists():
-        wanted = late.read_text(encoding="utf-8")
-        if not any(wanted in line for line in lines_of(transcript)):
-            return None, "the request has not been recorded yet; try again."
-        late.unlink(missing_ok=True)
-    requests, agents, _ = read_chat(transcript)
-    return request_steps(transcript, requests, agents), None
 
 def refuse(text):
     sys.stderr.write("architecture gate: " + text + "\n")
@@ -437,14 +425,16 @@ def done_body(item, tree, head):
             "Something that was already so on main before this change is not a finding.")
 
 
+def since_of(moves, rid, after):
+    """Where the proposal was last drafted or approved: steps from before that were run on something else."""
+    return max([m[0] for m in moves if re.search(rf"-({after})\b", m[1], re.I) and re.search(rf"-Id[\s:='\"]+{rid}\b", m[1], re.I)], default=-1)
+
+
 def arch_move(call, command):
     """arch.ps1 -Checked, -Integrated and -Reviewed each need all eight steps, for that proposal or that commit."""
-    move = MOVE.search(command)
-    if "arch.ps1" not in command or not move:
-        return None
-    kind = move.group(1).lower()
+    kind = MOVE.search(command).group(1).lower()
     transcript = call["transcript_path"]
-    _, agents, moves = read_chat(transcript)
+    chat = read_chat(transcript)
     if kind.startswith("rev"):
         ident = re.search(r"-Item[\s:='\"#]+(\d+)", command, re.I)
         if not ident:
@@ -453,7 +443,7 @@ def arch_move(call, command):
         tree, head = worktree_of(item)
         if not tree:
             return f"no worktree here is building #{item}"
-        steps = Steps(transcript, agents, -1, f"done-{item}-{head[:10]}", done_body(item, tree, head))
+        steps = Steps(transcript, chat, -1, f"done-{item}-{head[:10]}", done_body(item, tree, head))
         if not steps.complete:
             return f"#{item} at {head[:7]}: {steps.why()}"
         found = [f"- **blocker** {STEPS[i][0]}: {x}" for i, rows in steps.broken().items() for x in rows]
@@ -464,8 +454,7 @@ def arch_move(call, command):
             return "name the request as a plain number: -Id <number>"
         rid = ident.group(1)
         after = "Drafted" if kind.startswith("che") else "Approved"
-        since = max([m[0] for m in moves if re.search(rf"-{after}\b", m[1], re.I) and re.search(rf"-Id[\s:='\"]+{rid}\b", m[1], re.I)], default=-1)
-        steps = Steps(transcript, agents, since, f"request-{rid}", proposal_body(rid))
+        steps = Steps(transcript, chat, since_of(chat[1], rid, after), f"request-{rid}", proposal_body(rid))
         if not steps.complete:
             return f"request {rid}, since it was {after.lower()}: {steps.why()}"
         found = [f"- {STEPS[i][0]}: {x}" for i, rows in steps.broken().items() for x in rows]
@@ -476,86 +465,48 @@ def arch_move(call, command):
     return None
 
 
-def is_step(call, prompt):
-    """Whether this is the fixed prompt of a step for a proposal or a work item. Writes its brief."""
+def step_start(call, prompt):
+    """Starting a step: writes its brief, and refuses one that has had its runs."""
     m = re.fullmatch(re.escape(PROMPT.format(path=f"{GATE}/@.md")).replace("@", r"(request|done)-(\d+)(?:-(\w{10}))?-([1-8])"), prompt)
     if not m:
-        return False
+        return None
     kind, num, commit, step = m.group(1), m.group(2), m.group(3), int(m.group(4)) - 1
+    chat = read_chat(call["transcript_path"])
     if kind == "request":
-        put(rel_of(f"request-{num}", step), brief(step, proposal_body(num)))
-        return not commit
-    tree, head = worktree_of(num)
-    if not tree or head[:10] != commit:
-        return False
-    put(rel_of(f"done-{num}-{commit}", step), brief(step, done_body(num, tree, head)))
-    return True
+        key, body, since = f"request-{num}", proposal_body(num), since_of(chat[1], num, "Drafted|Approved")
+    else:
+        tree, head = worktree_of(num)
+        if not tree or head[:10] != commit:
+            return f"#{num} is no longer at commit {commit}. Run arch.ps1 -Reviewed -Item {num} for the prompts of the commit it is at."
+        key, body, since = f"done-{num}-{commit}", done_body(num, tree, head), -1
+    verdict, why = judge(call["transcript_path"], chat[0], since, chat[2], rel_of(key, step), brief(step, body))
+    if verdict == "stuck":
+        return f"{STEPS[step][0]} gave no usable evidence in {TRIES} runs: {why}. Tell the operator. Their next reply allows three more runs."
+    put(rel_of(key, step), brief(step, body))
+    return None
+
 
 def main():
-    raw = sys.stdin.buffer.read().decode("utf-8", "replace")
-    call = parse(raw)
+    call = parse(sys.stdin.buffer.read().decode("utf-8", "replace"))
     event = call.get("hook_event_name") or (sys.argv[1] if len(sys.argv) > 1 else "")
+    given = call.get("tool_input") or {}
+    command = str(given.get("command", "")) if call.get("tool_name") in ("PowerShell", "Bash") else ""
+    prompt = str(given.get("prompt", "")).strip() if call.get("tool_name") in ("Agent", "Task") else ""
+    moving = re.search(r"(?<!\w)arch\.ps1\b[^|;&\r\n]*\s" + MOVE.pattern, command, re.I)
+    # Everything else is conversation or other work, and is never held.
+    if event != "PreToolUse" or not (moving or f"{GATE}/" in prompt):
+        return 0
     c = config()
     if c is None or c.get("architect") is False:
         return 0
-    command = str((call.get("tool_input") or {}).get("command", "")) if call.get("tool_name") in ("PowerShell", "Bash") else ""
     if not is_architect(call):
         # These moves record the eight steps, which only the architect's chat runs.
-        if event == "PreToolUse" and re.search(r"(?<!\w)arch\.ps1\b[^|;&\r\n]*\s" + MOVE.pattern, command, re.I):
-            return refuse("arch.ps1 -Checked, -Integrated and -Reviewed are run only in the architect's chat, after its eight steps.")
-        return 0
+        return refuse("arch.ps1 -Checked, -Integrated and -Reviewed are run only in the architect's chat, after its eight steps.") if moving else 0
     try:
-        return hold(call, event, command)
-    except Exception as e:  # the architect's chat stays held when the gate itself fails
+        why = arch_move(call, command) if moving else step_start(call, prompt)
+        return refuse(why) if why else 0
+    except Exception as e:  # nothing passes when the gate itself fails
         return refuse(f"it could not be checked ({type(e).__name__}: {e}), so this is held.")
-
-
-def hold(call, event, command):
-    tool = str(call.get("tool_name") or "")
-    if event == "UserPromptSubmit":
-        asked = str(call.get("prompt") or "")
-        if not is_request(asked) or BARE.match(asked):
-            return 0
-        if call.get("prompt_id"):
-            folder()
-            pending(call).write_text(str(call["prompt_id"]), encoding="utf-8")
-        sys.stdout.write(f"Before you answer or act, the {len(STEPS)} architecture steps must run for this request: {', '.join(s[0] for s in STEPS)}. "
-                         "Until each has its evidence, you cannot end your turn and your other tools are refused; the first refusal gives the exact prompts.\n")
-        return 0
-    if call.get("agent_id"):
-        # A step's own calls are free, except to move a proposal or a review on for the architect.
-        why = arch_move(call, command) if event == "PreToolUse" else None
-        return refuse(why) if why else 0
-    if event == "PreToolUse" and FREE.match(tool):
-        return 0
-    steps, why = state(call)
-    if why:
-        return refuse(why)
-    if event == "PreToolUse":
-        if tool in ("Agent", "Task"):
-            prompt = str((call.get("tool_input") or {}).get("prompt", "")).strip()
-            if is_step(call, prompt) or (steps and any(prompt == PROMPT.format(path=rel_of(steps.key, i)) for i in range(len(STEPS)) if i not in steps.stuck)):
-                if steps:
-                    steps.write()
-                return 0
-        if steps and not steps.complete:
-            return refuse(steps.why())
-        why = arch_move(call, command)
-        return refuse(why) if why else 0
-    if event == "Stop" and steps:
-        if steps.missing:
-            return refuse("you cannot answer yet. " + steps.why())
-        if steps.stuck and not steps.running:
-            silent = [STEPS[i][0] for i in steps.stuck if STEPS[i][0].lower() not in str(call.get("last_assistant_message") or "").lower()]
-            return refuse(steps.why()) if silent else 0
-        if steps.complete and "last_assistant_message" in call:
-            # The operator is told of every rule that is broken, once for each request.
-            told = ROOT / GATE / f"{steps.key}.told"
-            silent = [STEPS[i][0] for i in steps.broken() if STEPS[i][0].lower() not in str(call["last_assistant_message"] or "").lower()]
-            if silent and not told.exists():
-                return refuse("your answer does not name these broken architecture rules, with what is wrong: " + ", ".join(silent))
-            told.touch()
-    return 0
 
 
 if __name__ == "__main__":

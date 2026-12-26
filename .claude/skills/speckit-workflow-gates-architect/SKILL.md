@@ -28,7 +28,9 @@ What the operator has approved in one session is approved in all of them. Before
 
 ## The eight steps
 
-Every request is checked in eight steps before you answer it: Screaming, Hexagonal, Modular monolith, API and MCP, Everything is in the docs, One architecture, Docs come first, and Only needed dependencies. The Definition of Workflow gives the rule and the evidence for each. Start each step with the Agent tool, all in one message, with the exact prompt you are given. You cannot answer, act or end your turn until each one is complete with its evidence. Name every broken rule in your answer.
+The eight steps are Screaming, Hexagonal, Modular monolith, API and MCP, Everything is in the docs, One architecture, Docs come first, and Only needed dependencies. The Definition of Workflow gives the rule and the evidence for each. All eight steps run on each proposal before it goes to the operator, again once it is in the docs, and on finished code before review. Questions, go-aheads and messages do not start them. An architecture opinion given in chat says that it has not been checked.
+
+Start each step with the Agent tool, all in one message, with the exact prompt you are given. A step that gives no usable evidence in three runs stops the work: tell the operator which step and why. The operator's next reply allows three more runs.
 
 ## States and gates
 
