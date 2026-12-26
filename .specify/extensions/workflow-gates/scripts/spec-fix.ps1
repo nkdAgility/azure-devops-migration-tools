@@ -4,14 +4,25 @@
 # 12 changed lines and 2000 changed characters, measured against that version as committed in git.
 # -Reviewed records a change of any size, or of the item's paths, that a separate reviewer found alters nothing people see
 # or do, no permanent name and no scope ('Verdict: nothing for people' in .specify/reviews/spec-change.md, for this version).
+# -Small records a small change made for a good reason while building, that people can see ('Verdict: small change'). The work
+# carries on; the operator approves all of them together before In review (spec-changes.ps1). -Was says what was approved, -Now
+# what is built. -PutsBack <n> records that a small change the operator rejected is out again ('Verdict: put back').
 # Usage: spec-fix.ps1 -Reason "wrote in the operator's answers to Q-5 and Q-7"
-param([Parameter(Mandatory)][string]$Reason, [int]$MaxLines = 12, [int]$MaxChars = 2000, [switch]$Reviewed)
+param([Parameter(Mandatory)][string]$Reason, [int]$MaxLines = 12, [int]$MaxChars = 2000, [switch]$Reviewed, [switch]$Small, [string]$Was, [string]$Now, [int]$PutsBack)
 $ErrorActionPreference = 'Stop'
 Import-Module (Join-Path $PSScriptRoot '..\workflow\Workflow.psm1') -Force
 $id = (Get-Content .specify/items/current.json -Raw | ConvertFrom-Json).number
 $rec = Get-ItemRecordPath '.' $id
 $text = (Get-Content $rec -Raw) -replace "`r`n", "`n"
 if ($Reason.Trim().Length -lt 8) { Write-Error 'Say what was fixed.'; exit 1 }
+if (@($Reviewed, $Small, [bool]$PutsBack | Where-Object { $_ }).Count -gt 1) { Write-Error 'Use one of -Reviewed, -Small and -PutsBack.'; exit 1 }
+if ($Small -and ("$Was".Trim().Length -lt 3 -or "$Now".Trim().Length -lt 3)) { Write-Error 'Say what was approved (-Was) and what is built (-Now): the operator is shown both.'; exit 1 }
+$changes = @(Get-SmallSpecChanges '.' $id)
+if ($PutsBack) {
+    $undo = $changes | Where-Object { [int]$_['n'] -eq $PutsBack } | Select-Object -First 1
+    if (-not $undo -or $undo['decided'] -ne 'rejected') { Write-Error "Small change $PutsBack of #$id was not rejected by the operator."; exit 1 }
+    if ($undo['putBack']) { "small change $PutsBack is already recorded as put back"; exit 0 }
+}
 # The operator's approval and the fixes it already covers: from board state, or (an item in flight with no spec record
 # there) from the legacy record lines, which are then carried into board state with this fix.
 $stored = Get-StoredSpec '.' $id
@@ -37,6 +48,12 @@ $file = Resolve-SpecPath '.' $approvedPath
 if (-not $file) { Write-Error "The approved spec $approvedPath is missing."; exit 1 }
 $rel = [IO.Path]::GetRelativePath((Get-Location), $file).Replace('\', '/')
 $new = Get-TextHash $file
+if ($PutsBack -and $accepted.Contains($new)) {
+    # A version from before the change does not hold it. Any later one the approval covers still does.
+    if ($accepted.IndexOf($new) -gt $accepted.IndexOf("$($undo['from'])")) { Write-Error "The spec still holds small change ${PutsBack}: put it back first."; exit 1 }
+    Set-SmallSpecChangePutBack '.' $id $PutsBack
+    "small change $PutsBack is put back; the spec is a version the operator approved"; exit 0
+}
 if ($accepted.Contains($new)) { "the spec is a version the operator's approval already covers; nothing to record"; exit 0 }
 $from = $accepted[-1]
 # The text of that version, from git: any commit of this file, or of the path it was approved at, with that fingerprint.
@@ -72,8 +89,8 @@ $newText = (Get-Content $file -Raw) -replace "`r`n", "`n"
 # A small fix never changes what is built, whatever its size (Hub #563): the item's paths, its permanent names or its
 # vertical slice.
 $changed = & (Get-Module Workflow) { param($o, $n) Get-BuildTermsChange $o $n } $old $newText
-if ($Reviewed) {
-    $why = Get-SpecChangeProblem '.' $file 'nothing for people'
+if ($Reviewed -or $Small -or $PutsBack) {
+    $why = Get-SpecChangeProblem '.' $file $(if ($Small) { 'small change' } elseif ($PutsBack) { 'put back' } else { 'nothing for people' })
     if ($why) { Write-Error "Not recorded: $why."; exit 1 }
     $changed = @("$changed" -split ', ' | Where-Object { $_ -and $_ -ne 'paths' }) -join ', '
 }
@@ -84,12 +101,15 @@ $a = @($old -split "`n"); $b = @($newText -split "`n")
 $diff = @(Compare-Object $a $b)
 $chars = ($diff | ForEach-Object { "$($_.InputObject)".Length } | Measure-Object -Sum).Sum
 $onlyWording = & (Get-Module Workflow) { param($o, $n) Test-OnlyApprovalWordingRemoved $o $n } $old $newText
-if (-not $onlyWording -and -not $Reviewed -and ($diff.Count -gt $MaxLines -or $chars -gt $MaxChars)) { Write-Error "This is not a small fix: $($diff.Count) changed lines, $chars characters (at most $MaxLines and $MaxChars). If it changes nothing people see or do, have a separate reviewer confirm that and run this with -Reviewed; otherwise present the spec to the operator again."; exit 1 }
+if (-not $onlyWording -and -not $Reviewed -and -not $Small -and -not $PutsBack -and ($diff.Count -gt $MaxLines -or $chars -gt $MaxChars)) { Write-Error "This is not a small fix: $($diff.Count) changed lines, $chars characters (at most $MaxLines and $MaxChars). If it changes nothing people see or do, have a separate reviewer confirm that and run this with -Reviewed. If it is a small change made for a good reason, have them confirm that and run this with -Small; otherwise present the spec to the operator again."; exit 1 }
 if (-not $stored) {
     # Carry the in-flight approval from the legacy lines into board state, so it and this fix are kept together.
     Set-StoredSpecApproval '.' $id (Get-SpecAgreed $text) $approvedPath $approvedHash $legacyFixes @()
 }
-Add-StoredSpecFix '.' $id $rel $from $new $Reason.Trim()
+$more = if ($Small) { @{ small = $true; n = 1 + [int]($changes | ForEach-Object { [int]$_['n'] } | Measure-Object -Maximum).Maximum; was = $Was.Trim(); now = $Now.Trim() } } else { @{} }
+Add-StoredSpecFix '.' $id $rel $from $new $Reason.Trim() $more
+if ($PutsBack) { Set-SmallSpecChangePutBack '.' $id $PutsBack; "small change $PutsBack is put back"; exit 0 }
+if ($Small) { "small change $($more.n) recorded: carry on. The operator approves it with the others before In review (spec-changes.ps1)"; exit 0 }
 if ($onlyWording) { "approval wording removed ($($diff.Count) lines); nothing built changes, so the operator's approval stands" }
 else { "$(if ($Reviewed) { "reviewed change" } else { "small fix" }) recorded ($($diff.Count) lines, $chars characters); the operator's approval stands" }
 exit 0

@@ -97,7 +97,9 @@ if ($prior) {
 if (-not (Test-TextHash $path $shownHash)) { Write-Error "The spec $path changed after it was presented to the operator; present it again and get his approval. A change that only writes in his answer is recorded with -Answer instead."; exit 1 }
 # "Docs unchanged:" reasons already on the record when he approved count as part of what he approved (docs-check.ps1).
 $waivers = @([regex]::Matches($text, '(?m)^\s*(?:-\s*)?Docs unchanged:\s*(?<s>[^:\r\n]+?)\s*:\s*\S') | ForEach-Object { $_.Groups['s'].Value.Trim() } | Sort-Object -Unique)
-Set-StoredSpecApproval '.' $id $words $path $shownHash @() $waivers (Get-RecordTermsHash $text)
+# An answer approves only the change it led to: small changes made while building still wait for the end (spec-changes.ps1).
+$keep = if ($Answer) { @(Get-SmallSpecChanges '.' $id) } else { @() }
+Set-StoredSpecApproval '.' $id $words $path $shownHash $keep $waivers (Get-RecordTermsHash $text)
 # In "artifacts" mode the approved version goes onto the issue now, so its version history holds what the operator approved.
 $pub = @(Publish-ItemDocs '.' $id)
 if (@(Get-ItemDocsDrift '.' $id).Count) { Write-Error "The item's documents could not all be published to #$id; the approval is recorded locally only."; exit 1 }
