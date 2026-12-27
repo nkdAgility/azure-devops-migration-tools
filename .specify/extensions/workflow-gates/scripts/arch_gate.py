@@ -7,7 +7,7 @@ is checked on its own, by its own agent. They are asked for in two places: for a
 A PreToolUse hook, wired by sync-to-repo.ps1. It reads the hook payload on stdin, and refuses with exit 2.
 
 Whether a step is complete is worked out from what the harness recorded, never from what the architect says or writes:
-  - it was started after the proposal was drafted or approved, with the one fixed prompt, so the architect cannot steer it;
+  - it was started after the proposal was drafted or approved, or after a commit that corrected the docs, with the one fixed prompt, so the architect cannot steer it;
   - its brief is the text this script wrote;
   - its first report gives a result and evidence, and the files and lines it cites were opened in its own transcript.
 A chat is the architect's when its title starts with ARCHITECT, and stays so when renamed. "architect": false in
@@ -45,7 +45,7 @@ STEPS = [
 ]
 
 # The agents whose reports have reached the architect: it cannot answer from a report it has not read.
-DELIVERED = set()
+DELIVERED = {}  # the row of the chat where each arrived
 
 
 def lines_of(path):
@@ -59,6 +59,14 @@ def parse(line):
         return row if isinstance(row, dict) else {}
     except ValueError:
         return {}
+
+
+def when(row):
+    """The time of a row of the chat, or 0 where it has none."""
+    try:
+        return datetime.fromisoformat(str(row.get("timestamp")).replace("Z", "+00:00")).timestamp()
+    except ValueError:
+        return 0
 
 
 def blocks(row):
@@ -129,9 +137,11 @@ def read_chat(path):
         if '"type":"queue-operation"' in line:
             continue  # queued, not yet read by the architect
         if "<task-id>" in line or "<agent-message from=" in line:
-            DELIVERED.update(re.findall(r'(?:<task-id>|<agent-message from=\\")(\w+)', line))
+            for i in re.findall(r'(?:<task-id>|<agent-message from=\\")(\w+)', line):
+                DELIVERED.setdefault(i, n)
         if '"tool_result"' in line and "agent launched" not in line:
-            DELIVERED.update(re.findall(r'"tool_use_id":"([\w-]+)"', line))
+            for i in re.findall(r'"tool_use_id":"([\w-]+)"', line):
+                DELIVERED.setdefault(i, n)
         if '"queued_command"' in line:
             a = parse(line).get("attachment")
             if isinstance(a, dict) and a.get("type") == "queued_command":
@@ -156,9 +166,9 @@ def read_chat(path):
                 seen.add(b.get("id"))
                 i = b.get("input") or {}
                 if b.get("name") in ("Agent", "Task"):
-                    agents.append((n, b.get("id"), str(i.get("prompt", "")).strip()))
+                    agents.append((n, b.get("id"), str(i.get("prompt", "")).strip(), when(row)))
                 elif "arch.ps1" in str(i.get("command", "")):
-                    moves.append((n, str(i["command"])))
+                    moves.append((n, str(i["command"]), when(row)))
     return agents, moves, spoke
 
 
@@ -210,14 +220,14 @@ def put(rel, text):
 
 
 def report_of(transcript, tool_id):
-    """The check's own transcript: None while it runs, else its first report and the files it opened before it."""
+    """The check's own transcript: None while it runs, else its first report, the files it opened before it, and its agent."""
     folder = Path(re.sub(r"\.jsonl$", "", str(transcript))) / "subagents"
     for meta in folder.glob("*.meta.json"):
         info = parse(meta.read_text(encoding="utf-8", errors="replace"))
         if info.get("toolUseId") != tool_id:
             continue
         log = Path(str(meta).replace(".meta.json", ".jsonl"))
-        if not log.exists() or not DELIVERED & {tool_id, log.stem.removeprefix("agent-")}:
+        if not log.exists() or not DELIVERED.keys() & {tool_id, log.stem.removeprefix("agent-")}:
             return None
         asked, opened, last = {}, [], ""
         for line in lines_of(log):
@@ -225,12 +235,12 @@ def report_of(transcript, tool_id):
                 if b.get("type") == "tool_use" and b.get("name") == "Read":
                     asked[b.get("id")] = str((b.get("input") or {}).get("file_path", "")).replace("\\", "/")
                 elif b.get("type") == "tool_use" and b.get("name") == "SubagentHandback":
-                    return str((b.get("input") or {}).get("message", "")), opened
+                    return str((b.get("input") or {}).get("message", "")), opened, log.stem.removeprefix("agent-")
                 elif b.get("type") == "tool_result" and b.get("tool_use_id") in asked and not b.get("is_error"):
                     opened.append(asked[b["tool_use_id"]])
                 elif b.get("type") == "text" and '"type":"assistant"' in line:
                     last = b.get("text", "")
-        return (last, opened) if info.get("finished") and last else None
+        return (last, opened, log.stem.removeprefix("agent-")) if info.get("finished") and last else None
     return None
 
 
@@ -338,9 +348,11 @@ def judge(transcript, agents, since, spoke, rel, text):
         got = report_of(transcript, a[1])
         if got is None:
             continue
-        report = Report(*got)
+        report = Report(*got[:2])
         why = report.problem
         if not why:
+            # Where the architect could first read it.
+            report.at = max(DELIVERED.get(i, -1) for i in (a[1], got[2]))
             return "pass", report
     if report_of(transcript, started[-1][1]) is None:
         return "running", ""
@@ -441,6 +453,31 @@ def since_of(moves, rid, after):
     return max([m[0] for m in moves if re.search(rf"-({after})\b", m[1], re.I) and re.search(rf"-Id[\s:='\"]+{rid}\b", m[1], re.I)], default=-1)
 
 
+def docs_commits():
+    """The times of the commits here that changed the architecture docs, oldest first."""
+    out = subprocess.run(["git", "-C", str(ROOT), "log", "--format=%ct", "--", docs_root()], capture_output=True, text=True, encoding="utf-8").stdout
+    return sorted(int(x) for x in out.split())
+
+
+def round_of(transcript, chat, rid):
+    """Where the current round of steps on the integrated docs starts. It is the approval, until a round is complete with
+    findings, -Integrated has been run on them, and a later commit changes the architecture docs: that commit starts the
+    next round. With no such commit the first results stand."""
+    agents, moves, _ = chat
+    since, commits = since_of(moves, rid, "Approved"), docs_commits()
+    while True:
+        steps = Steps(transcript, chat, since, f"request-{rid}", proposal_body(rid))
+        if not steps.complete or not steps.broken():
+            return since
+        read = max(r.at for r in steps.reports.values())
+        refused = [m[2] for m in moves if m[0] > read and m[2] and re.search(r"-In\w*", m[1], re.I) and re.search(rf"-Id[\s:='\"]+{rid}\b", m[1], re.I)]
+        fixed = next((c for c in commits if refused and c > refused[0]), None)
+        if fixed is None:
+            return since
+        # Only a step started after that commit is of the new round.
+        since = max([since, read] + [a[0] for a in agents if a[3] <= fixed])
+
+
 def arch_move(call, command):
     """arch.ps1 -Checked, -Integrated and -Reviewed each need all eight steps, for that proposal or that commit."""
     kind = MOVE.search(command).group(1).lower()
@@ -465,7 +502,8 @@ def arch_move(call, command):
             return "name the request as a plain number: -Id <number>"
         rid = ident.group(1)
         after = "Drafted" if kind.startswith("che") else "Approved"
-        steps = Steps(transcript, chat, since_of(chat[1], rid, after), f"request-{rid}", proposal_body(rid))
+        since = since_of(chat[1], rid, after) if after == "Drafted" else round_of(transcript, chat, rid)
+        steps = Steps(transcript, chat, since, f"request-{rid}", proposal_body(rid))
         if not steps.complete:
             return f"request {rid}, since it was {after.lower()}: {steps.why()}"
         found = [f"- {STEPS[i][0]}: {x}" for i, rows in steps.broken().items() for x in rows]
@@ -495,6 +533,8 @@ def step_start(call, prompt):
     chat = read_chat(call["transcript_path"])
     if kind == "request":
         key, body, since = f"request-{num}", proposal_body(num), since_of(chat[1], num, "Drafted|Approved")
+        if since >= 0 and since == since_of(chat[1], num, "Approved"):
+            since = round_of(call["transcript_path"], chat, num)
     else:
         tree, head = worktree_of(num)
         if not tree or head[:10] != commit:
