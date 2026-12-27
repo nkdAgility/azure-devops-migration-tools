@@ -1,6 +1,6 @@
 ---
 name: speckit-workflow-gates-adopt-docs
-description: 'Adoption: plan the move of this repo''s source-of-truth docs into the repo''s post-build docs folder (docsRoot in .specify/memory/workflow.json, default docs/specs/)'
+description: 'Adoption: plan the move of this repo''s source-of-truth docs into the repo''s source-of-truth docs folder (docsRoot in .specify/memory/workflow.json, default docs/specs/)'
 compatibility: Requires spec-kit project structure with .specify/ directory
 metadata:
   author: nkdAgility

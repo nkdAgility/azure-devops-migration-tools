@@ -9,7 +9,8 @@
 # -On self: the worker's own background run (a workflow run, a long test run, a subagent review); it clears when the item
 # moves on or the worker clears it on resuming (#200).
 # The wait is true about who is working: self and review are refused while nothing the worker started is running, and self,
-# review and manager when the architect or the designer has the work.
+# review and manager when the architect or the designer has the work. operator is refused until something has been put to
+# them since they last spoke, unless the item already has a wait on them recorded.
 # Prints the line to end the turn with: "waiting on <who>: <what>".
 param([int]$Id, [string]$On, [string]$What, [string]$Until, [switch]$Clear, [string]$Root = '.')
 $ErrorActionPreference = 'Stop'
@@ -38,7 +39,8 @@ if ($On -eq 'operator' -and (Test-AtGate $Root)) {
     $gateWhy = Get-GateTextProblem $What
     if ($gateWhy) { Write-Error "nothing was recorded: at a gate, $gateWhy. Say what is being approved, in one line with no question and no choices."; exit 1 }
 }
-if ($untrue = Get-FalseWait $On $What $Root) { Write-Error "nothing was recorded: $untrue"; exit 1 }
+$standing = if ($On -eq 'operator') { & (Get-Module Workflow) { param($r, $i) $script:StoreRoot = $r; $w = Get-StoredWait $i; $w -and "$($w['on'])" -eq 'operator' } $full $Id } else { $false }
+if (-not $standing -and ($untrue = Get-FalseWait $On $What $Root)) { Write-Error "nothing was recorded: $untrue"; exit 1 }
 $cfg = Get-WorkflowConfig -Root $Root
 # When the board cannot be read (a rate limit), the wait is recorded against the state last recorded for the item, and
 # says so, rather than failing or naming a state it did not read (#252).

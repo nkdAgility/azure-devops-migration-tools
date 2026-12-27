@@ -51,6 +51,13 @@ if ($LASTEXITCODE -ne 0) { Write-Error "could not list the open pull requests to
 $local = git symbolic-ref --short -q HEAD 2>$null
 $other = @(Get-OtherItemPrs @($pulls) $id $head | Where-Object { $Wp -or "$($_.head.ref)" -ne "$local" })
 if ($other) { Write-Error "#$id already has an open pull request on another branch: $(($other | ForEach-Object { "#$($_.number) ($($_.head.ref))" }) -join ', '). One item has one PR: close it, or work on its branch."; exit 1 }
+# Work committed on the local main and not on GitHub is another chat's: it never travels in an item's pull request.
+$notMine = @(git rev-list --no-merges origin/main..HEAD 2>$null)
+if ($notMine.Count -and (git rev-parse -q --verify refs/heads/main 2>$null)) {
+    $onMain = @(git rev-list --no-merges origin/main..refs/heads/main 2>$null)
+    $notMine = @($notMine | Where-Object { $_ -in $onMain })
+    if ($notMine.Count) { Write-Error "nothing was pushed: this branch carries $($notMine.Count) commit(s) from the local main that are not on GitHub: $((@($notMine | Select-Object -First 5) | ForEach-Object { git log -1 --format='%h %s' $_ }) -join '; '). Merge only origin/main into your branch; approved docs go up in their own pull request (docs-pr.ps1)."; exit 1 }
+}
 # Each step says what it is doing, so a slow step is never mistaken for a hang.
 "open-pr: pushing to $head"
 git push -u origin "HEAD:refs/heads/$head"

@@ -140,18 +140,24 @@ if (-not $fail.Count -and (Test-Path .specify/items/current.json)) {
 # Ready means the item is in In review, or its move there passes.
 if (-not $fail.Count -and (Test-Path .specify/items/current.json) -and -not (Test-Path 'extensions/workflow-gates/extension.yml')) {
     $rid = (Get-Content .specify/items/current.json -Raw | ConvertFrom-Json).number
-    # An item already in In review or past it (Validating, Delivering) has met that gate: only an earlier one is checked.
+    # An item in In review has met that gate. One past it (Validating, Delivering) met it for an earlier pull request, so
+    # this one is checked against the same policy as if the item were still being built.
     # A parent never enters In review: its work package is checked by its items.
-    $past = $false; $byItems = $false
+    $past = $false; $byItems = $false; $later = $null
     try {
         $rcfg = Get-WorkflowConfig -Root '.'; $rad = Get-BoardAdapter $rcfg '.'; $ritem = & $rad.GetItem "$rid"
         $byItems = Test-ReadyByItems $rcfg $ritem
         if (-not $byItems) { $past = Test-InReviewOrPast $rcfg $ritem }
-    } catch { }
+        if ($past -and "$($ritem.state)" -ne 'In review') {
+            $as = @{}; foreach ($k in $ritem.Keys) { $as[$k] = $ritem[$k] }; $as.state = Get-BuildState $rcfg
+            $later = Test-Move -Config $rcfg -Item $as -To 'In review' -Adapter $rad -Root '.' -Reason 'pr-ready check'
+        }
+    } catch { if ($past) { $later = @{ failures = @("could not be checked: $_"); skipped = @() } } }
     if ($byItems) {
         try { foreach ($p in @(Get-ParentPackageProblems $rcfg $rad $ritem "$($pr.body)")) { $fail.Add($p) } }
         catch { $fail.Add("#$rid's items could not be checked: $_") }
     }
+    elseif ($later) { $lw = @(@($later.failures) + @($later.skipped) | Where-Object { $_ }); if ($lw.Count) { $fail.Add("#$rid is in $($ritem.state), and this pull request does not meet the policies for In review: $($lw -join '; ')") } }
     elseif (-not $past) { $chk = pwsh -NoProfile -File (Join-Path $PSScriptRoot 'move-state.ps1') -Id $rid -To 'In review' -Reason 'pr-ready check' -WhatIf -RunScripts
     if ($LASTEXITCODE -ne 0) { $fail.Add("#$rid does not meet the policies for In review yet: $(($chk | Select-Object -Skip 1) -join ' ')") } }
 }
