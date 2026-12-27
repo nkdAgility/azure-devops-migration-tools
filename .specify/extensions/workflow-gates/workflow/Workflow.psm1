@@ -686,7 +686,9 @@ function Get-ItemOutstandingWork([string]$Root = '.', $Id, [object[]]$Pulls, [st
 # fixed answer ("Accept as written") is then tied to the gate just shown, not to any earlier "yes".
 function Test-OperatorSaid([string]$Root = '.', [string]$Words, [int]$Days = 3, [switch]$Latest, $Since) {
     # -Since: only what they said after that time counts; a turn with no time is then not counted.
-    $want = ("$Words" -replace '\s+', ' ').Trim().ToLowerInvariant()
+    # A question card marks the first button "(Recommended)": that is the card's mark, not part of the answer.
+    $mark = '(?im)\s*\(recommended\)\s*$'
+    $want = ("$Words" -replace $mark, '' -replace '\s+', ' ').Trim().ToLowerInvariant()
     if (-not $want) { return $false }
     $dirs = if ($env:NKDA_TRANSCRIPT_DIR) { @($env:NKDA_TRANSCRIPT_DIR) } else {
         $top = git -C $Root rev-parse --show-toplevel 2>$null
@@ -711,7 +713,7 @@ function Test-OperatorSaid([string]$Root = '.', [string]$Words, [int]$Days = 3, 
             # agent cannot write (the tool result text around it is the agent's own question, and is not read).
             $tur = if ($e.PSObject.Properties['toolUseResult']) { $e.toolUseResult } else { $null }
             if ($tur -and $tur -isnot [string] -and $tur.PSObject.Properties['answers'] -and $tur.answers) {
-                $text = (@($tur.answers.PSObject.Properties | ForEach-Object { "$($_.Value)" })) -join "`n"
+                $text = (@($tur.answers.PSObject.Properties | ForEach-Object { "$($_.Value)" -replace $mark, '' })) -join "`n"
             }
             $text = $text -replace '(?s)<(system-reminder|cross-session-message|agent-message|task-notification|command-[a-z-]+|local-command-[a-z-]+)\b.*?</\1>', ' '
             # A hook's feedback arrives as a user turn but is not the operator's.
@@ -2817,7 +2819,7 @@ function Get-OperatorWaits($Config, $Adapter, [string]$Root = '.') {
 # A button or menu label the operator picked ("Approve as written", "Yes, approve") is the tool's text, not his words:
 # an approval needs what he said. True when the words are only such a fixed phrase.
 function Test-IsFixedApprovalPhrase([string]$Words) {
-    $w = (("$Words".ToLowerInvariant() -replace '[^\w\s]', ' ') -replace '\s+', ' ').Trim()
+    $w = (("$Words".ToLowerInvariant() -replace '\(recommended\)\s*$', '' -replace '[^\w\s]', ' ') -replace '\s+', ' ').Trim()
     $w -match '^(?:(?:yes|ok|okay|sure)\s)?(?:yes|y|ok|okay|sure|lgtm|go|go ahead|proceed|continue|confirm(?:ed)?|approve[ds]?|accept(?:ed)?|agree[ds]?)(?:\s(?:it|this|that|all|now|the\s)?\s?(?:revised\s)?(?:spec|plan|package|work package|wp|changes?)?(?:\s?as written|\sas is|\sand build)?)?$'
 }
 

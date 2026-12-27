@@ -24,6 +24,8 @@ Never ask for or add wording that only says what does not happen, unless a reade
 
 Ask the operator only for decisions about the product, its design or its architecture. A correction that changes none of these needs no approval: make it or drop it. Never repeat a question they have not answered.
 
+Put every approval or decision to the operator as buttons, never only as text. First show in full what they are approving. When you can do nothing else until they answer, use the question card. When you have other work, use the next-step box, mark it as waiting on the operator, and carry on. Give one question at a time, with your recommendation first. For an approval, the buttons are "Accept as written" and "Change something".
+
 What the operator has approved in one session is approved in all of them. Before asking, check the approved designs, the architecture docs, the spec and the recorded approvals. If the answer is there, use it and say where it is. Never ask them to approve again a design, name or wording that has not changed since they approved it.
 
 ## States and gates
