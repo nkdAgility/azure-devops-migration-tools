@@ -42,7 +42,22 @@ if ($env:SPECKIT_INTEGRATION_CLAUDE_EXTRA_ARGS) {
     exit 1
 }
 Push-Location $Root
-try { & pwsh -NoProfile -Command $cmd; $code = $LASTEXITCODE } finally { Pop-Location }
+# One full browser run at a time on this computer: two at once slow each other down and time out. A run whose holder died
+# gives its place up. A proof command that calls this script again is already inside its own place.
+$lock = $null
+try {
+    if (-not $env:NKDA_PROOF_RUNNING) {
+        $lock = [Threading.Mutex]::new($false, $(if ($env:NKDA_PROOF_LOCK) { $env:NKDA_PROOF_LOCK } else { 'Global\nkda-e2e-proof' }))
+        $mine = try { $lock.WaitOne(0) } catch [Threading.AbandonedMutexException] { $true }
+        if (-not $mine) { 'waiting: another full browser run is under way on this computer' }
+        while (-not $mine) { $mine = try { $lock.WaitOne(60000) } catch [Threading.AbandonedMutexException] { $true } }
+        $env:NKDA_PROOF_RUNNING = '1'
+    }
+    & pwsh -NoProfile -Command $cmd; $code = $LASTEXITCODE
+} finally {
+    if ($lock) { Remove-Item env:NKDA_PROOF_RUNNING -ErrorAction SilentlyContinue; try { $lock.ReleaseMutex() } catch { }; $lock.Dispose() }
+    Pop-Location
+}
 if ($code -ne 0) { Write-Error "the end-to-end proof failed (exit $code): fix the change and run the step again"; exit 1 }
 # A proof command that does not record itself (GameKnights' Build.ps1, say) is recorded here, so it stands until code changes.
 if ($id0) {

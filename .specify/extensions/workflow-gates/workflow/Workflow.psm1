@@ -398,8 +398,9 @@ function Get-ItemDocFiles([string]$Root = '.', $Id) {
 }
 
 function Get-PersonalDataProblems([string]$Root = '.', $Files) {
-    # The lines of these files that hold a user's home path (as a path, or as an agent's encoded project folder name) or
-    # the git user's full name. An issue may be public, and an artifact keeps every version. Names the file, the line
+    # The lines of these files that hold a user's home path (as a path, or as an agent's encoded project folder name),
+    # the git user's full name, an email address, or a link the repo keeps private (privateLinks in workflow.json, a list
+    # of patterns). An issue may be public, and an artifact keeps every version. Names the file, the line
     # and the kind, never the text itself. Placeholders and build-agent accounts are nobody's home path.
     $skip = '(?!<|%|\$|\{|\*|\.|(?:name|user|username|you|me|public|default|runner|runneradmin|vsts|vscode|node|app|site|root)(?![\w.-]))'
     $windows = "(?i)\b[a-z]:[\\/]+Users[\\/]+$skip[^\\/\s]"
@@ -407,10 +408,16 @@ function Get-PersonalDataProblems([string]$Root = '.', $Files) {
     $encoded = "\b[A-Za-z]--Users-$skip\w"
     $name = "$(git -C $Root config user.name 2>$null)".Trim()
     $full = if ($name -match '\S\s+\S') { '(?i)(?<!\w)' + ((@($name -split '\s+') | ForEach-Object { [regex]::Escape($_) }) -join '\s+') + '(?!\w)' } else { $null }
+    # Example domains, no-reply addresses and the git@ of a remote are nobody's address.
+    $email = '(?i)(?<![\w.+/-])(?!git@|no-?reply@)[\w.+-]+@(?!(?:[\w-]+\.)*(?:example|test|invalid|localhost)(?:\.(?:com|org|net))?(?![\w.-]*\w)|users\.noreply\.)(?:[\w-]+\.)+[a-z]{2,}(?![\w-])'
+    $cfgP = Join-Path $Root '.specify/memory/workflow.json'
+    $links = @(if (Test-Path $cfgP) { $j = Get-Content $cfgP -Raw | ConvertFrom-Json; if ($j.PSObject.Properties['privateLinks']) { $j.privateLinks | Where-Object { "$_".Trim() } } })
     @(foreach ($f in @($Files)) {
         $n = 0
         foreach ($l in [IO.File]::ReadAllLines($f.path)) {
             $n++
+            if ($l -match $email) { "$($f.rel) line $n (an email address)" }
+            if (@($links | Where-Object { $l -match $_ }).Count) { "$($f.rel) line $n (a private link)" }
             if ($l -match $windows -or $l -cmatch $unix -or $l -cmatch $encoded) { "$($f.rel) line $n (a user's home path)" }
             if ($full -and $l -match $full) { "$($f.rel) line $n (the git user's full name)" }
         }
@@ -697,17 +704,25 @@ function Test-OperatorSaid([string]$Root = '.', [string]$Words, [int]$Days = 3, 
     }
     $files = @($dirs | Where-Object { Test-Path $_ } | ForEach-Object { Get-ChildItem $_ -Filter *.jsonl -File } | Where-Object { $_.LastWriteTime -gt (Get-Date).AddDays(-$Days) })
     if (-not $files) { return $null }
-    $last = $null; $lastAt = ''
+    $last = $null; $lastAt = [datetime]::MinValue
     foreach ($f in $files) {
         foreach ($l in [IO.File]::ReadLines($f.FullName)) {
-            if ($l -notmatch '"type"\s*:\s*"user"') { continue }
+            if ($l -notmatch '"type"\s*:\s*"(user|queued_command)"') { continue }
             try { $e = $l | ConvertFrom-Json } catch { continue }
-            if ($e.type -ne 'user' -or -not $e.PSObject.Properties['message'] -or -not $e.message -or ($e.PSObject.Properties['isMeta'] -and $e.isMeta)) { continue }
+            # What the operator types while an agent is working is kept as a queued prompt, not as a turn of its own.
+            $q = if ($e.type -eq 'attachment' -and $e.PSObject.Properties['attachment'] -and $e.attachment -and "$($e.attachment.type)" -eq 'queued_command') { $e.attachment } else { $null }
+            if ($q) {
+                $by = if ($q.PSObject.Properties['origin'] -and $q.origin) { if ($q.origin -is [string]) { $q.origin } else { "$($q.origin.kind)" } } else { 'human' }
+                if ($by -ne 'human' -or ($q.PSObject.Properties['commandMode'] -and "$($q.commandMode)" -ne 'prompt') -or -not $q.PSObject.Properties['prompt']) { continue }
+            }
+            elseif ($e.type -ne 'user' -or -not $e.PSObject.Properties['message'] -or -not $e.message -or ($e.PSObject.Properties['isMeta'] -and $e.isMeta)) { continue }
+            # The summary of a shortened chat is the agent's own text, whatever it says the operator said.
+            if ($e.PSObject.Properties['isCompactSummary'] -and $e.isCompactSummary) { continue }
             if ($Since) {
                 $when = if ($e.PSObject.Properties['timestamp']) { $e.timestamp } else { $null }
                 if (-not $when -or ([datetime]$when).ToUniversalTime() -le ([datetime]$Since).ToUniversalTime()) { continue }
             }
-            $c = $e.message.content
+            $c = if ($q) { $q.prompt } else { $e.message.content }
             $text = if ($c -is [string]) { $c } else { (@($c) | Where-Object { $_.type -eq 'text' } | ForEach-Object text) -join "`n" }
             # An answer the operator picked in a question card: the app records it in toolUseResult.answers, which an
             # agent cannot write (the tool result text around it is the agent's own question, and is not read).
@@ -721,7 +736,7 @@ function Test-OperatorSaid([string]$Root = '.', [string]$Words, [int]$Days = 3, 
             $norm = ($text -replace '\s+', ' ').Trim().ToLowerInvariant()
             if ($Latest) {
                 if (-not $norm) { continue }
-                $at = if ($e.PSObject.Properties['timestamp']) { "$($e.timestamp)" } else { '' }
+                $at = if ($e.PSObject.Properties['timestamp'] -and $e.timestamp) { ([datetime]$e.timestamp).ToUniversalTime() } else { [datetime]::MinValue }
                 if ($null -eq $last -or $at -ge $lastAt) { $last = $norm; $lastAt = $at }
                 continue
             }
@@ -746,7 +761,23 @@ function Get-BackgroundRuns([string]$Root = '.') {
     , @($o | Where-Object { "$_".Trim() })
 }
 # Why a wait would not be true about who is working, or $null: another agent has the work, or nothing of the worker's own runs.
+# Whether something was put to the operator since they last spoke (asked_operator.py), or $null when that cannot be told.
+function Test-OperatorAsked([string]$Root = '.') {
+    $dirs = if ($env:NKDA_TRANSCRIPT_DIR) { @($env:NKDA_TRANSCRIPT_DIR) } else {
+        $top = git -C $Root rev-parse --show-toplevel 2>$null
+        $mangled = ([IO.Path]::GetFullPath($(if ($top) { $top } else { $Root }))) -replace '[:\\/.]', '-'
+        @(Get-ChildItem $HOME -Directory -Force -Filter '.*' -ErrorAction SilentlyContinue | ForEach-Object { Join-Path $_.FullName "projects/$mangled" })
+    }
+    $files = @($dirs | Where-Object { Test-Path $_ } | ForEach-Object { Get-ChildItem $_ -Filter *.jsonl -File } | Where-Object { $_.LastWriteTime -gt (Get-Date).AddDays(-1) } | ForEach-Object FullName)
+    if (-not $files.Count) { return $null }
+    try { $o = "$(python3 -I (Join-Path $PSScriptRoot '../scripts/asked_operator.py') @files 2>$null)".Trim(); if ($LASTEXITCODE -ne 0) { return $null } } catch { return $null }
+    $o -eq 'yes'
+}
 function Get-FalseWait([string]$On, [string]$What, [string]$Root = '.') {
+    if ($On -eq 'operator') {
+        if ((Test-OperatorAsked $Root) -eq $false) { return 'nothing has been put to the operator since they last spoke, so they are not what you wait on. Put it to them first (the question card or the next-step box), then record the wait; if someone else has the work, name them' }
+        return $null
+    }
     if ($On -notin 'self', 'review', 'manager') { return $null }
     $m = [regex]::Match($What, '(?i)(^\W*(the\s+)?|\b(waiting (on|for)|with|from|by)\s+the\s+)(?<who>architect|designer)\b')
     if ($m.Success) { $who = $m.Groups['who'].Value.ToLowerInvariant(); return "the $who has this, not $(if ($On -eq 'manager') { 'the manager' } elseif ($On -eq 'review') { 'a reviewer you started' } else { 'a run of your own' }): use -On $who" }
@@ -2276,7 +2307,7 @@ function Get-GateTextProblem([string]$Text) {
     $t = [regex]::Replace($t, '(?m)^\s*[-*]\s*Q\d*:.*$', ' ')
     $q = [regex]::Match($t, '(?m)^[^\n]*\?[^\n]*$')
     if ($q.Success) { return "it asks a question ('$($q.Value.Trim())')" }
-    $o = [regex]::Match($t, '(?im)^[^\n]*(?:^[ \t]*(?:[-*][ \t]*|#+[ \t]*)?(?:\*\*)?(?:option|choice|alternative)[ \t]+(?:\d+|[a-z])\b|\beither\b[^\n]+\bor\b|(?:^|\s)\(?(?:1|a)[.)][ \t][^\n]+[ \t]\(?(?:2|b)[.)][ \t]|(?:(?:^|[.:][ \t]+|\bplease[ \t]+)(?:[-*][ \t]+)?(?:\*\*)?(?:choose|pick|reply|answer|say)\b|\b(?:choose|pick|reply|answer|say)[ \t]+["'']?(?:yes|no|option)\b)[^\n.]*\bor\b)[^\n]*$')
+    $o = [regex]::Match($t, '(?im)^[^\n]*(?:^[ \t]*(?:[-*][ \t]*|#+[ \t]*)?(?:\*\*)?(?:option|choice|alternative)[ \t]+(?:\d+|[a-z])\b|\beither\b(?:[^\n.]|\.(?=\S))+\bor\b|(?:^|\s)\(?(?:1|a)[.)][ \t][^\n]+[ \t]\(?(?:2|b)[.)][ \t]|(?:(?:^|[.:][ \t]+|\bplease[ \t]+)(?:[-*][ \t]+)?(?:\*\*)?(?:choose|pick|reply|answer|say)\b|\b(?:choose|pick|reply|answer|say)[ \t]+["'']?(?:yes|no|option)\b)[^\n.]*\bor\b)[^\n]*$')
     if ($o.Success) { return "it offers a list of choices ('$($o.Value.Trim())')" }
     $null
 }
@@ -2823,6 +2854,6 @@ function Test-IsFixedApprovalPhrase([string]$Words) {
     $w -match '^(?:(?:yes|ok|okay|sure)\s)?(?:yes|y|ok|okay|sure|lgtm|go|go ahead|proceed|continue|confirm(?:ed)?|approve[ds]?|accept(?:ed)?|agree[ds]?)(?:\s(?:it|this|that|all|now|the\s)?\s?(?:revised\s)?(?:spec|plan|package|work package|wp|changes?)?(?:\s?as written|\sas is|\sand build)?)?$'
 }
 
-Export-ModuleMember -Function Get-FalseWait, Get-BackgroundRuns, Get-SpecChangeProblem, Get-SmallSpecChanges, Get-SmallSpecChangeProblem, Set-SmallSpecChangesShown, Set-SmallSpecChangesDecided, Set-SmallSpecChangePutBack, Test-PathHeld, Get-OperatorWaits, Get-ReviewCount, Test-IsParent, Get-ReviewProblem, Get-ItemEscrow, Get-BuildPackage, Get-CurrentPackage, Get-StoredItem, Set-StoredItemValue, Get-Leftovers, Get-LeftoversProblem, Set-StoredLeftovers, Get-UnansweredLeftovers, Get-PersonalDataProblems, Test-InReviewOrPast, Test-ReadyByItems, Get-ParentPackageProblems, Set-StoredItemConfig, Get-StoredItemConfigHash, Get-ItemConfig, Get-RunGate, Test-GateApproved, Test-AtGate, Get-WorktreeLeftovers, Get-ItemPackages, Update-RunOldPaths, Get-GateTextProblem, Get-ApprovalWordingProblems, Get-WipCount,Get-E2EProofProblem, Test-ArchitectureDoc, Test-RepoRuleFile, Add-StoredChange, Get-StoredChange, Test-ApprovedChangeBlob, Add-StoredTargetedRun, Test-NoCodeChange, Test-CodeFile, Get-CodeOnly, Get-StoredCodeVerdict, Set-StoredCodeVerdict, Get-StoredProof, Set-StoredRepro, Get-StoredRepro, Set-StoredProof, Get-RecordTermsHash, Test-GateVerdict, Get-StoredGate, Set-StoredGate, Test-OperatorActed, Get-OperatorQuestions, Test-QuestionsNeedReview, Set-StoredWait, Clear-StoredWait, Get-StoredWait, Get-WaitGone, Get-ItemWait, Format-Wait, Get-NextStep, Get-ItemWorktrees, Get-StaffingRows, Get-StaffingActions, Test-OperatorSaid, Get-ItemOutstandingWork, Get-BuildState, Test-BeforeBuilding, Test-IsFixedApprovalPhrase, Get-WorkerPrefix, Get-RouteMismatch, Get-OtherItemPrs, Get-TitleWords, Get-DuplicateCandidates, Test-IsSyncedPath, Get-SyncedChangeRefusal, New-ManagerDir, Set-StoredApproval, Get-StoredConfidence, Set-StoredConfidence, Get-BuildCommands, Get-EvidenceItem, Get-TopicBranch, Get-SupportedState, Get-AdoptionPlan, Format-AdoptionPlan, Invoke-AdoptionApply, Test-IsParent, Get-ItemOrder, Get-WorkflowConfig, Get-WorkflowConfigProblem, Get-OperatorOnlyMatch, Get-StateIndex, Get-PullOrder, Test-IsExpedited, Get-AssumptionProblem, Get-SharedDriftAt, Get-SliceLayers, Get-SliceProblem, Get-CategoryState, Get-EntryState, Test-StateFlag, Test-IsFinished, Get-StateDef, New-FileBoardAdapter, New-GitHubBoardAdapter, Get-BoardAdapter,
+Export-ModuleMember -Function Test-OperatorAsked, Get-FalseWait, Get-BackgroundRuns, Get-SpecChangeProblem, Get-SmallSpecChanges, Get-SmallSpecChangeProblem, Set-SmallSpecChangesShown, Set-SmallSpecChangesDecided, Set-SmallSpecChangePutBack, Test-PathHeld, Get-OperatorWaits, Get-ReviewCount, Test-IsParent, Get-ReviewProblem, Get-ItemEscrow, Get-BuildPackage, Get-CurrentPackage, Get-StoredItem, Set-StoredItemValue, Get-Leftovers, Get-LeftoversProblem, Set-StoredLeftovers, Get-UnansweredLeftovers, Get-PersonalDataProblems, Test-InReviewOrPast, Test-ReadyByItems, Get-ParentPackageProblems, Set-StoredItemConfig, Get-StoredItemConfigHash, Get-ItemConfig, Get-RunGate, Test-GateApproved, Test-AtGate, Get-WorktreeLeftovers, Get-ItemPackages, Update-RunOldPaths, Get-GateTextProblem, Get-ApprovalWordingProblems, Get-WipCount,Get-E2EProofProblem, Test-ArchitectureDoc, Test-RepoRuleFile, Add-StoredChange, Get-StoredChange, Test-ApprovedChangeBlob, Add-StoredTargetedRun, Test-NoCodeChange, Test-CodeFile, Get-CodeOnly, Get-StoredCodeVerdict, Set-StoredCodeVerdict, Get-StoredProof, Set-StoredRepro, Get-StoredRepro, Set-StoredProof, Get-RecordTermsHash, Test-GateVerdict, Get-StoredGate, Set-StoredGate, Test-OperatorActed, Get-OperatorQuestions, Test-QuestionsNeedReview, Set-StoredWait, Clear-StoredWait, Get-StoredWait, Get-WaitGone, Get-ItemWait, Format-Wait, Get-NextStep, Get-ItemWorktrees, Get-StaffingRows, Get-StaffingActions, Test-OperatorSaid, Get-ItemOutstandingWork, Get-BuildState, Test-BeforeBuilding, Test-IsFixedApprovalPhrase, Get-WorkerPrefix, Get-RouteMismatch, Get-OtherItemPrs, Get-TitleWords, Get-DuplicateCandidates, Test-IsSyncedPath, Get-SyncedChangeRefusal, New-ManagerDir, Set-StoredApproval, Get-StoredConfidence, Set-StoredConfidence, Get-BuildCommands, Get-EvidenceItem, Get-TopicBranch, Get-SupportedState, Get-AdoptionPlan, Format-AdoptionPlan, Invoke-AdoptionApply, Test-IsParent, Get-ItemOrder, Get-WorkflowConfig, Get-WorkflowConfigProblem, Get-OperatorOnlyMatch, Get-StateIndex, Get-PullOrder, Test-IsExpedited, Get-AssumptionProblem, Get-SharedDriftAt, Get-SliceLayers, Get-SliceProblem, Get-CategoryState, Get-EntryState, Test-StateFlag, Test-IsFinished, Get-StateDef, New-FileBoardAdapter, New-GitHubBoardAdapter, Get-BoardAdapter,
     Get-ItemEvidence, Get-Section, Get-ItemMoves, Get-StateSince, Test-Check, Test-Move, Move-WorkItem, Invoke-WorkflowManager, Format-AttentionList, Get-OpenQuestions, Sync-ItemWatch,
     Get-SpecAgreed, Get-SpecApprovalProblem, Get-SpecApproval, Get-StoredSpec, Set-StoredSpecPresented, Set-StoredSpecApproval, Add-StoredSpecFix, Get-CurrentItemId, Get-StoredApproval,Resolve-SpecPath, Get-SharedSource, Get-RetroNote, Get-TextHash, Test-TextHash, Get-ItemFolder, Get-ItemRecordPath, New-ItemFolder, Get-ItemDocsMode, Get-ArtifactName, Get-ItemArtifacts, Get-ItemArtifactText, Get-ItemArtifactVersions, Get-ItemDocFiles, Publish-ItemDocs, Get-ItemDocsDrift, Restore-ItemDocs, Get-ItemDocsRepoArgs, Get-LastActivity, Get-StoredWkr, Get-ItemRoot, Get-StoredWorktree, Set-StoredWorktree, Get-FrontMatter, Get-SkillText, Get-SkillCopies, Resolve-SkillsFolder, Get-SharedDrift

@@ -386,7 +386,12 @@ if ($isShell) {
     # One item, one pull request: it is opened only through open-pr.ps1, on the workflow's branch, as a draft, and
     # only when the item has no open one elsewhere (a second PR was once opened by hand on a branch a brief named).
     if (($segs | Where-Object { $_ -match '\bgh\s+pr\s+create\b' }) -or $cmd -match '\bcreatePullRequest\b' -or ($segs | Where-Object { $_ -match '\bgh\s+api\b' -and $_ -match '/pulls\s*(["'']|\s|$)' -and $_ -match '(-X\s*|--method[\s=]+)POST\b' })) {
-        [Console]::Error.WriteLine('guard: a pull request is opened only through open-pr.ps1, which opens it as a draft on the item''s own branch and refuses a second one for the item.')
+        [Console]::Error.WriteLine('guard: a pull request is opened only through open-pr.ps1, which opens it as a draft on the item''s own branch and refuses a second one for the item. Approved docs that belong to no single item go up with docs-pr.ps1, which the architect and the designer run.')
+        exit 2
+    }
+    # The approved docs have their own pull request, which only the two chats that commit them open.
+    if (-not $isArchitect -and -not $isDesigner -and ($segs | Where-Object { $_ -match '\bdocs-pr\.ps1\b' -and $_ -match '^\s*(&|\.\s|pwsh\b|powershell\b|["'']?[^\s"'']*docs-pr\.ps1)' })) {
+        [Console]::Error.WriteLine('guard: docs-pr.ps1 is run only by the architect and the designer, in the main checkout.')
         exit 2
     }
 }

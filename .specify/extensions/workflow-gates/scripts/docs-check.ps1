@@ -1,6 +1,6 @@
 # Output Done, docs reconciled: every system the change touches has its {docsRoot}/{system}/ (default docs/specs/)
 # updated to describe what this item added (named on the item under "## Docs updated", with a phrase the doc must
-# contain), or is marked unchanged with a reason that was in the spec the operator approved ("Docs unchanged: <system>:
+# contain; an approved change already written into the docs on main counts), or is marked unchanged with a reason that was in the spec the operator approved ("Docs unchanged: <system>:
 # <reason>"); and no discrepancy is left open. The item's folder is removed later, before the PR is marked ready.
 param([string]$Base = 'origin/main')
 $ErrorActionPreference = 'Stop'
@@ -60,7 +60,12 @@ else {
         foreach ($l in $lines) {
             $p = $l.Groups['p'].Value.Replace('\', '/').TrimStart('/')
             if ($p -notlike "$root/$($s.name)/*") { $failures.Add("'Docs updated' for $($s.name) names $p, which is not under $root/$($s.name)/"); continue }
-            if ($changed -notcontains $p) { $failures.Add("'Docs updated' for $($s.name) names $p, which this change does not change"); continue }
+            if ($changed -notcontains $p) {
+                # An approved change is written into the docs first: the text may be on main already.
+                $there = (git show "${Base}:$p" 2>$null) -join "`n"
+                if ($there -and $there -match [regex]::Escape($l.Groups['ph'].Value)) { $ok = $true; continue }
+                $failures.Add("'Docs updated' for $($s.name) names $p, which this change does not change, and $Base does not have ""$($l.Groups['ph'].Value)"" in it"); continue
+            }
             if (-not (Test-Path $p) -or -not ((Get-Content $p -Raw) -match [regex]::Escape($l.Groups['ph'].Value))) { $failures.Add("$p does not contain ""$($l.Groups['ph'].Value)"", the phrase 'Docs updated' names for $($s.name)"); continue }
             $ok = $true
         }

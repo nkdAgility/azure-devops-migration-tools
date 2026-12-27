@@ -6,12 +6,13 @@ description: "Refining: gather what is needed to understand the item before any 
 
 For the item in `.specify/items/current.json`:
 
-1. Read both lexicons: nkda-speckit's shared one (`spec/lexicon.md` in the shared source) and the repo's own (`lexicon.md` in the post-build docs folder). Use their terms, never a synonym; a term the two define differently is a question for the operator.
-2. Read the source-of-truth docs for the area it touches (the post-build docs folder, `docsRoot` in `.specify/memory/workflow.json`, default `docs/specs/`, by the repo's list of systems and their paths).
-3. Work out the paths it will touch and what is out of scope.
-4. For a Bug, reproduce it on `main` and record the exact steps and the result.
-5. Rubber duck it: explain the item plainly, start to end — what it changes, for whom, and what it touches — and write down every gap that explaining it shows.
-6. Check the approach and the paths it touches against each of the repo's architecture rules (its constitution and `platform/specs/` rules). One finding per rule it breaks.
+1. Read both lexicons: nkda-speckit's shared one (`spec/lexicon.md` in the shared source) and the repo's own (`lexicon.md` in the source-of-truth docs folder). Use their terms, never a synonym; a term the two define differently is a question for the operator.
+2. Read the source-of-truth docs for the area it touches (the source-of-truth docs folder, `docsRoot` in `.specify/memory/workflow.json`, default `docs/specs/`, by the repo's list of systems and their paths).
+3. When the item replaces an existing tool, list how that tool behaves, from the tool itself, before the spec is written.
+4. Work out the paths it will touch and what is out of scope.
+5. For a Bug, reproduce it on `main` and record the exact steps and the result.
+6. Rubber duck it: explain the item plainly, start to end — what it changes, for whom, and what it touches — and write down every gap that explaining it shows.
+7. Check the approach and the paths it touches against each of the repo's architecture rules (its constitution and `platform/specs/` rules). One finding per rule it breaks.
 
 $ARGUMENTS
 

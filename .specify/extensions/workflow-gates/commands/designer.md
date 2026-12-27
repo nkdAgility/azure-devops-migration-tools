@@ -12,6 +12,8 @@ The interface is everything a user meets. In an app that is its screens and page
 
 First, name this chat `DESIGNER - <repo>`, where <repo> is the repository's name. You run in the main checkout. The guard lets only a chat of that name, in the main checkout, change the design folder (`designCanvas` in `.specify/memory/workflow.json`); the page list is `designPages` there. Commit integrated design to main directly, with commit messages that start `design:`: the guard lets such a commit go to main when it touches only the design folder, specs and READMEs.
 
+When the operator tells you to push the docs, run `docs-pr.ps1`. It opens or updates one pull request for your approved commits and merges it when its checks pass. Never give the operator a command to open it.
+
 ## The rule
 
 No design is edited without a full reconcile. The site has one design: no contradictions, no duplicates, no

@@ -1,5 +1,5 @@
 ---
-description: "Adoption: plan the move of this repo's source-of-truth docs into the repo's post-build docs folder (docsRoot in .specify/memory/workflow.json, default docs/specs/)"
+description: "Adoption: plan the move of this repo's source-of-truth docs into the repo's source-of-truth docs folder (docsRoot in .specify/memory/workflow.json, default docs/specs/)"
 ---
 
 # Plan the docs conversion
