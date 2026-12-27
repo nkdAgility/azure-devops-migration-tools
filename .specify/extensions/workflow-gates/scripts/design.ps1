@@ -86,7 +86,9 @@ if ($Checked) {
 if ($Approved) {
     Assert-State 'In review'
     if (-not "$Words".Trim()) { Stop-Refused "the operator's approval of this design, in his words (-Words)" }
-    if (-not (& (Get-Module Workflow) { param($r, $w) Test-OperatorSaid $r $w } (Resolve-Path $Root).Path $Words)) { Stop-Refused "'$Words' is not in anything the operator typed in this checkout's sessions in the last 3 days" }
+    # A button or a bare yes counts only since this design went to In review: the same words may have answered an earlier one.
+    $since = if (Test-IsFixedApprovalPhrase $Words) { @($d.moves)[-1].at } else { $null }
+    if (-not (& (Get-Module Workflow) { param($r, $w, $t) Test-OperatorSaid $r $w -Since $t } (Resolve-Path $Root).Path $Words $since)) { Stop-Refused "'$Words' is not in anything the operator typed in this checkout's sessions in the last 3 days" }
     # The design's hash: its boards, the artifact each is drawn in, and the clean check of them.
     $text = (@($d.boards | ForEach-Object { "$_=$($d.drawn[$_])" }) + "check=$($d.checkHash)") -join "`n"
     $hash = [BitConverter]::ToString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($text))).Replace('-', '')

@@ -20,7 +20,11 @@ If only one option survives the check below, there is no question: take it, reco
 
 ## A gate is a presentation
 
-Approving a gate (a WP, a spec, a plan, an assessment) is shown in full and ends with one line: "Accept as written, or tell me what to adjust." No options, no template, no Fable. Decisions with options use the template below. Every DECISION carries a `Fable:` line with Fable's assessment of the options.
+Approving a gate (a WP, a spec, a plan, an assessment) is shown in full and ends with one line: "Accept as written, or tell me what to adjust." No options in that text, no template, no Fable. Decisions with options use the template below. Every DECISION carries a `Fable:` line with Fable's assessment of the options.
+
+## Put it as buttons
+
+Put every approval or decision to the operator as buttons, never only as text. First show in full what they are approving. When you can do nothing else until they answer, use the question card. When you have other work, use the next-step box, mark it as waiting on the operator, and carry on. Give one question at a time, with your recommendation first. For an approval, the buttons are "Accept as written" and "Change something".
 
 ## Show it
 
