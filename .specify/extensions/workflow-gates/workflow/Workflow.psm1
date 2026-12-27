@@ -417,10 +417,35 @@ function Get-PersonalDataProblems([string]$Root = '.', $Files) {
     })
 }
 
+# The text of each document as this worktree last took it from the issue or published it, by artifact name. It tells a
+# local change from a copy that is out of date. Kept in the worktree's own git folder, so it is never committed.
+function Get-DocBasePath([string]$Root, $Id) {
+    $git = "$(git -C $Root rev-parse --absolute-git-dir 2>$null)".Trim()
+    Join-Path $(if ($git) { $git } else { Join-Path $Root '.specify/items' }) "item-docs-$Id.json"
+}
+function Read-DocBases([string]$Root, $Id) {
+    $p = Get-DocBasePath $Root $Id
+    if (Test-Path $p) { Get-Content $p -Raw | ConvertFrom-Json -AsHashtable } else { @{} }
+}
+function Write-DocBases([string]$Root, $Id, $Bases) {
+    $p = Get-DocBasePath $Root $Id
+    New-Item -ItemType Directory -Force (Split-Path $p) | Out-Null
+    $tmp = "$p.$PID.tmp"
+    [IO.File]::WriteAllText($tmp, (ConvertTo-Json $Bases -Compress)); Move-Item $tmp $p -Force
+}
+function Test-HoldsIssueChange([string]$Base, [string]$Issue, [string]$Local) {
+    # Whether the local copy already holds what changed on the issue since the base: each line added there, none removed there.
+    $b, $i, $l = foreach ($t in $Base, $Issue, $Local) { , [Collections.Generic.HashSet[string]]::new([string[]]@($t -split "`n" | ForEach-Object { $_.Trim() } | Where-Object { $_ })) }
+    -not @($i | Where-Object { -not $b.Contains($_) -and -not $l.Contains($_) }).Count -and -not @($b | Where-Object { -not $i.Contains($_) -and $l.Contains($_) }).Count
+}
+
 function Publish-ItemDocs([string]$Root = '.', $Id) {
     # In "artifacts" mode, publishes each file of the item's folder as an artifact on its issue: created when new,
     # edited only when its text changed (so the version history holds real changes only). Returns what it changed.
     # In "files" mode only the retrospective note, retro.md, is published: it is always kept on the issue.
+    # A copy that is out of date is never sent: when only the issue's copy changed, the local one is updated from it, and
+    # when both changed it is refused.
+    $Root = (Resolve-Path $Root).Path
     $retroOnly = (Get-ItemDocsMode $Root) -ne 'artifacts'
     if ($retroOnly -and -not @(Get-ItemDocFiles $Root $Id | Where-Object { $_.rel -eq 'retro.md' })) { return @() }
     # Checked before anything is sent: nothing is published while one of the files holds personal data.
@@ -435,7 +460,7 @@ function Publish-ItemDocs([string]$Root = '.', $Id) {
     if (-not $lock) { throw "another publish of #$Id is still running ($lockPath); try again when it ends" }
     $existing = @(Get-ItemArtifacts $Root $Id)
     $dups = @($existing | Group-Object name | Where-Object Count -gt 1 | ForEach-Object { "$($_.Name) ($((@($_.Group.number) | Sort-Object { [int]$_ }) -join ', '))" })
-    $done = @()
+    $done = @(); $clash = @(); $bases = Read-DocBases $Root $Id
     Push-Location $Root
     try {
         foreach ($f in @(Get-ItemDocFiles $Root $Id | Where-Object { -not $retroOnly -or $_.rel -eq 'retro.md' })) {
@@ -445,19 +470,31 @@ function Publish-ItemDocs([string]$Root = '.', $Id) {
             $tmp = [IO.Path]::GetTempFileName(); [IO.File]::WriteAllText($tmp, $text + "`n")
             try {
                 if ($a) {
-                    $cur = (gh issue artifact view $Id $a.number @r --json body 2>$null | ConvertFrom-Json).body
-                    if ((ConvertTo-DocText $cur) -eq $text) { continue }
+                    $j = gh issue artifact view $Id $a.number @r --json body 2>$null
+                    if ($LASTEXITCODE -ne 0) { throw "could not read artifact $name on #$Id" }
+                    $cur = ConvertTo-DocText ($j | ConvertFrom-Json).body
+                    if ($cur -ceq $text) { $bases[$name] = $text; continue }
+                    $known = $bases.ContainsKey($name)
+                    # With nothing remembered (a copy from before this was kept), one that matches an older version is out of date.
+                    $old = if ($known) { $bases[$name] -ceq $text } else { @(Get-ItemArtifactVersions $Root $Id $f.rel | Where-Object { (ConvertTo-DocText $_) -ceq $text }).Count -gt 0 }
+                    if ($old) {
+                        [IO.File]::WriteAllText($f.path, $cur + "`n"); $bases[$name] = $cur
+                        Write-Warning "#$Id's $($f.rel) was changed on the issue, so the local copy was updated from it."
+                        continue
+                    }
+                    if ($known -and $bases[$name] -cne $cur -and -not (Test-HoldsIssueChange $bases[$name] $cur $text)) { $clash += $f.rel; continue }
                     gh issue artifact edit $Id $a.number @r -F $tmp 2>&1 | Out-Null
                     if ($LASTEXITCODE -ne 0) { throw "could not update artifact $name on #$Id" }
-                    $done += "updated $name"
+                    $done += "updated $name"; $bases[$name] = $text
                 } else {
                     gh issue artifact create $Id @r -F $tmp --name $name 2>&1 | Out-Null
                     if ($LASTEXITCODE -ne 0) { throw "could not create artifact $name on #$Id" }
-                    $done += "created $name"
+                    $done += "created $name"; $bases[$name] = $text
                 }
             } finally { Remove-Item $tmp -ErrorAction SilentlyContinue }
         }
-    } finally { Pop-Location; $lock.Dispose() }
+    } finally { Pop-Location; try { Write-DocBases $Root $Id $bases } finally { $lock.Dispose() } }
+    if ($clash.Count) { throw (@($clash | ForEach-Object { "#$Id's $_ was changed on the issue since this copy was taken, and here too. It was not published. Read the issue's version, put your change into it, then publish again." }) -join ' ') }
     if ($dups.Count) { throw "#$Id has duplicate artifacts: $($dups -join '; '). Only the first of each was updated; delete the later ones, then publish again." }
     $done
 }
@@ -480,7 +517,7 @@ function Get-ItemDocsDrift([string]$Root = '.', $Id) {
 
 function Restore-ItemDocs([string]$Root = '.', $Id, [string]$Title) {
     # In "artifacts" mode, writes each artifact on the item's issue into the local working copy (a new worktree has
-    # none, since the folder is never in git). A local file that differs is left alone and reported, never overwritten.
+    # none, since the folder is never in git). A local file changed here is left alone and reported, never overwritten.
     # Returns @{ restored; kept }.
     $res = @{ restored = @(); kept = @() }
     if ((Get-ItemDocsMode $Root) -ne 'artifacts') { return $res }
@@ -488,18 +525,22 @@ function Restore-ItemDocs([string]$Root = '.', $Id, [string]$Title) {
     if (-not $arts.Count) { return $res }
     $folder = New-ItemFolder $Root $Id $Title
     $placeholder = "# #$Id $Title"
+    $bases = Read-DocBases $Root $Id; $local = @(Get-ItemDocFiles $Root $Id)
     foreach ($a in $arts) {
         $text = ConvertTo-DocText (Get-ItemArtifactText $Root $Id $a.name)
-        $path = Join-Path $folder $a.name
+        # A file in a subfolder is that artifact's copy: never written a second time under the artifact's name.
+        $path = @($local | Where-Object { (Get-ArtifactName $_.rel) -eq $a.name } | ForEach-Object { $_.path }) | Select-Object -First 1
+        if (-not $path) { $path = Join-Path $folder $a.name }
         if (Test-Path $path) {
             $cur = ConvertTo-DocText ([IO.File]::ReadAllText($path))
-            if ($cur -eq $text) { continue }
+            if ($cur -ceq $text) { $bases[$a.name] = $text; continue }
             # The record New-ItemFolder just wrote is a placeholder, not work: the issue's copy replaces it.
-            if ($cur -ne $placeholder) { $res.kept += $a.name; continue }
+            if ($cur -ne $placeholder -and -not ($bases.ContainsKey($a.name) -and $bases[$a.name] -ceq $cur)) { $res.kept += $a.name; continue }
         }
         [IO.File]::WriteAllText($path, $text + "`n")
-        $res.restored += $a.name
+        $res.restored += $a.name; $bases[$a.name] = $text
     }
+    Write-DocBases $Root $Id $bases
     $res
 }
 
