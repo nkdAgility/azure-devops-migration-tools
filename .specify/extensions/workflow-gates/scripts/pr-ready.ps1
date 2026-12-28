@@ -141,14 +141,14 @@ if (-not $fail.Count -and (Test-Path .specify/items/current.json)) {
 if (-not $fail.Count -and (Test-Path .specify/items/current.json) -and -not (Test-Path 'extensions/workflow-gates/extension.yml')) {
     $rid = (Get-Content .specify/items/current.json -Raw | ConvertFrom-Json).number
     # An item in In review has met that gate. One past it (Validating, Delivering) met it for an earlier pull request, so
-    # this one is checked against the same policy as if the item were still being built.
+    # this one is checked against the same policy as if the item were still being built. So is a work package built in In review.
     # A parent never enters In review: its work package is checked by its items.
     $past = $false; $byItems = $false; $later = $null
     try {
         $rcfg = Get-WorkflowConfig -Root '.'; $rad = Get-BoardAdapter $rcfg '.'; $ritem = & $rad.GetItem "$rid"
         $byItems = Test-ReadyByItems $rcfg $ritem
         if (-not $byItems) { $past = Test-InReviewOrPast $rcfg $ritem }
-        if ($past -and "$($ritem.state)" -ne 'In review') {
+        if ($past -and ("$($ritem.state)" -ne 'In review' -or (Test-LaterPackage '.' $rid))) {
             $as = @{}; foreach ($k in $ritem.Keys) { $as[$k] = $ritem[$k] }; $as.state = Get-BuildState $rcfg
             $later = Test-Move -Config $rcfg -Item $as -To 'In review' -Adapter $rad -Root '.' -Reason 'pr-ready check'
         }
