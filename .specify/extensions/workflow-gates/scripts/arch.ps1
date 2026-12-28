@@ -9,9 +9,10 @@
 #   arch.ps1 -Approved -Id <a> -Words "<his words>"                       the operator's approval of that exact proposal
 #   arch.ps1 -Integrated -Id <a>                                          after the architecture docs are committed
 #   arch.ps1 -HandedOff -Id <a> -Told "WKR-1,WKR-2" -Items "12,13"        -Items none when no code is left behind the docs
+#   arch.ps1 -Replaced -Id <old> -By <new>                                closes a request that a later one, handed off for the same item, takes the place of
 #   arch.ps1 -Reviewed [-Item <id>]                                       in the worker's worktree: records the blind check at Done
 #   arch.ps1 [-Item <id>]                                                 lists the requests and their states
-param([switch]$Request, [switch]$Impact, [switch]$Drafted, [switch]$Checked, [switch]$Approved, [switch]$Integrated, [switch]$HandedOff,
+param([switch]$Request, [switch]$Impact, [switch]$Drafted, [switch]$Checked, [switch]$Approved, [switch]$Integrated, [switch]$HandedOff, [switch]$Replaced, [string]$By,
       [switch]$Reviewed, [string]$Id, [string]$Item, [string]$What, [string[]]$Parts, [string[]]$Code, [string]$Artifact,
       [string]$Words, [string[]]$Told, [string[]]$Items, [string]$Root = '.')
 $ErrorActionPreference = 'Stop'
@@ -55,7 +56,7 @@ if ($Reviewed) {
 
 $s = & $read
 $a = if ($Id) { $s.archs["$Id"] } else { $null }
-if (($Impact -or $Drafted -or $Checked -or $Approved -or $Integrated -or $HandedOff) -and -not $a) { Stop-Refused "no architecture request $Id (arch.ps1 lists them)" }
+if (($Impact -or $Drafted -or $Checked -or $Approved -or $Integrated -or $HandedOff -or $Replaced) -and -not $a) { Stop-Refused "no architecture request $Id (arch.ps1 lists them)" }
 function Assert-State([string]$Want) { if ("$($a.state)" -ne $Want) { Stop-Refused "architecture request $Id is in $($a.state), not $Want" } }
 function Set-ArchState([string]$To, [string]$Why) {
     $a.state = $To; $a.moves = @(@($a.moves) + @{ to = $To; at = (Get-Date).ToUniversalTime().ToString('o'); why = $Why })
@@ -141,9 +142,23 @@ if ($HandedOff) {
     "architecture request $Id handed off to $($t -join ', '); items for the code: $($i -join ', ')"
     exit 0
 }
+if ($Replaced) {
+    # An earlier request whose place was taken by a later one: the later one's docs are in, so nothing is left to integrate.
+    if ("$($a.state)" -in 'Handed off', 'Replaced') { Stop-Refused "architecture request $Id is in $($a.state): only an open request can be replaced" }
+    $b = if ($By) { $s.archs["$By"] } else { $null }
+    if (-not $b) { Stop-Refused 'name the request that takes its place (-By); arch.ps1 lists them' }
+    if ("$($b.item)" -ne "$($a.item)") { Stop-Refused "architecture request $By is for #$($b.item), not #$($a.item)" }
+    if ("$($b.state)" -ne 'Handed off') { Stop-Refused "architecture request $By is in $($b.state), not Handed off" }
+    $utc = { param($v) $(if ($v -is [datetime]) { $v } else { [datetime]::Parse("$v", [Globalization.CultureInfo]::InvariantCulture) }).ToUniversalTime() }
+    $raised = @($a.moves)[0]
+    if (-not $raised -or -not $b.approval -or -not $b.approval.at -or (& $utc $b.approval.at) -le (& $utc $raised.at)) { Stop-Refused "architecture request $By was not approved after request $Id was raised, so it does not take its place" }
+    $a.replacedBy = "$By"
+    Set-ArchState 'Replaced' "replaced by architecture request $By"
+    exit 0
+}
 foreach ($k in @($s.archs.Keys | Sort-Object { [int]$_ })) {
     $x = $s.archs[$k]
     if ($Item -and "$($x.item)" -ne $Item) { continue }
-    $done = if ($x.ContainsKey('done') -and $x.done) { ' (told)' } else { '' }
+    $done = if ($x.ContainsKey('done') -and $x.done) { ' (told)' } elseif ($x.ContainsKey('replacedBy')) { " by $($x.replacedBy)" } else { '' }
     "architecture request $k for #$($x.item): $($x.state)$done - $($x.what)"
 }

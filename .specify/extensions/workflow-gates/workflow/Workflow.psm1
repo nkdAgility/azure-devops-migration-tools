@@ -416,6 +416,8 @@ function Get-PersonalDataProblems([string]$Root = '.', $Files) {
         $n = 0
         foreach ($l in [IO.File]::ReadAllLines($f.path)) {
             $n++
+            # An embedded picture's data is not text, and by chance holds what looks like a link. An SVG is text, so it stays.
+            $l = $l -replace '(?i)data:image/(?:png|jpe?g|gif|webp);base64,[a-z0-9+/]+={0,2}', 'data:image'
             if ($l -match $email) { "$($f.rel) line $n (an email address)" }
             if (@($links | Where-Object { $l -match $_ }).Count) { "$($f.rel) line $n (a private link)" }
             if ($l -match $windows -or $l -cmatch $unix -or $l -cmatch $encoded) { "$($f.rel) line $n (a user's home path)" }
@@ -1420,6 +1422,7 @@ function Get-CodeOnly([string]$Text, [string]$Path) {
     while ($i -lt $n) {
         $c = $Text[$i]; $d = if ($i + 1 -lt $n) { $Text[$i + 1] } else { [char]0 }
         if ($xml -and $c -eq '<' -and $Text.Substring($i).StartsWith('<!--')) { $e = $Text.IndexOf('-->', $i + 4); $i = if ($e -lt 0) { $n } else { $e + 3 }; continue }
+        if ($c -eq '@' -and $d -eq '*' -and $ext -in '.razor', '.cshtml') { $e = $Text.IndexOf('*@', $i + 2); $i = if ($e -lt 0) { $n } else { $e + 2 }; continue }
         if ($slash -and $c -eq '/' -and $d -eq '/') { $e = $Text.IndexOf("`n", $i); $i = if ($e -lt 0) { $n } else { $e }; continue }
         if ($slash -and $c -eq '/' -and $d -eq '*') { $e = $Text.IndexOf('*/', $i + 2); $i = if ($e -lt 0) { $n } else { $e + 2 }; continue }
         if ($hash -and $c -eq '<' -and $d -eq '#' -and $ext -in '.ps1', '.psm1', '.psd1') { $e = $Text.IndexOf('#>', $i + 2); $i = if ($e -lt 0) { $n } else { $e + 2 }; continue }
@@ -1453,18 +1456,35 @@ function Test-NoCodeChange([string]$Root, [string]$From, [string]$To, $Config) {
         if (-not $aOk -or -not $bOk) { return $false }
         if ((Get-CodeOnly $a $f) -cne (Get-CodeOnly $b $f)) {
             # A fresh review of the diff (code-changed.ps1) may have found it changes nothing the software does.
-            $v = Get-StoredCodeVerdict $From $To
+            $v = Get-StoredCodeVerdict $Root $From $To $Config
             return ($v -and -not $v['code'])
         }
     }
     $true
 }
-# Verdicts from code-changed.ps1, one per commit pair: whether the change from $From to $To changes code, and why.
-function Get-StoredCodeVerdict([string]$From, [string]$To) { $s = Read-BoardState; if ($s.ContainsKey('codeVerdicts')) { $s['codeVerdicts']["$From..$To"] } else { $null } }
-function Set-StoredCodeVerdict([string]$From, [string]$To, [bool]$Code, [string]$Reason) {
+# What a verdict is kept against: the code files changed between two commits, each with its content before and after. The
+# same change to code has the same key in any commits, whatever else they hold.
+function Get-CodeDiffKey([string]$Root, [string]$From, [string]$To, $Config) {
+    $rows = @(git -C $Root diff --raw --no-abbrev --no-renames "$From" "$To" 2>$null)
+    if ($LASTEXITCODE -ne 0) { return $null }
+    $rows = @($rows | Where-Object { $_ -and (Test-CodeFile ($_ -split "`t", 2)[1] $Config) } | Sort-Object)
+    'diff:' + [BitConverter]::ToString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($rows -join "`n"))).Replace('-', '')
+}
+# Verdicts from code-changed.ps1, one per change to code: whether it changes what the software does, and why. An older
+# verdict is kept for its commit pair, and only one that found no change still counts.
+function Get-StoredCodeVerdict([string]$Root, [string]$From, [string]$To, $Config) {
+    $s = Read-BoardState; if (-not $s.ContainsKey('codeVerdicts')) { return $null }
+    $k = Get-CodeDiffKey $Root $From $To $Config
+    if ($k -and $s['codeVerdicts'].ContainsKey($k)) { return $s['codeVerdicts'][$k] }
+    $old = $s['codeVerdicts']["$From..$To"]
+    if ($old -and -not $old['code']) { $old } else { $null }
+}
+function Set-StoredCodeVerdict([string]$Root, [string]$From, [string]$To, $Config, [bool]$Code, [string]$Reason) {
+    $k = Get-CodeDiffKey $Root $From $To $Config; if (-not $k) { return }
     $s = Read-BoardState; if (-not $s.ContainsKey('codeVerdicts')) { $s['codeVerdicts'] = @{} }
-    $s['codeVerdicts']["$From..$To"] = @{ code = $Code; reason = $Reason; at = (Get-Date).ToUniversalTime().ToString('o') }; Write-BoardState $s
-}function Get-E2EProofProblem($Config, $Id, [string]$Sha, [string]$Root = '.') {
+    $s['codeVerdicts'][$k] = @{ code = $Code; reason = $Reason; at = (Get-Date).ToUniversalTime().ToString('o') }; Write-BoardState $s
+}
+function Get-E2EProofProblem($Config, $Id, [string]$Sha, [string]$Root = '.') {
     if (-not $Config -or -not $Config.ContainsKey('e2eProof') -or -not "$($Config.e2eProof)") { return $null }
     $base = "$(git -C $Root merge-base origin/main $Sha 2>$null)".Trim()
     if ($base -and (Test-NoCodeChange $Root $base $Sha $Config)) { return $null }
@@ -2178,9 +2198,9 @@ function Test-Move {
                 $open = @($bs['designs'].Keys | Where-Object { "$($bs['designs'][$_]['item'])" -eq "$($Item.id)" -and "$($bs['designs'][$_]['state'])" -notin @('Handed off', 'Settled', 'Withdrawn') })
                 foreach ($k in $open) { $failures.Add("design $k for this item is in $($bs['designs'][$k]['state']): a screen it touches has no board through Integrating yet (design.ps1 lists it)") }
             }
-            # The same for the architecture: every architecture request for the item has reached Handed off.
+            # The same for the architecture: every architecture request for the item has reached Handed off, or was replaced by one that has.
             if ($bs.ContainsKey('archs') -and -not ($Config.ContainsKey('architect') -and $Config.architect -eq $false)) {
-                $openA = @($bs['archs'].Keys | Where-Object { "$($bs['archs'][$_]['item'])" -eq "$($Item.id)" -and "$($bs['archs'][$_]['state'])" -ne 'Handed off' })
+                $openA = @($bs['archs'].Keys | Where-Object { "$($bs['archs'][$_]['item'])" -eq "$($Item.id)" -and "$($bs['archs'][$_]['state'])" -notin @('Handed off', 'Replaced') })
                 foreach ($k in $openA) { $failures.Add("architecture request $k for this item is in $($bs['archs'][$k]['state']): a part it touches is not through Integrating yet (arch.ps1 lists it)") }
             }
         }

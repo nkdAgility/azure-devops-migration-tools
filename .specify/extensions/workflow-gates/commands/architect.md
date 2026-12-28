@@ -44,6 +44,8 @@ Each move is made and checked by `arch.ps1`. `pwsh -NoProfile -File .specify/ext
 | Integrating | Rewrite the architecture docs so that the change reads as if it had always been there, and reconcile the spec, plan, contracts, tasks and READMEs that name the changed parts in the same way. Commit. Run the eight steps again. | All eight are complete, no rule is broken, and no doc describes the change as a change. |
 | Handed off | Tell each worker whose item touches a changed part what changed. Code that no longer meets the docs is fixed to meet them, as an item of its own, through the operator. | Each one is told, and each gap between the code and the docs has an item. |
 
+When a request you handed off takes the place of an earlier one for the same item, close the earlier one with `arch.ps1 -Replaced -Id <old> -By <new>`.
+
 ## Blind check at Done
 
 When a worker asks for one, run the eight steps on the item's diff: `speckit-workflow-gates-arch-review`. Each broken rule is a blocker.
