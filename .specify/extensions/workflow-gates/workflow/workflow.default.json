@@ -85,7 +85,7 @@
     },
     {
       "name": "Validating",
-      "editsCode": false,
+      "editsCode": true,
       "category": "In Progress",
       "kind": "work",
       "wipLimit": 2,

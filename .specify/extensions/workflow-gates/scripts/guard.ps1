@@ -541,7 +541,7 @@ $scopeRoot = if ($scopeDir) { git -C $scopeDir rev-parse --show-toplevel 2>$null
 if ($LASTEXITCODE -ne 0) { $scopeRoot = $null }
 $scope = if ($scopeRoot) { Get-Scope $scopeRoot } else { $null }
 
-# Product code is changed only for an item in Building, Validating or In review: an item gets there only through
+# Product code is changed only for an item in a state flagged editsCode: an item gets there only through
 # Refining, an approved spec and the Ready gate. No item, or an item in any other state, blocks the edit.
 if ($scopeRoot -and (Test-Path (Join-Path $scopeRoot '.specify/memory/workflow.json'))) {
     $productTargets = @()
