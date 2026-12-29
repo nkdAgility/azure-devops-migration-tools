@@ -55,7 +55,7 @@ provides:
       description: "Architecture: Integrating and Handed off, after the operator's approval"
     - name: speckit.workflow-gates.arch-review
       file: commands/arch-review.md
-      description: "Architecture: the eight steps, run on a worker's diff at Done"
+      description: "Architecture: the eight steps, run on a worker's finished code at Done"
     - name: speckit.workflow-gates.challenge
       file: commands/challenge.md
       description: "Attack the idea itself: wrong assumptions, missing failure modes, unstated risks"

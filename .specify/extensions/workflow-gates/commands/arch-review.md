@@ -1,5 +1,5 @@
 ---
-description: "Architecture: the eight steps, run on a worker's diff at Done"
+description: "Architecture: the eight steps, run on a worker's finished code at Done"
 ---
 
 # Architecture: review

@@ -48,7 +48,9 @@ When a request you handed off takes the place of an earlier one for the same ite
 
 ## Blind check at Done
 
-When a worker asks for one, run the eight steps on the item's diff: `speckit-workflow-gates-arch-review`. Each broken rule is a blocker.
+When a worker asks for one, run the eight steps on the whole product, filtered to the parts this item touches: `speckit-workflow-gates-arch-review`. Each broken rule is a blocker. From the second round on, a new finding in code that has not changed since the last round is a blocker only if it is lost data or a security or privacy hole. Any other goes on the leftovers list once, for the operator to decide.
+
+There is no separate closing check after the merge. The last round before the merge is the closing check.
 
 ## Commands
 
