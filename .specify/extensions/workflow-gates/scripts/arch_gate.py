@@ -502,26 +502,85 @@ def done_body(item, tree, head):
     return f"{body}\n\nReport each one as broken, and {SEVERE}" if last else f"{body}\n\nReport each fault as broken, and {SEVERE}"
 
 
-def last_round(item, tree, head):
-    """The round before this commit's: its commit and its blockers. None for the first. A review recorded before rounds
-    kept their blockers did not cover the whole product, so it is not a round."""
+def rounds_before(item, tree, head):
+    """The rounds before this commit's, oldest first: the commit and the blockers of each. None for the first round. A
+    review recorded before rounds kept their blockers did not cover the whole product, so it is not a round."""
     r = (board().get(item) or {}).get("archReview") or {}
-    r = r.get("previous") if r.get("head") == head else r
-    if not r or not isinstance(r.get("blocked"), list):
-        return None
-    there = subprocess.run(["git", "-C", str(tree), "merge-base", "--is-ancestor", str(r["head"]), head], capture_output=True)
-    return r if there.returncode == 0 else None
+    rounds = r.get("earlier") or [x for x in [r.get("previous")] if x]
+    if r and r.get("head") != head:
+        if not isinstance(r.get("blocked"), list):
+            return []
+        rounds = [*rounds, r]
+    if not rounds:
+        return []
+    there = subprocess.run(["git", "-C", str(tree), "merge-base", "--is-ancestor", str(rounds[-1]["head"]), head], capture_output=True)
+    return rounds if there.returncode == 0 else []
 
 
-def is_late(row, last, changed):
-    """A new finding, after the first round, in files that have not changed since the last one and that none of its
-    blockers names. One not marked "severe: no" is never late."""
-    cited = [c[0].replace("\\", "/") for c in CITED.findall(row)]
-    if not last or not cited or not is_marked(row, "severe", "no"):
+def last_round(item, tree, head):
+    return next(reversed(rounds_before(item, tree, head)), None)
+
+
+PLACES = re.compile(CITED.pattern + r"((?:\s*(?:-|(?:,|and|,\s*and)\s*:)\d+)*)")
+NEAR = 3  # a finding this many lines or fewer from a blocker's is about the same place
+
+
+def places_of(row):
+    """Every file and lines a finding cites, with ranges ("a.md:3-5") and further lines ("a.cs:3, :9 and :12")."""
+    out = []
+    for name, line, more in PLACES.findall(row):
+        spans = [[int(line), int(line)]]
+        for mark, n in re.findall(r"([-:])(\d+)", more):
+            if mark == "-":
+                spans[-1][1] = max(int(n), spans[-1][0])
+            else:
+                spans.append([int(n), int(n)])
+        out += [(name.replace("\\", "/"), lo, hi) for lo, hi in spans]
+    return out
+
+
+def is_same_file(a, b):
+    return a == b or a.endswith("/" + b) or b.endswith("/" + a)
+
+
+def moved(place, hunks):
+    """Where the lines of a place are after these changes to its file."""
+    name, first, last = place
+    lo, hi = first, last
+    for a, b, c, d in hunks:
+        start = a if b else a + 1
+        if start + b <= first:
+            lo, hi = lo + d - b, hi + d - b
+        elif start <= last:
+            lo, hi = min(lo, c), max(hi + d - b, c + d - 1)
+    return name, lo, hi
+
+
+def known_places(tree, rounds, head):
+    """Where the blockers of every earlier round are now. A place that cannot be followed is its whole file."""
+    out = []
+    for r in rounds:
+        got = subprocess.run(["git", "-C", str(tree), "-c", "core.quotepath=off", "diff", "-U0", "--no-color", "--no-ext-diff", "--no-renames", str(r["head"]), head], capture_output=True, text=True, encoding="utf-8", errors="replace")
+        hunks = {}
+        for part in re.split(r"(?m)^diff --git ", got.stdout)[1:]:
+            name = re.match(r"a/(.+) b/\1\n", part)
+            if name:
+                hunks[name.group(1)] = [(int(a), int(b or 1), int(c), int(d or 1)) for a, b, c, d in re.findall(r"(?m)^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@", part)]
+        for p in [p for row in r.get("blocked") or [] for p in places_of(row)]:
+            if got.returncode:
+                out.append((p[0], 0, float("inf")))
+            else:
+                out += [moved(p, h) for f, h in hunks.items() if is_same_file(f, p[0])] or [p]
+    return out
+
+
+def is_late(row, known, changed):
+    """A new finding, after the first round, in files that have not changed since the last one and not at the place of
+    any earlier round's blocker. One not marked "severe: no" is never late."""
+    cited = places_of(row)
+    if not cited or not is_marked(row, "severe", "no") or any(is_same_file(c[0], f) for c in cited for f in changed):
         return False
-    before = [c[0].replace("\\", "/") for b in last["blocked"] for c in CITED.findall(b)]
-    is_same = lambda a, b: a == b or a.endswith("/" + b) or b.endswith("/" + a)
-    return not any(is_same(c, f) for c in cited for f in [*changed, *before])
+    return not any(is_same_file(c[0], k[0]) and c[1] <= k[2] + NEAR and k[1] <= c[2] + NEAR for c in cited for k in known)
 
 
 def since_of(moves, rid, after):
@@ -570,9 +629,10 @@ def arch_move(call, command):
         steps = Steps(transcript, chat, -1, f"done-{item}-{head[:10]}", done_body(item, tree, head), "reviewed")
         if not steps.complete:
             return f"#{item} at {head[:7]}: {steps.why()}"
-        last = last_round(item, tree, head)
-        changed = item_parts.changed(tree, last["head"], head) if last else set()
-        rows = [(is_late(x, last, changed), f"{STEPS[i][0]}: {x}") for i, broken in steps.broken().items() for x in broken]
+        rounds = rounds_before(item, tree, head)
+        changed = item_parts.changed(tree, rounds[-1]["head"], head) if rounds else set()
+        known = known_places(tree, rounds, head)
+        rows = [(bool(rounds) and is_late(x, known, changed), f"{STEPS[i][0]}: {x}") for i, broken in steps.broken().items() for x in broken]
         found, late = [f"- **blocker** {x}" for no, x in rows if not no], [f"- **minor** {x}" for no, x in rows if no]
         tail = (["", "## Leftovers", "", *late] if late else []) + ["", f"Open blockers: {len(found)}", f"Minor findings: {len(late)}"]
         target = tree / f".specify/reviews/arch-review-{item}.md"
