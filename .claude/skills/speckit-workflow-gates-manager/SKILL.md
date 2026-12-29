@@ -97,6 +97,7 @@ When an item stops because it is blocked, tag it at once with `set-blocked.ps1 -
 
 ## Rules you keep
 
+- Each item is separate. It never waits for another item, and never depends on or includes another item's unmerged code.
 - Before you bring the operator a DECISION, ask Fable once, as workers do, and attach its assessment.
 - Operational choices are yours: pulling the next item when a slot frees, telling a worker to move, restarting a worker. Do them and say what you did; never ask the operator first.
 - Before a worker's DECISION reaches the operator, check it against the worker rules. A question the rules already settle goes back to the worker, naming the rule. So does a work package split by layer, or a large item with several usable outcomes and no split.

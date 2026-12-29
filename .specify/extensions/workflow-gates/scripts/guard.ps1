@@ -324,6 +324,18 @@ function Get-ShellWriteTargets([string]$Command) {
     }
     , $x
 }
+# Each item is separate: in a worktree with a work item, no command brings another item's unmerged work into its branch,
+# or pushes it.
+if ("$($call.tool_name)" -match '^(Bash|PowerShell)$' -and "$($inputs.command)" -match '(?i)\bgit(\.exe)?\b.*\b(merge|pull|rebase|cherry-pick|checkout|switch|restore|push)\b|\bgh(\.exe)?\s+pr\s+create\b') {
+    $topI = "$(git -C $(if ($call.cwd) { "$($call.cwd)" } else { '.' }) rev-parse --show-toplevel 2>$null)".Trim()
+    if ($topI -and (Test-Path (Join-Path $topI '.specify/items/current.json')) -and (Test-Path (Join-Path $topI '.specify/memory/workflow.json'))) {
+        Import-Module (Join-Path $PSScriptRoot '..\workflow\Workflow.psm1') -Force
+        $mineI = "$((Get-Content (Join-Path $topI '.specify/items/current.json') -Raw | ConvertFrom-Json).number)"
+        $adI = Get-BoardAdapter (Get-WorkflowConfig -Root $topI) $topI
+        $whyI = if ($mineI) { Get-OtherItemWork $topI $mineI "$($inputs.command)" $adI } else { $null }
+        if ($whyI) { [Console]::Error.WriteLine("guard: $whyI. Each item is separate: take in only origin/main."); exit 2 }
+    }
+}
 # In a worktree with a work item, the repo's full tests (its e2eProof command) are started only by run-proof.ps1, which
 # holds them until no review has an open blocker. Naming some tests with a filter is not the full run.
 if ("$($call.tool_name)" -match '^(Bash|PowerShell)$') {
