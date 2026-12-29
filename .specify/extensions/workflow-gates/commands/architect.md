@@ -41,8 +41,10 @@ Each move is made and checked by `arch.ps1`. `pwsh -NoProfile -File .specify/ext
 | Drafting | Write the change as the architecture docs will read once it is integrated, as a proposal on the item's issue: the names, the systems and module boundaries, the seams and interactions, the data contracts, the storage locations, and authentication and access. List the code that will no longer meet them. | Every listed part is covered. |
 | Checking | Run the eight architecture steps on the proposal. | All eight are complete with their evidence, and no rule is broken. Otherwise back to Drafting. |
 | In review | The proposal is shown to the operator. | His approval of that exact proposal, recorded with his words and the proposal's hash. |
-| Integrating | Rewrite the architecture docs so that the change reads as if it had always been there, and reconcile the spec, plan, contracts, tasks and READMEs that name the changed parts in the same way. Commit. Run the eight steps again. | All eight are complete, no rule is broken, and no doc describes the change as a change. |
+| Integrating | Rewrite the architecture docs so that the change reads as if it had always been there, and reconcile the spec, plan, contracts, tasks and READMEs that name the changed parts in the same way. Commit. Run the eight steps again. | All eight are complete, no rule is broken in the docs, and no doc describes the change as a change. |
 | Handed off | Tell each worker whose item touches a changed part what changed. Code that no longer meets the docs is fixed to meet them, as an item of its own, through the operator. | Each one is told, and each gap between the code and the docs has an item. |
+
+When the integrated docs are checked, only a fault in the docs holds the request. A fault that is only in the code goes on the leftovers list once, for the operator to decide, unless it is lost data or a security or privacy hole.
 
 When a request you handed off takes the place of an earlier one for the same item, close the earlier one with `arch.ps1 -Replaced -Id <old> -By <new>`.
 

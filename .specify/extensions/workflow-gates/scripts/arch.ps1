@@ -135,6 +135,8 @@ if ($Integrated) {
     $told = @(foreach ($f in $changed) { $p = Join-Path $Root $f; if (Test-Path $p) { $m = Select-String -Path $p -Pattern $asChange | Select-Object -First 1; if ($m) { "${f}:$($m.LineNumber): $($m.Line.Trim())" } } })
     if ($told.Count) { Stop-Refused "a doc describes the change as a change; write it as if it had always been so:`n$($told -join "`n")" }
     Set-ArchState 'Handed off' 'integrated, checked and committed'
+    $m = [regex]::Match((Get-Content $review -Raw), '(?ms)^## Leftovers\s*$(.*?)^Open findings:')
+    if ($m.Success) { "faults only in the code, which do not hold the request. Show the operator this list once, to decide:`n$($m.Groups[1].Value.Trim())" }
     "now tell each worker whose item touches a changed part, raise an item for code that no longer meets the docs, and record it: arch.ps1 -HandedOff -Id $Id -Told <workers> -Items <items or none>"
     exit 0
 }
