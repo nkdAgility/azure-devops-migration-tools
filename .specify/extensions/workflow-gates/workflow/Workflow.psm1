@@ -691,8 +691,10 @@ function Get-ItemOutstandingWork([string]$Root = '.', $Id, [object[]]$Pulls, [st
 # dot folder under the home directory, projects/<checkout path, mangled>/), written in the last $Days days. Text the
 # agent or another session put in the turn (a cross-session message, a task notice, a system reminder, a tool result)
 # is not his. $null when no transcript is found at all. NKDA_TRANSCRIPT_DIR names the folder directly (tests) (#182).
-# -Latest: the words must be the whole of the operator's latest turn in this checkout, as a clicked button is. A short
-# fixed answer ("Accept as written") is then tied to the gate just shown, not to any earlier "yes".
+# -Latest: the words must be the whole of the operator's latest turn, as a clicked button is. A short fixed answer
+# ("Accept as written") is then tied to the gate just shown, not to any earlier "yes".
+# A fixed answer, or -Latest, is read only in the chat running the script: several chats can share a checkout, and a bare
+# "Approved" in one says nothing about another. When that chat's transcript is not here, every chat of the checkout counts.
 function Test-OperatorSaid([string]$Root = '.', [string]$Words, [int]$Days = 3, [switch]$Latest, $Since) {
     # -Since: only what they said after that time counts; a turn with no time is then not counted.
     # A question card marks the first button "(Recommended)": that is the card's mark, not part of the answer.
@@ -706,6 +708,11 @@ function Test-OperatorSaid([string]$Root = '.', [string]$Words, [int]$Days = 3, 
     }
     $files = @($dirs | Where-Object { Test-Path $_ } | ForEach-Object { Get-ChildItem $_ -Filter *.jsonl -File } | Where-Object { $_.LastWriteTime -gt (Get-Date).AddDays(-$Days) })
     if (-not $files) { return $null }
+    if ($Latest -or (Test-IsFixedApprovalPhrase $Words)) {
+        $ids = @(Get-ChildItem env: | Where-Object { $_.Name -like '*_CODE_SESSION_ID' -and $_.Value } | ForEach-Object Value)
+        $own = @($files | Where-Object { $_.BaseName -in $ids })
+        if ($own.Count) { $files = $own }
+    }
     $last = $null; $lastAt = [datetime]::MinValue
     foreach ($f in $files) {
         foreach ($l in [IO.File]::ReadLines($f.FullName)) {

@@ -36,7 +36,8 @@ $used = if (Test-Path $store) { Get-Content $store -Raw | ConvertFrom-Json -AsHa
 if (-not $used -or "$($used['head'])" -ne $head) {
     if (-not "$Words".Trim()) { Stop-Refused 'pushing the docs needs the operator''s word: -Words "<his words>"' }
     $since = if ($used) { $used['at'] } else { $null }
-    if (-not (Test-OperatorSaid $Root $Words -Latest:(Test-IsFixedApprovalPhrase $Words) -Since $since)) { Stop-Refused "'$Words' is not something the operator has said here since the docs were last pushed" }
+    $fixed = Test-IsFixedApprovalPhrase $Words
+    if (-not (Test-OperatorSaid $Root $Words -Latest:$fixed -Since $since)) { Stop-Refused "'$Words' is not $(if ($fixed) { 'the last thing the operator said in this chat' } else { 'something the operator has said here' }) since the docs were last pushed" }
 }
 
 $branch = 'topic/approved-docs'
