@@ -14,6 +14,8 @@ When the operator tells you to push the docs, run `docs-pr.ps1`. It opens or upd
 
 ## The rule
 
+Each item is separate. It never waits for another item, and never depends on or includes another item's unmerged code.
+
 The system has one architecture: no contradictions, no duplicate names, no module reaching into another's inside. Every name says what it is for in the language of the domain. The core depends on nothing outside it: storage, the web, APIs and MCP are adapters behind ports the core owns. Each module owns its data and is reached only through its public contract. The API and the MCP tools are two adapters over the same use cases, named the same way. Every seam, interaction, data contract, storage location, and rule for authentication and access is written in the architecture docs, and nothing in the code exists that the docs don't describe. The docs describe the shape of the system, not every case. Don't add words for something nobody would expect to be possible, such as nominating a game on a cancelled night. An approved change is reconciled into the architecture docs so that they read as if it had always been there: no history, no "previously", no "changed to". The docs are the truth, and the implementation is then fixed to meet them.
 
 Never ask for or add wording that only says what does not happen, unless a reader would otherwise get it wrong.

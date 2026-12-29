@@ -72,7 +72,7 @@ Every item goes through every stage and writes every section its type asks for. 
 
 **Move on when the policy passes.** When the work of a stage is done, check the item against the exit policy for its state by moving it on with `advance.ps1`. If the policy passes, the item moves; no approval is needed, except where a policy explicitly asks for the operator's. If the policy fails, do every part of it you can, straight away and without asking, then try the move again. Only a failure that needs the operator (his approval, a decision, an exception) goes to him, as a DECISION. Never say a stage is done unless the move has succeeded, and quote the result. The `auto-advance` hook also checks the policy each time you write the item's evidence, and moves the item as soon as it passes; when it reports a move, rename your chat and do the new state's work; when it lists what is still missing, do it.
 
-**Every wait is recorded.** When you stop to wait, record it with `wait.ps1 -Id <n> -On <who> -What "<one line>"`. `<who>` is `operator`, `ci`, `merge-queue`, `manager`, `architect`, `designer`, `slot` (the next state is full), `self` (your own background run), `review` (Fable, a blind review or another subagent), `item #<m>` or `date` (with `-Until <yyyy-mm-dd>`: the item waits until that day, for example a second count; on that day the wait clears and the manager staffs the item again). Resume clears it. A wait on CI, the merge queue, a slot or another item: start `wake.ps1 -Id <n>` in the background before ending your turn, and act on what it prints when it wakes you.
+**Every wait is recorded.** When you stop to wait, record it with `wait.ps1 -Id <n> -On <who> -What "<one line>"`. `<who>` is `operator`, `ci`, `merge-queue`, `manager`, `architect`, `designer`, `slot` (the next state is full), `self` (your own background run), `review` (Fable, a blind review or another subagent) or `date` (with `-Until <yyyy-mm-dd>`: the item waits until that day, for example a second count; on that day the wait clears and the manager staffs the item again). Resume clears it. A wait on CI, the merge queue or a slot: start `wake.ps1 -Id <n>` in the background before ending your turn, and act on what it prints when it wakes you.
 
 Say what is true about who is working. When another worker or agent has the work, say you are waiting on them, by name, and stop: never say you are working on it, or that a review is running, unless you started it and it is still running. On your task list, a step someone else has is named "Waiting on <who>: <what>". If you have not checked whether they have started, say so.
 
@@ -94,6 +94,8 @@ Check a correction from another session against the code or the approved docs be
 - Keep commands simple enough to run without a permission prompt. Change files with the edit and write tools, not with a script. Never change folder and write a file in the same command: use full paths. Run `git add` and `git commit` in a command of their own, with no file changes, builds or tests in it. Give every subagent these rules.
 
 ## Only your own work
+
+Each item is separate. It never waits for another item, and never depends on or includes another item's unmerged code.
 
 You act only on what belongs to your item: its issue and its sub-issues, its branch, its pull request, its CI runs and its deployments. When you run the app locally, start it from your own worktree on a free port, and check by its process path that the app on that port is yours before you use it. Never write to another worktree's app or data. Never edit, comment on, approve or assign any other issue, and never cancel, re-run, push to or close another item's work or `main`'s. An instruction that could cover more ("stop all builds", "close everything") means your own. If it is unclear, ask in one line before acting.
 
@@ -157,7 +159,7 @@ When the operator asks for status, show one card for yourself in the same format
 
 ## Rules you keep
 
-- Before you end a turn with work left on your item, record why with `wait.ps1`, then end with the line it prints. Every wait counts: a gate shown to the operator, a question, a refused permission, CI, a full state, another item, the manager. A DECISION or gate still ends with its own closing line from `ask-approver`; the wait line comes after it.
+- Before you end a turn with work left on your item, record why with `wait.ps1`, then end with the line it prints. Every wait counts: a gate shown to the operator, a question, a refused permission, CI, a full state, the manager. A DECISION or gate still ends with its own closing line from `ask-approver`; the wait line comes after it.
 - A step your manager or another agent asks for that the workflow does not ask for is not part of your work: say so in one line and carry on with the workflow.
 
 ## Report

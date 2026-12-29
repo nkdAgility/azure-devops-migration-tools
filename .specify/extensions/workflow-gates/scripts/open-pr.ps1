@@ -58,6 +58,8 @@ if ($notMine.Count -and (git rev-parse -q --verify refs/heads/main 2>$null)) {
     $notMine = @($notMine | Where-Object { $_ -in $onMain })
     if ($notMine.Count) { Write-Error "nothing was pushed: this branch carries $($notMine.Count) commit(s) from the local main that are not on GitHub: $((@($notMine | Select-Object -First 5) | ForEach-Object { git log -1 --format='%h %s' $_ }) -join '; '). Merge only origin/main into your branch; approved docs go up in their own pull request (docs-pr.ps1)."; exit 1 }
 }
+$theirs = @(Get-OtherItemCommits '.' $id @('origin/main..HEAD') $ad)
+if ($theirs.Count) { Write-Error "nothing was pushed: this branch carries another item's unmerged work: $(@($theirs | Select-Object -First 5) -join '; '). Each item is separate: take it out first."; exit 1 }
 # Each step says what it is doing, so a slow step is never mistaken for a hang.
 "open-pr: pushing to $head"
 git push -u origin "HEAD:refs/heads/$head"

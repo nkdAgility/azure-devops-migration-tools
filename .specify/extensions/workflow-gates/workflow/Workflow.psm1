@@ -756,18 +756,95 @@ function Test-OperatorSaid([string]$Root = '.', [string]$Words, [int]$Days = 3, 
     $false
 }
 
-# What this checkout's chat has running in the background now (background_runs.py), one line each; $null when that cannot
-# be told: no transcript here, or no Python.
+# What this checkout's chats have running in the background now (background_runs.py), one line each; $null when that cannot
+# be told: no transcript here, or no Python. A workflow step writes a transcript of its own beside the worker's, so every
+# one written to in the last day is read, not only the newest.
 function Get-BackgroundRuns([string]$Root = '.') {
     $dirs = if ($env:NKDA_TRANSCRIPT_DIR) { @($env:NKDA_TRANSCRIPT_DIR) } else {
         $top = git -C $Root rev-parse --show-toplevel 2>$null
         $mangled = ([IO.Path]::GetFullPath($(if ($top) { $top } else { $Root }))) -replace '[:\\/.]', '-'
         @(Get-ChildItem $HOME -Directory -Force -Filter '.*' -ErrorAction SilentlyContinue | ForEach-Object { Join-Path $_.FullName "projects/$mangled" })
     }
-    $f = @($dirs | Where-Object { Test-Path $_ } | ForEach-Object { Get-ChildItem $_ -Filter *.jsonl -File }) | Sort-Object LastWriteTime | Select-Object -Last 1
-    if (-not $f) { return $null }
-    try { $o = @(python3 -I (Join-Path $PSScriptRoot '../scripts/background_runs.py') $f.FullName 2>$null); if ($LASTEXITCODE -ne 0) { return $null } } catch { return $null }
+    $all = @($dirs | Where-Object { Test-Path $_ } | ForEach-Object { Get-ChildItem $_ -Filter *.jsonl -File } | Sort-Object LastWriteTime)
+    if (-not $all.Count) { return $null }
+    $files = @($all | Where-Object { $_.LastWriteTime -gt (Get-Date).AddDays(-1) }); if (-not $files.Count) { $files = @($all[-1]) }
+    try { $o = @(foreach ($f in $files) { python3 -I (Join-Path $PSScriptRoot '../scripts/background_runs.py') $f.FullName 2>$null; if ($LASTEXITCODE -ne 0) { return $null } }) } catch { return $null }
     , @($o | Where-Object { "$_".Trim() })
+}
+# Whether two items are one piece of work: the same item, a parent and its sub-issue, or two sub-issues of one parent.
+function Test-SameWork($Adapter, $Id, $Other) {
+    if ("$Id" -eq "$Other") { return $true }
+    $parent = { param($i) if ($i -is [System.Collections.IDictionary] -and $i.Contains('parent') -and $i['parent']) { "$($i['parent'])" } else { '' } }
+    $a = & $parent (& $Adapter.GetItem $Id); if ($a -eq "$Other") { return $true }
+    $b = & $parent (& $Adapter.GetItem $Other)
+    $b -eq "$Id" -or ($a -and $a -eq $b)
+}
+# Why this wait is one item waiting for another, or $null. Each item is separate; only an item's own parent and sub-issues
+# are part of it. A wait on something else says so too when its reason is another open item's merge or finish. A full
+# state (slot) names the items that fill it, which is no dependency.
+function Get-OtherItemWait($Config, $Adapter, $Id, [string]$On, [string]$What) {
+    $no = 'each item is separate and never waits for another'
+    if ($On -match '^item\s*#?(\d+)$') {
+        $m = $Matches[1]; $same = try { Test-SameWork $Adapter $Id $m } catch { $false }
+        if ($same) { return $null }
+        return "$no (#$m). Carry on from main"
+    }
+    if ($On -eq 'slot') { return $null }
+    $done = 'merge[sd]?|merging|land(s|ed)?|finish(es|ed)?|close[sd]?|ship(s|ped)?|built'
+    $named = @([regex]::Matches($What, "(?i)#(?<n>\d+)(?:'s)?\s+(?:(?:to|has|have|is|be|been|gets?|first|pull|request|PR|work|code)\s+)*(?:$done)\b|\b(?:after|until|once|behind|waits?\s+(?:for|on)|waiting\s+(?:for|on)|depends?\s+on|blocked\s+by)\s+(?:item\s+)?#(?<n>\d+)\b") | ForEach-Object { $_.Groups['n'].Value } | Select-Object -Unique)
+    foreach ($m in $named) {
+        $open = try { $o = & $Adapter.GetItem $m; $o -and -not (Test-IsFinished $Config $o.state) -and -not (Test-SameWork $Adapter $Id $m) } catch { $false }
+        if ($open) { return "$no (#$m). Carry on from main" }
+    }
+    $null
+}
+# The commits git lists for these arguments that belong to another item, one "#<item>: <commit> <subject>" each. A commit
+# names its item in its "Refs #<n>" line (commit-work.ps1); one that names none is judged by the topic branch it is on.
+# Work on the local main is not judged here (open-pr.ps1 refuses it).
+function Get-OtherItemCommits([string]$Root, $Id, [string[]]$Range, $Adapter) {
+    $same = @{}
+    foreach ($c in ((@(git -C $Root log --no-merges '--format=%H%x1f%s%x1f%b%x1e' @Range 2>$null) -join "`n") -split [char]0x1e | Where-Object { "$_".Trim() })) {
+        $h, $subject, $body = $c.Trim() -split [char]0x1f
+        $ids = @([regex]::Matches("$body", '(?m)^Refs #(\d+)\s*$') | ForEach-Object { $_.Groups[1].Value })
+        if (-not $ids.Count) {
+            $on = @(git -C $Root for-each-ref --contains $h '--format=%(refname)' refs/heads/main refs/heads/topic refs/remotes/origin/topic 2>$null)
+            if ($on -contains 'refs/heads/main') { continue }
+            $ids = @($on | ForEach-Object { if ($_ -match '/topic/(\d+)(-|$)') { $Matches[1] } } | Select-Object -Unique)
+        }
+        if (-not $ids.Count -or "$Id" -in $ids) { continue }
+        $other = $ids[0]
+        if (-not $same.ContainsKey($other)) { $same[$other] = try { [bool](Test-SameWork $Adapter $Id $other) } catch { $false } }
+        if (-not $same[$other]) { "#${other}: $($h.Substring(0, 8)) $subject" }
+    }
+}
+# Why this git or gh command would bring another item's unmerged work into this item's branch, or push it, or $null.
+function Get-OtherItemWork([string]$Root, $Id, [string]$Command, $Adapter) {
+    $clean = [regex]::Replace($Command, '(?i)\s(-m|--message)[\s=]*("[^"]*"|''[^'']*'')', ' ')
+    foreach ($seg in ($clean -split '[|;&\r\n]+')) {
+        $sent = $seg -match '(?i)\bgh(\.exe)?\s+pr\s+create\b'
+        $g = [regex]::Match($seg, '(?i)\bgit(\.exe)?(\s+-[Cc]\s+("[^"]+"|''[^'']+''|\S+)|\s+--?[\w-]+(=\S+)?)*\s+(?<verb>merge|pull|rebase|cherry-pick|checkout|switch|restore|push)\b(?<rest>.*)$')
+        if (-not $sent -and -not $g.Success) { continue }
+        $verb = $g.Groups['verb'].Value.ToLowerInvariant()
+        if ($sent -or $verb -eq 'push') {
+            if ("$(git -C $Root rev-parse --abbrev-ref HEAD 2>$null)" -in 'main', 'master') { continue }
+            $theirs = @(Get-OtherItemCommits $Root $Id @('origin/main..HEAD') $Adapter)
+            if ($theirs.Count) { return "this branch carries another item's unmerged work: $(@($theirs | Select-Object -First 5) -join '; '). Take it out first" }
+            continue
+        }
+        foreach ($t in @($g.Groups['rest'].Value -split '[\s=]+' | ForEach-Object { $_.Trim('''"') } | Where-Object { $_ -and $_ -notlike '-*' })) {
+            if ($t -eq 'FETCH_HEAD' -and $clean -match '(?i)\bfetch\b[^|;&\r\n]*\btopic/(\d+)') { $t = "topic/$($Matches[1])" }
+            if ($t -match '^(\+?[\w./-]*/)?topic/(\d+)(-|$|:|\.|\^|~|@)') {
+                $m = $Matches[2]
+                if ("$Id" -ne $m -and -not $(try { Test-SameWork $Adapter $Id $m } catch { $false })) { return "$t is another item's branch (#$m)" }
+                continue
+            }
+            if ($verb -in 'checkout', 'switch', 'restore') { continue }
+            $range = if ($t -match '\.\.') { @($t) } elseif (git -C $Root rev-parse -q --verify "$t^{commit}" 2>$null) { if ($verb -eq 'cherry-pick') { @('-1', $t) } else { @($t, '--not', 'origin/main', 'HEAD') } } else { continue }
+            $theirs = @(Get-OtherItemCommits $Root $Id $range $Adapter)
+            if ($theirs.Count) { return "$t brings in another item's unmerged work: $(@($theirs | Select-Object -First 5) -join '; ')" }
+        }
+    }
+    $null
 }
 # Why a wait would not be true about who is working, or $null: another agent has the work, or nothing of the worker's own runs.
 # Whether something was put to the operator since they last spoke (asked_operator.py), or $null when that cannot be told.
@@ -792,7 +869,7 @@ function Get-FalseWait([string]$On, [string]$What, [string]$Root = '.') {
     if ($m.Success) { $who = $m.Groups['who'].Value.ToLowerInvariant(); return "the $who has this, not $(if ($On -eq 'manager') { 'the manager' } elseif ($On -eq 'review') { 'a reviewer you started' } else { 'a run of your own' }): use -On $who" }
     if ($On -eq 'manager') { return $null }
     $runs = Get-BackgroundRuns $Root
-    if ($null -ne $runs -and -not $runs.Count) { return "nothing you started is running, so you are not waiting on $(if ($On -eq 'review') { 'a review' } else { 'your own run' }). Name who has the work (-On architect, designer, manager, operator or 'item #<n>'), or start it first" }
+    if ($null -ne $runs -and -not $runs.Count) { return "nothing you started is running, so you are not waiting on $(if ($On -eq 'review') { 'a review' } else { 'your own run' }). Name who has the work (-On architect, designer, manager or operator), or start it first" }
     $null
 }
 
@@ -2953,6 +3030,6 @@ function Test-IsFixedApprovalPhrase([string]$Words) {
     $w -match '^(?:(?:yes|ok|okay|sure)\s)?(?:yes|y|ok|okay|sure|lgtm|go|go ahead|proceed|continue|confirm(?:ed)?|approve[ds]?|accept(?:ed)?|agree[ds]?)(?:\s(?:it|this|that|all|now|the\s)?\s?(?:revised\s)?(?:spec|plan|package|work package|wp|changes?)?(?:\s?as written|\sas is|\sand build)?)?$'
 }
 
-Export-ModuleMember -Function Test-LaterPackage, Test-OperatorAsked, Get-FalseWait, Get-BackgroundRuns, Get-SpecChangeProblem, Get-SmallSpecChanges, Get-SmallSpecChangeProblem, Set-SmallSpecChangesShown, Set-SmallSpecChangesDecided, Set-SmallSpecChangePutBack, Test-PathHeld, Get-OperatorWaits, Get-ReviewCount, Test-IsParent, Get-ReviewProblem, Get-ItemEscrow, Get-EscrowEnd, Get-FullTestsHold, Get-RoundHold, Get-BuildPackage, Get-CurrentPackage, Get-StoredItem, Set-StoredItemValue, Get-Leftovers, Get-LeftoversProblem, Set-StoredLeftovers, Get-UnansweredLeftovers, Get-PersonalDataProblems, Test-InReviewOrPast, Test-ReadyByItems, Get-ParentPackageProblems, Set-StoredItemConfig, Get-StoredItemConfigHash, Get-ItemConfig, Get-RunGate, Test-GateApproved, Test-AtGate, Get-WorktreeLeftovers, Get-ItemPackages, Update-RunOldPaths, Get-GateTextProblem, Get-ApprovalWordingProblems, Get-WipCount,Get-E2EProofProblem, Test-ArchitectureDoc, Test-RepoRuleFile, Add-StoredChange, Get-StoredChange, Test-ApprovedChangeBlob, Add-StoredTargetedRun, Test-NoCodeChange, Test-CodeFile, Get-CodeOnly, Get-StoredCodeVerdict, Set-StoredCodeVerdict, Get-StoredProof, Set-StoredRepro, Get-StoredRepro, Set-StoredProof, Get-RecordTermsHash, Test-GateVerdict, Get-StoredGate, Set-StoredGate, Test-OperatorActed, Get-OperatorQuestions, Test-QuestionsNeedReview, Set-StoredWait, Clear-StoredWait, Get-StoredWait, Get-WaitGone, Get-ItemWait, Format-Wait, Get-NextStep, Get-ItemWorktrees, Get-StaffingRows, Get-StaffingActions, Test-OperatorSaid, Get-ItemOutstandingWork, Get-BuildState, Test-BeforeBuilding, Test-IsFixedApprovalPhrase, Get-WorkerPrefix, Get-RouteMismatch, Get-OtherItemPrs, Get-TitleWords, Get-DuplicateCandidates, Test-IsSyncedPath, Get-SyncedChangeRefusal, New-ManagerDir, Set-StoredApproval, Get-StoredConfidence, Set-StoredConfidence, Get-BuildCommands, Get-EvidenceItem, Get-TopicBranch, Get-SupportedState, Get-AdoptionPlan, Format-AdoptionPlan, Invoke-AdoptionApply, Test-IsParent, Get-ItemOrder, Get-WorkflowConfig, Get-WorkflowConfigProblem, Get-OperatorOnlyMatch, Get-StateIndex, Get-PullOrder, Test-IsExpedited, Get-AssumptionProblem, Get-SharedDriftAt, Get-SliceLayers, Get-SliceProblem, Get-CategoryState, Get-EntryState, Test-StateFlag, Test-IsFinished, Get-StateDef, New-FileBoardAdapter, New-GitHubBoardAdapter, Get-BoardAdapter,
+Export-ModuleMember -Function Get-OtherItemWait, Get-OtherItemCommits, Get-OtherItemWork, Test-LaterPackage, Test-OperatorAsked, Get-FalseWait, Get-BackgroundRuns, Get-SpecChangeProblem, Get-SmallSpecChanges, Get-SmallSpecChangeProblem, Set-SmallSpecChangesShown, Set-SmallSpecChangesDecided, Set-SmallSpecChangePutBack, Test-PathHeld, Get-OperatorWaits, Get-ReviewCount, Test-IsParent, Get-ReviewProblem, Get-ItemEscrow, Get-EscrowEnd, Get-FullTestsHold, Get-RoundHold, Get-BuildPackage, Get-CurrentPackage, Get-StoredItem, Set-StoredItemValue, Get-Leftovers, Get-LeftoversProblem, Set-StoredLeftovers, Get-UnansweredLeftovers, Get-PersonalDataProblems, Test-InReviewOrPast, Test-ReadyByItems, Get-ParentPackageProblems, Set-StoredItemConfig, Get-StoredItemConfigHash, Get-ItemConfig, Get-RunGate, Test-GateApproved, Test-AtGate, Get-WorktreeLeftovers, Get-ItemPackages, Update-RunOldPaths, Get-GateTextProblem, Get-ApprovalWordingProblems, Get-WipCount,Get-E2EProofProblem, Test-ArchitectureDoc, Test-RepoRuleFile, Add-StoredChange, Get-StoredChange, Test-ApprovedChangeBlob, Add-StoredTargetedRun, Test-NoCodeChange, Test-CodeFile, Get-CodeOnly, Get-StoredCodeVerdict, Set-StoredCodeVerdict, Get-StoredProof, Set-StoredRepro, Get-StoredRepro, Set-StoredProof, Get-RecordTermsHash, Test-GateVerdict, Get-StoredGate, Set-StoredGate, Test-OperatorActed, Get-OperatorQuestions, Test-QuestionsNeedReview, Set-StoredWait, Clear-StoredWait, Get-StoredWait, Get-WaitGone, Get-ItemWait, Format-Wait, Get-NextStep, Get-ItemWorktrees, Get-StaffingRows, Get-StaffingActions, Test-OperatorSaid, Get-ItemOutstandingWork, Get-BuildState, Test-BeforeBuilding, Test-IsFixedApprovalPhrase, Get-WorkerPrefix, Get-RouteMismatch, Get-OtherItemPrs, Get-TitleWords, Get-DuplicateCandidates, Test-IsSyncedPath, Get-SyncedChangeRefusal, New-ManagerDir, Set-StoredApproval, Get-StoredConfidence, Set-StoredConfidence, Get-BuildCommands, Get-EvidenceItem, Get-TopicBranch, Get-SupportedState, Get-AdoptionPlan, Format-AdoptionPlan, Invoke-AdoptionApply, Test-IsParent, Get-ItemOrder, Get-WorkflowConfig, Get-WorkflowConfigProblem, Get-OperatorOnlyMatch, Get-StateIndex, Get-PullOrder, Test-IsExpedited, Get-AssumptionProblem, Get-SharedDriftAt, Get-SliceLayers, Get-SliceProblem, Get-CategoryState, Get-EntryState, Test-StateFlag, Test-IsFinished, Get-StateDef, New-FileBoardAdapter, New-GitHubBoardAdapter, Get-BoardAdapter,
     Get-ItemEvidence, Get-Section, Get-ItemMoves, Get-StateSince, Test-Check, Test-Move, Move-WorkItem, Invoke-WorkflowManager, Format-AttentionList, Get-OpenQuestions, Sync-ItemWatch,
     Get-SpecAgreed, Get-SpecApprovalProblem, Get-SpecApproval, Get-StoredSpec, Set-StoredSpecPresented, Set-StoredSpecApproval, Add-StoredSpecFix, Get-CurrentItemId, Get-StoredApproval,Resolve-SpecPath, Get-SharedSource, Get-RetroNote, Get-TextHash, Test-TextHash, Get-ItemFolder, Get-ItemRecordPath, New-ItemFolder, Get-ItemDocsMode, Get-ArtifactName, Get-ItemArtifacts, Get-ItemArtifactText, Get-ItemArtifactVersions, Get-ItemDocFiles, Publish-ItemDocs, Get-ItemDocsDrift, Restore-ItemDocs, Get-ItemDocsRepoArgs, Get-LastActivity, Get-StoredWkr, Get-ItemRoot, Get-StoredWorktree, Set-StoredWorktree, Get-FrontMatter, Get-SkillText, Get-SkillCopies, Resolve-SkillsFolder, Get-SharedDrift
