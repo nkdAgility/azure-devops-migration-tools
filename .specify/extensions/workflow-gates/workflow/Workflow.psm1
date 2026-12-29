@@ -2019,7 +2019,7 @@ function Get-CurrentPackage([string]$Root = '.', $Id) { $w = (Get-StoredItem $Ro
 function Get-ReviewCount([string]$File) {
     $r = @{ problem = $null; blockers = 0; minor = 0; marked = @(); severe = @(); unread = @() }
     if (-not (Test-Path $File)) { $r.problem = 'was not written'; return $r }
-    $section = ''; $at = -1; $after = 0; $n = -1; $openOld = $null
+    $section = ''; $at = -1; $after = 0; $n = -1; $openOld = $null; $isArch = (Split-Path $File -Leaf) -like 'arch-review-*'
     foreach ($l in @(Get-Content $File)) {
         $n++
         # A section starts with its name alone on the line, or its name and a colon; a sentence starting 'Read ...' is not one.
@@ -2045,7 +2045,10 @@ function Get-ReviewCount([string]$File) {
         if ($item) { $after++ }
         if ($l -match '(?i)^\s*([-*+|]|\d+\.)\s*(\**severity\**:?\s*)?\**blocker\b') {
             $r.marked += $l.Trim()
-            if ($l -match '(?i)\b(data loss|lost data|loses data|security|privacy|personal data)\b|blocker\W{0,5}data\b') { $r.severe += $l.Trim() }
+            # Only the mark counts, never the words of the finding: one may say that it is not a security hole. The architecture
+            # gate's lines end with "severe: yes" or "severe: no", and one with neither counts as severe.
+            $isSevere = if ($isArch) { $l -notmatch '(?i)\bsevere\s*:\s*no\W*(\(unverified: .*\))?\s*$' } else { $l -match '(?i)\bblocker\**\s*:\s*\**\s*(data|security|privacy)\b' }
+            if ($isSevere) { $r.severe += $l.Trim() }
         }
     }
     if ($at -lt 0) {
