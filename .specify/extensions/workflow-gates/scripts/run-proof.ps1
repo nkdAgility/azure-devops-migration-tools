@@ -27,6 +27,8 @@ if ($id0) {
         "$said"
     }
 }
+# The full tests run once, at the end: not while a review is still to report or has an open blocker.
+if ($id0 -and -not $env:NKDA_PROOF_RUNNING -and ($why = Get-FullTestsHold $Root $id0 $head0 (Get-WorkflowConfig -Root $Root))) { [Console]::Error.WriteLine("refused: $why"); exit 1 }
 if ($env:SPECKIT_INTEGRATION_CLAUDE_EXTRA_ARGS) {
     $cur = Join-Path $Root '.specify/items/current.json'
     $id = if (Test-Path $cur) { "$((Get-Content $cur -Raw | ConvertFrom-Json).number)" } else { '' }
@@ -58,6 +60,7 @@ try {
     if ($lock) { Remove-Item env:NKDA_PROOF_RUNNING -ErrorAction SilentlyContinue; try { $lock.ReleaseMutex() } catch { }; $lock.Dispose() }
     Pop-Location
 }
+if ($id0 -and -not $env:NKDA_PROOF_RUNNING) { Set-StoredItemValue $Root $id0 'fullTestsFailed' $(if ($code -ne 0) { $head0 } else { $null }) }
 if ($code -ne 0) { Write-Error "the end-to-end proof failed (exit $code): fix the change and run the step again"; exit 1 }
 # A proof command that does not record itself (GameKnights' Build.ps1, say) is recorded here, so it stands until code changes.
 if ($id0) {

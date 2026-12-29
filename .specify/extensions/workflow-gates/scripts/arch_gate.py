@@ -556,18 +556,42 @@ def moved(place, hunks):
     return name, lo, hi
 
 
+def hunks_of(tree, a, b):
+    """The changed lines of each file between two commits, as (from, count, to, count). None when git cannot say."""
+    got = subprocess.run(["git", "-C", str(tree), "-c", "core.quotepath=off", "diff", "-U0", "--no-color", "--no-ext-diff", "--no-renames", str(a), str(b)], capture_output=True, text=True, encoding="utf-8", errors="replace")
+    if got.returncode:
+        return None
+    out = {}
+    for part in re.split(r"(?m)^diff --git ", got.stdout)[1:]:
+        name = re.match(r"a/(.+) b/\1\n", part)
+        if name:
+            out[name.group(1)] = [(int(w), int(x or 1), int(y), int(z or 1)) for w, x, y, z in re.findall(r"(?m)^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@", part)]
+    return out
+
+
+def merged_changes(item, tree, head):
+    """For an item that has merged, the lines this pull request changes on top of main. None for any other item, or when
+    git cannot say: every finding is then judged as before."""
+    moves = (board().get(item) or {}).get("moves") or []
+    if not any(m.get("shift") == "Merged" for m in moves if isinstance(m, dict)):
+        return None
+    base = subprocess.run(["git", "-C", str(tree), "merge-base", "origin/main", head], capture_output=True, text=True).stdout.strip()
+    hunks = hunks_of(tree, base, head) if base else None
+    return None if hunks is None else [(f, c, c + max(d, 1) - 1) for f, hs in hunks.items() for _, _, c, d in hs]
+
+
+def is_near(row, places):
+    """Whether a finding cites a line at, or within NEAR lines of, one of these places."""
+    return any(is_same_file(c[0], k[0]) and c[1] <= k[2] + NEAR and k[1] <= c[2] + NEAR for c in places_of(row) for k in places)
+
+
 def known_places(tree, rounds, head):
     """Where the blockers of every earlier round are now. A place that cannot be followed is its whole file."""
     out = []
     for r in rounds:
-        got = subprocess.run(["git", "-C", str(tree), "-c", "core.quotepath=off", "diff", "-U0", "--no-color", "--no-ext-diff", "--no-renames", str(r["head"]), head], capture_output=True, text=True, encoding="utf-8", errors="replace")
-        hunks = {}
-        for part in re.split(r"(?m)^diff --git ", got.stdout)[1:]:
-            name = re.match(r"a/(.+) b/\1\n", part)
-            if name:
-                hunks[name.group(1)] = [(int(a), int(b or 1), int(c), int(d or 1)) for a, b, c, d in re.findall(r"(?m)^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@", part)]
+        hunks = hunks_of(tree, r["head"], head)
         for p in [p for row in r.get("blocked") or [] for p in places_of(row)]:
-            if got.returncode:
+            if hunks is None:
                 out.append((p[0], 0, float("inf")))
             else:
                 out += [moved(p, h) for f, h in hunks.items() if is_same_file(f, p[0])] or [p]
@@ -580,7 +604,12 @@ def is_late(row, known, changed):
     cited = places_of(row)
     if not cited or not is_marked(row, "severe", "no") or any(is_same_file(c[0], f) for c in cited for f in changed):
         return False
-    return not any(is_same_file(c[0], k[0]) and c[1] <= k[2] + NEAR and k[1] <= c[2] + NEAR for c in cited for k in known)
+    return not is_near(row, known)
+
+
+def is_old(row, merged):
+    """A finding away from every line this pull request changes, in an item that has already merged: a leftover."""
+    return bool(places_of(row)) and is_marked(row, "severe", "no") and not is_near(row, merged)
 
 
 def since_of(moves, rid, after):
@@ -628,11 +657,12 @@ def arch_move(call, command):
             return f"no worktree here is building #{item}"
         steps = Steps(transcript, chat, -1, f"done-{item}-{head[:10]}", done_body(item, tree, head), "reviewed")
         if not steps.complete:
-            return f"#{item} at {head[:7]}: {steps.why()}"
+            return round_hold(item, tree) or f"#{item} at {head[:7]}: {steps.why()}"
         rounds = rounds_before(item, tree, head)
         changed = item_parts.changed(tree, rounds[-1]["head"], head) if rounds else set()
         known = known_places(tree, rounds, head)
-        rows = [(bool(rounds) and is_late(x, known, changed), f"{STEPS[i][0]}: {x}") for i, broken in steps.broken().items() for x in broken]
+        merged = merged_changes(item, tree, head)
+        rows = [(is_old(x, merged) if merged is not None else bool(rounds) and is_late(x, known, changed), f"{STEPS[i][0]}: {x}") for i, broken in steps.broken().items() for x in broken]
         found, late = [f"- **blocker** {x}" for no, x in rows if not no], [f"- **minor** {x}" for no, x in rows if no]
         tail = (["", "## Leftovers", "", *late] if late else []) + ["", f"Open blockers: {len(found)}", f"Minor findings: {len(late)}"]
         target = tree / f".specify/reviews/arch-review-{item}.md"
@@ -666,6 +696,12 @@ def arch_move(call, command):
     return None
 
 
+def round_hold(item, tree):
+    """Why a new round may not start on this item yet: the blind review has not reported on the last one."""
+    got = subprocess.run(["pwsh", "-NoProfile", "-File", str(Path(__file__).with_name("round-hold.ps1")), "-Id", item, "-Root", str(tree)], capture_output=True, text=True, encoding="utf-8", errors="replace")
+    return (got.stdout.strip() or got.stderr.strip()[-400:] or "the last round could not be checked") if got.returncode else None
+
+
 def step_start(call, prompt):
     """Starting a step: writes its brief, and refuses one that has had its runs."""
     m = re.fullmatch(re.escape(PROMPT.format(path=f"{GATE}/@.md")).replace("@", r"(request|done)-(\d+)(?:-(\w{10}))?(?:-(\w{6}))?-([1-8])"), prompt)
@@ -688,6 +724,9 @@ def step_start(call, prompt):
     verdict, why = judge(call["transcript_path"], chat[0], since, chat[2], rel_of(key, step, move), brief(step, body, move))
     if verdict == "stuck":
         return f"{STEPS[step][0]} gave no usable evidence in {TRIES} runs: {why}. Tell the operator. Their next reply allows three more runs."
+    why = round_hold(num, tree) if kind == "done" else None
+    if why:
+        return why
     put(rel_of(key, step, move), brief(step, body, move))
     return None
 

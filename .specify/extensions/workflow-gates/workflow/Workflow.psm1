@@ -2058,10 +2058,26 @@ function Get-ReviewCount([string]$File) {
     if (-not $r.problem -and $after) { $r.problem = "lists a finding after its count; the count must come after every finding" }
     $r
 }
-# The item's escrow (escrow.ps1), or $null. It covers only the work package it was given for.
+# The item's escrow (escrow.ps1), or $null. It covers only the work package it was given for, and ends when a pull request
+# of the item merges, whatever state the item is in: work may go on in Validating, where no shift is recorded.
 function Get-ItemEscrow([string]$Root = '.', $Id) {
     $e = (Get-StoredItem $Root $Id)['escrow']
-    if ($e -and [int]$e['wp'] -eq (Get-BuildPackage $Root $Id)) { $e } else { $null }
+    if ($e -and [int]$e['wp'] -eq (Get-BuildPackage $Root $Id) -and -not (Get-EscrowEnd $Root $Id)) { $e } else { $null }
+}
+# Why the escrow kept for the item no longer counts, or $null (also when none is kept). When GitHub cannot be read it does
+# not count. A repo with no origin has no pull requests.
+function Get-EscrowEnd([string]$Root = '.', $Id) {
+    $e = (Get-StoredItem $Root $Id)['escrow']
+    if (-not $e -or -not (git -C $Root remote 2>$null | Where-Object { $_ -eq 'origin' })) { return $null }
+    $at = $(if ($e['at'] -is [datetime]) { $e['at'] } else { [datetime]::Parse("$($e['at'])", [Globalization.CultureInfo]::InvariantCulture) }).ToUniversalTime()
+    $here = "$(git -C $Root branch --show-current 2>$null)".Trim(); $max = 200
+    Push-Location $Root
+    try { $raw = gh pr list --state merged --search "merged:>=$($at.ToString('yyyy-MM-ddTHH:mm:ssZ'))" --json number,headRefName --limit $max 2>$null; $code = $LASTEXITCODE } catch { $code = 1 } finally { Pop-Location }
+    $prs = @(if ($code -eq 0) { $raw | ConvertFrom-Json })
+    if ($code -ne 0 -or $prs.Count -ge $max) { return 'GitHub could not be read to check that no pull request has merged since' }
+    # Its own branches only: a docs or sync pull request that names the item is not its work package.
+    $pr = @($prs | Where-Object { "$($_.headRefName)" -match "^topic/$Id(-|$)" -or ($here -notin '', 'main', 'master' -and $_.headRefName -eq $here) })
+    if ($pr.Count) { "pull request #$($pr[-1].number) has merged since" } else { $null }
 }
 # Why this review of the diff holds the item, or $null. A blocker the operator has accepted (escrow.ps1 -Accept) does not.
 # In escrow only an open one for lost data, security or privacy does, and one whose kind cannot be told as it has no mark.
@@ -2071,11 +2087,65 @@ function Get-ReviewProblem([string]$File, [string]$Root = '.', $Id) {
     $ok = @((Get-StoredItem $Root $Id)['acceptedBlockers'] | Where-Object { $_ } | ForEach-Object { $_['line'] })
     $left = $c.blockers - @($c.marked | Where-Object { $_ -in $ok }).Count
     if ($left -le 0) { return $null }
-    if (-not (Get-ItemEscrow $Root $Id)) { return "$name has $left open blockers" }
+    if (-not (Get-ItemEscrow $Root $Id)) { $end = Get-EscrowEnd $Root $Id; return "$name has $left open blockers$(if ($end) { "; escrow has ended: $end" })" }
     $held = @($c.severe | Where-Object { $_ -notin $ok })
     if ($held.Count) { return "escrow does not pass a blocker for lost data, security or privacy. Fix it, or show it to the operator and record that he accepts it (escrow.ps1 -Id $Id -Accept ""<part of its line>"" -Words ""<his words>""): $($held -join ' | ')" }
     if ($c.marked.Count -lt $c.blockers) { return "$name counts $($c.blockers) open blockers but marks $($c.marked.Count): escrow cannot tell whether one is for lost data, security or privacy" }
     $null
+}
+# Whether $Later is this commit, holds it, or has the same code.
+function Test-CoversCommit([string]$Root, [string]$Commit, [string]$Later, $Config) {
+    if (-not $Commit -or -not $Later) { return $false }
+    if ($Commit -eq $Later) { return $true }
+    git -C $Root merge-base --is-ancestor $Commit $Later 2>$null
+    ($LASTEXITCODE -eq 0) -or (Test-NoCodeChange $Root $Commit $Later $Config)
+}
+# The item's kept blind reviews, oldest first.
+function Get-BlindReviews([string]$Root, $Id) {
+    $r = Get-StoredItem $Root $Id; $all = @($r['blindReviews'] | Where-Object { $_ }); $one = $r['blindReview']
+    if ($one -and -not @($all | Where-Object { "$($_['head'])" -eq "$($one['head'])" -and "$($_['hash'])" -eq "$($one['hash'])" }).Count) { $all += $one }
+    , $all
+}
+function Test-HasArchitect($Config) { -not ($Config -and $Config.ContainsKey('architect') -and $Config.architect -eq $false) }
+# Why the full tests may not start yet, or $null: they run once, at the end, when no review of this code has an open
+# blocker. Escrow lets them start, and so does a full run that failed here before: its fixes are checked by running it again.
+function Get-FullTestsHold([string]$Root = '.', $Id, [string]$Head, $Config) {
+    if (Get-ItemEscrow $Root $Id) { return $null }
+    $r = Get-StoredItem $Root $Id; $why = @()
+    if ($r['fullTestsFailed'] -and (Test-CoversCommit $Root "$($r['fullTestsFailed'])" $Head $Config)) { return $null }
+    $all = Get-BlindReviews $Root $Id; $kept = $null
+    for ($i = $all.Count - 1; $i -ge 0 -and -not $kept; $i--) { if (Test-NoCodeChange $Root "$($all[$i]['head'])" $Head $Config) { $kept = $all[$i] } }
+    if (-not $kept) { $why += 'the blind review has not reported on this code' }
+    else {
+        $store = & { $old = $script:StoreRoot; try { $script:StoreRoot = (Resolve-Path $Root).Path; Join-Path (Split-Path (Get-BoardStatePath) -Parent) 'reviews' } finally { $script:StoreRoot = $old } }
+        $h = "$($kept['hash'])"
+        $file = @((Join-Path $Root '.specify/reviews/blind-review.md'), (Join-Path $store "$Id-$($h.ToLowerInvariant().Substring(0, [Math]::Min(16, $h.Length))).md") | Where-Object { (Test-Path $_) -and (Get-FileHash $_ -Algorithm SHA256).Hash -eq $h }) | Select-Object -First 1
+        if (-not $file) { $why += "the blind review's report is no longer there: record it again" }
+        elseif (($c = Get-ReviewCount $file).problem) { $why += "the blind review $($c.problem)" }
+        elseif (($n = $c.blockers - @($c.marked | Where-Object { Test-AcceptedBlocker $r $_ }).Count) -gt 0) { $why += "the blind review has $n open blockers" }
+    }
+    if (Test-HasArchitect $Config) {
+        $a = $r['archReview']
+        if (-not $a -or -not (Test-NoCodeChange $Root "$($a['head'])" $Head $Config)) { $why += 'the architecture check has not reported on this code' }
+        elseif ($a.ContainsKey('blocked') -and ($n = @($a['blocked'] | Where-Object { $_ -and -not (Test-AcceptedBlocker $r $_) }).Count)) { $why += "the architecture check has $n open blockers" }
+    }
+    if ($why.Count) { "the full tests run once, at the end, when no review has an open blocker: $($why -join '; '). Until then run only the tests for what you changed" } else { $null }
+}
+function Test-AcceptedBlocker($Record, [string]$Line) { $Line -in @($Record['acceptedBlockers'] | Where-Object { $_ } | ForEach-Object { $_['line'] }) }
+# Why this review may not start a new round yet, or $null: the other one has not reported on the commit of its last round,
+# or on a later one. So the blockers of both are known before they are fixed. $Kind is the review about to start.
+function Get-RoundHold([string]$Root = '.', $Id, [string]$Head, [ValidateSet('blind', 'arch')][string]$Kind, $Config) {
+    if (-not (Test-HasArchitect $Config) -or (Get-ItemEscrow $Root $Id)) { return $null }
+    $a = (Get-StoredItem $Root $Id)['archReview']
+    $arch = @(@(if ($a) { $a['earlier']; $a['previous']; $a }) | Where-Object { $_ } | ForEach-Object { "$($_['head'])" })
+    $blind = @((Get-BlindReviews $Root $Id) | ForEach-Object { "$($_['head'])" })
+    $mine, $others, $other = if ($Kind -eq 'blind') { $blind, $arch, 'the architecture check' } else { $arch, $blind, 'the blind review' }
+    # Its last round on this branch. A round on this same code is not a new one.
+    $last = $null
+    for ($i = $mine.Count - 1; $i -ge 0 -and -not $last; $i--) { git -C $Root merge-base --is-ancestor $mine[$i] $Head 2>$null; if ($LASTEXITCODE -eq 0) { $last = $mine[$i] } }
+    if (-not $last -or (Test-NoCodeChange $Root $last $Head $Config)) { return $null }
+    if (@($others | Where-Object { Test-CoversCommit $Root $last $_ $Config }).Count) { return $null }
+    "a new round starts when every review has reported on the last one: $other has not reported on $($last.Substring(0, 7)) or later. Get its result first, then fix every blocker from all of them together in one commit"
 }
 # What escrow lets an item go to In review without: the hand check and the parts of the spec not built. The build, the
 # tests and the end-to-end proof are never among them. The review scripts judge their own findings.
@@ -2883,6 +2953,6 @@ function Test-IsFixedApprovalPhrase([string]$Words) {
     $w -match '^(?:(?:yes|ok|okay|sure)\s)?(?:yes|y|ok|okay|sure|lgtm|go|go ahead|proceed|continue|confirm(?:ed)?|approve[ds]?|accept(?:ed)?|agree[ds]?)(?:\s(?:it|this|that|all|now|the\s)?\s?(?:revised\s)?(?:spec|plan|package|work package|wp|changes?)?(?:\s?as written|\sas is|\sand build)?)?$'
 }
 
-Export-ModuleMember -Function Test-LaterPackage, Test-OperatorAsked, Get-FalseWait, Get-BackgroundRuns, Get-SpecChangeProblem, Get-SmallSpecChanges, Get-SmallSpecChangeProblem, Set-SmallSpecChangesShown, Set-SmallSpecChangesDecided, Set-SmallSpecChangePutBack, Test-PathHeld, Get-OperatorWaits, Get-ReviewCount, Test-IsParent, Get-ReviewProblem, Get-ItemEscrow, Get-BuildPackage, Get-CurrentPackage, Get-StoredItem, Set-StoredItemValue, Get-Leftovers, Get-LeftoversProblem, Set-StoredLeftovers, Get-UnansweredLeftovers, Get-PersonalDataProblems, Test-InReviewOrPast, Test-ReadyByItems, Get-ParentPackageProblems, Set-StoredItemConfig, Get-StoredItemConfigHash, Get-ItemConfig, Get-RunGate, Test-GateApproved, Test-AtGate, Get-WorktreeLeftovers, Get-ItemPackages, Update-RunOldPaths, Get-GateTextProblem, Get-ApprovalWordingProblems, Get-WipCount,Get-E2EProofProblem, Test-ArchitectureDoc, Test-RepoRuleFile, Add-StoredChange, Get-StoredChange, Test-ApprovedChangeBlob, Add-StoredTargetedRun, Test-NoCodeChange, Test-CodeFile, Get-CodeOnly, Get-StoredCodeVerdict, Set-StoredCodeVerdict, Get-StoredProof, Set-StoredRepro, Get-StoredRepro, Set-StoredProof, Get-RecordTermsHash, Test-GateVerdict, Get-StoredGate, Set-StoredGate, Test-OperatorActed, Get-OperatorQuestions, Test-QuestionsNeedReview, Set-StoredWait, Clear-StoredWait, Get-StoredWait, Get-WaitGone, Get-ItemWait, Format-Wait, Get-NextStep, Get-ItemWorktrees, Get-StaffingRows, Get-StaffingActions, Test-OperatorSaid, Get-ItemOutstandingWork, Get-BuildState, Test-BeforeBuilding, Test-IsFixedApprovalPhrase, Get-WorkerPrefix, Get-RouteMismatch, Get-OtherItemPrs, Get-TitleWords, Get-DuplicateCandidates, Test-IsSyncedPath, Get-SyncedChangeRefusal, New-ManagerDir, Set-StoredApproval, Get-StoredConfidence, Set-StoredConfidence, Get-BuildCommands, Get-EvidenceItem, Get-TopicBranch, Get-SupportedState, Get-AdoptionPlan, Format-AdoptionPlan, Invoke-AdoptionApply, Test-IsParent, Get-ItemOrder, Get-WorkflowConfig, Get-WorkflowConfigProblem, Get-OperatorOnlyMatch, Get-StateIndex, Get-PullOrder, Test-IsExpedited, Get-AssumptionProblem, Get-SharedDriftAt, Get-SliceLayers, Get-SliceProblem, Get-CategoryState, Get-EntryState, Test-StateFlag, Test-IsFinished, Get-StateDef, New-FileBoardAdapter, New-GitHubBoardAdapter, Get-BoardAdapter,
+Export-ModuleMember -Function Test-LaterPackage, Test-OperatorAsked, Get-FalseWait, Get-BackgroundRuns, Get-SpecChangeProblem, Get-SmallSpecChanges, Get-SmallSpecChangeProblem, Set-SmallSpecChangesShown, Set-SmallSpecChangesDecided, Set-SmallSpecChangePutBack, Test-PathHeld, Get-OperatorWaits, Get-ReviewCount, Test-IsParent, Get-ReviewProblem, Get-ItemEscrow, Get-EscrowEnd, Get-FullTestsHold, Get-RoundHold, Get-BuildPackage, Get-CurrentPackage, Get-StoredItem, Set-StoredItemValue, Get-Leftovers, Get-LeftoversProblem, Set-StoredLeftovers, Get-UnansweredLeftovers, Get-PersonalDataProblems, Test-InReviewOrPast, Test-ReadyByItems, Get-ParentPackageProblems, Set-StoredItemConfig, Get-StoredItemConfigHash, Get-ItemConfig, Get-RunGate, Test-GateApproved, Test-AtGate, Get-WorktreeLeftovers, Get-ItemPackages, Update-RunOldPaths, Get-GateTextProblem, Get-ApprovalWordingProblems, Get-WipCount,Get-E2EProofProblem, Test-ArchitectureDoc, Test-RepoRuleFile, Add-StoredChange, Get-StoredChange, Test-ApprovedChangeBlob, Add-StoredTargetedRun, Test-NoCodeChange, Test-CodeFile, Get-CodeOnly, Get-StoredCodeVerdict, Set-StoredCodeVerdict, Get-StoredProof, Set-StoredRepro, Get-StoredRepro, Set-StoredProof, Get-RecordTermsHash, Test-GateVerdict, Get-StoredGate, Set-StoredGate, Test-OperatorActed, Get-OperatorQuestions, Test-QuestionsNeedReview, Set-StoredWait, Clear-StoredWait, Get-StoredWait, Get-WaitGone, Get-ItemWait, Format-Wait, Get-NextStep, Get-ItemWorktrees, Get-StaffingRows, Get-StaffingActions, Test-OperatorSaid, Get-ItemOutstandingWork, Get-BuildState, Test-BeforeBuilding, Test-IsFixedApprovalPhrase, Get-WorkerPrefix, Get-RouteMismatch, Get-OtherItemPrs, Get-TitleWords, Get-DuplicateCandidates, Test-IsSyncedPath, Get-SyncedChangeRefusal, New-ManagerDir, Set-StoredApproval, Get-StoredConfidence, Set-StoredConfidence, Get-BuildCommands, Get-EvidenceItem, Get-TopicBranch, Get-SupportedState, Get-AdoptionPlan, Format-AdoptionPlan, Invoke-AdoptionApply, Test-IsParent, Get-ItemOrder, Get-WorkflowConfig, Get-WorkflowConfigProblem, Get-OperatorOnlyMatch, Get-StateIndex, Get-PullOrder, Test-IsExpedited, Get-AssumptionProblem, Get-SharedDriftAt, Get-SliceLayers, Get-SliceProblem, Get-CategoryState, Get-EntryState, Test-StateFlag, Test-IsFinished, Get-StateDef, New-FileBoardAdapter, New-GitHubBoardAdapter, Get-BoardAdapter,
     Get-ItemEvidence, Get-Section, Get-ItemMoves, Get-StateSince, Test-Check, Test-Move, Move-WorkItem, Invoke-WorkflowManager, Format-AttentionList, Get-OpenQuestions, Sync-ItemWatch,
     Get-SpecAgreed, Get-SpecApprovalProblem, Get-SpecApproval, Get-StoredSpec, Set-StoredSpecPresented, Set-StoredSpecApproval, Add-StoredSpecFix, Get-CurrentItemId, Get-StoredApproval,Resolve-SpecPath, Get-SharedSource, Get-RetroNote, Get-TextHash, Test-TextHash, Get-ItemFolder, Get-ItemRecordPath, New-ItemFolder, Get-ItemDocsMode, Get-ArtifactName, Get-ItemArtifacts, Get-ItemArtifactText, Get-ItemArtifactVersions, Get-ItemDocFiles, Publish-ItemDocs, Get-ItemDocsDrift, Restore-ItemDocs, Get-ItemDocsRepoArgs, Get-LastActivity, Get-StoredWkr, Get-ItemRoot, Get-StoredWorktree, Set-StoredWorktree, Get-FrontMatter, Get-SkillText, Get-SkillCopies, Resolve-SkillsFolder, Get-SharedDrift

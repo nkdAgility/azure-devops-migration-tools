@@ -16,7 +16,7 @@ function Stop-Refused([string]$Why) { [Console]::Error.WriteLine("refused: $Why"
 $escrow = Get-ItemEscrow $Root $Id
 if (-not $Words) {
     if ($Accept) { Stop-Refused "give the operator's words accepting it (-Words)" }
-    if ($escrow) { "#$Id is in escrow since $($escrow['at']): '$($escrow['words'])'" } else { "#$Id is not in escrow" }
+    if ($escrow) { "#$Id is in escrow since $($escrow['at']): '$($escrow['words'])'" } else { $end = Get-EscrowEnd $Root $Id; "#$Id is not in escrow$(if ($end) { ": it has ended, as $end" })" }
     exit 0
 }
 $Words = $Words.Trim()
