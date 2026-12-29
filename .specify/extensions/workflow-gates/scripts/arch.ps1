@@ -47,11 +47,12 @@ if ($Reviewed) {
     $head = "$(git -C $Root rev-parse HEAD 2>$null)".Trim()
     Assert-GateWrote $file 'reviewed' $head
     $hash = (Get-FileHash $file -Algorithm SHA256).Hash
-    # With the round before it: from the second round on, a finding in code unchanged since the last round is a leftover.
+    # With the rounds before it: from the second round on, a finding in code unchanged since the last round is a leftover.
     & (Get-Module Workflow) { param($r, $i, $h, $c, $b) $script:StoreRoot = $r; $s = Read-BoardState; $x = Get-ItemRecord $s $i; $old = $x['archReview']
         $new = @{ hash = $h; head = $c; at = (Get-Date).ToUniversalTime().ToString('o'); blocked = @($b) }
-        $prev = if (-not $old) { $null } elseif ("$($old['head'])" -eq $c) { $old['previous'] } elseif ($old.ContainsKey('blocked')) { @{ head = $old['head']; blocked = @($old['blocked']) } }
-        if ($prev) { $new['previous'] = $prev }
+        $earlier = @(if ($old -and $old.ContainsKey('earlier')) { $old['earlier'] } elseif ($old -and $old['previous']) { $old['previous'] })
+        if ($old -and "$($old['head'])" -ne $c -and $old.ContainsKey('blocked')) { $earlier += @{ head = $old['head']; blocked = @($old['blocked']) } }
+        if ($earlier.Count) { $new['earlier'] = $earlier }
         $x['archReview'] = $new; Write-BoardState $s } (Resolve-Path $Root).Path $Item $hash $head @((Get-ReviewCount $file).marked)
     "architecture review of $($head.Substring(0, [Math]::Min(7, $head.Length))) recorded for #$Item"
     if ($why = Get-ReviewProblem $file $Root $Item) { Stop-Refused $why }
