@@ -66,8 +66,8 @@ $atHead = @($all | Where-Object { "$($_['head'])" -eq $head }) | Select-Object -
 $ofPackage = @($all | Where-Object { [int]$_['wp'] -eq $wp })
 $last = [int](($ofPackage | ForEach-Object { [Math]::Max(1, [int]$_['round']) } | Measure-Object -Maximum).Maximum)
 $round = if ($atHead) { [Math]::Max(1, [int]$atHead['round']) } else { $last + 1 }
-# A later review reads what changed since the newest review of this package still on the branch, and checks the blockers it
-# left open. With none on the branch, or one whose blockers cannot be listed, the review is complete.
+# Every review covers the parts the item touches (item_parts.py). A later one also checks the blockers left open by the
+# newest review of this package still on the branch. With none on the branch, or one whose blockers cannot be listed, the review is complete.
 $base = $null; $toCheck = @()
 if (-not $atHead) {
     for ($i = $ofPackage.Count - 1; $i -ge 0 -and -not $base; $i--) {
@@ -88,9 +88,12 @@ if ($Brief) {
         $known = @($all | Where-Object { "$($_['hash'])" -eq $now }) | Select-Object -Last 1
         if ($known -and (Get-KeptReport $known)) { Remove-Item $review -Force }
     }
-    if ($base) { $in['the diff'].line = "- the diff: git diff $($base['head'])..HEAD, only the files that git diff --name-only origin/main...HEAD lists`n- the blockers to check:$(if ($toCheck.Count) { "`n" + (@($toCheck | ForEach-Object { "  $_" }) -join "`n") } else { ' none' })" }
+    $parts = @(python3 (Join-Path $PSScriptRoot 'item_parts.py') $Root $id $head)
+    if ($LASTEXITCODE -ne 0) { Write-Error 'the parts this item touches could not be listed (item_parts.py)'; exit 1 }
+    $in['the parts'] = @{ line = "- the parts this item touches, from every pull request of it, merged or not:`n$((@($parts | Where-Object { $_ }) | ForEach-Object { "  $_" }) -join "`n")" }
+    if ($base) { $in['the last round'] = @{ line = "- the last round: git diff $($base['head'])..HEAD shows what has changed since`n- the blockers to check:$(if ($toCheck.Count) { "`n" + (@($toCheck | ForEach-Object { "  $_" }) -join "`n") } else { ' none' })" } }
     $lines = @($in.Values | ForEach-Object { $_.line })
-    $which = if ($back) { "This commit is already reviewed, and its review is in .specify/reviews/blind-review.md: do not review it again." } elseif ($base) { "This is a later review: read only the changes since the last one." } else { "This is the first review: it is complete." }
+    $which = if ($back) { "This commit is already reviewed, and its review is in .specify/reviews/blind-review.md: do not review it again." } elseif ($base) { "This is a later review: it covers all the parts listed, and checks that each listed blocker is fixed." } else { "This is the first review: it is complete." }
     $out = Join-Path $Root '.specify/reviews/review-inputs.md'
     New-Item -ItemType Directory -Force (Split-Path $out) | Out-Null
     Set-Content $out (@("Inputs for the blind review of #$id. $which Read each one. End the review with the lines Open blockers: N and Minor findings: N, then a Read: section that lists each input.", '') + $lines)

@@ -1,6 +1,6 @@
 ---
 name: speckit-workflow-gates-arch-review
-description: 'Architecture: the eight steps, run on a worker''s diff at Done'
+description: 'Architecture: the eight steps, run on a worker''s finished code at Done'
 compatibility: Requires spec-kit project structure with .specify/ directory
 metadata:
   author: nkdAgility

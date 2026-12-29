@@ -17,6 +17,7 @@ if (-not $kept) { $fail.Add('the architecture review was never recorded (the arc
 elseif ("$($kept['hash'])" -ne (Get-FileHash $file -Algorithm SHA256).Hash) { $fail.Add("arch-review-$id.md differs from the file the reviewer wrote: it was edited afterwards") }
 elseif (-not (Get-ItemEscrow $Root $id) -and "$($kept['head'])" -ne $head -and -not (Test-NoCodeChange $Root "$($kept['head'])" $head $cfg)) { $fail.Add("the architecture review is of $("$($kept['head'])".Substring(0,7)), not the current commit $($head.Substring(0,7)): ask the architect to check the latest code again") }
 if ($why = Get-ReviewProblem $file $Root $id) { $fail.Add($why) }
+elseif ($why = Get-LeftoversProblem (Join-Path $Root '.specify/reviews/completion-report.md') $file $Root $id) { $fail.Add($why) }
 if ($fail.Count) { Write-Error ($fail -join '; '); exit 1 }
 "architecture review ok"
 exit 0

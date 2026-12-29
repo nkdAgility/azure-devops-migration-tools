@@ -22,6 +22,10 @@ import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import item_parts  # noqa: E402
+
 ROOT = Path(os.environ.get("NKDA_GATE_ROOT") or Path(__file__).resolve().parents[4])
 GATE = ".specify/manager/arch-gate"
 PROMPT = "Read {path} and do exactly what it says."
@@ -188,6 +192,8 @@ You check one architecture rule. Judge from the code and the architecture docs, 
 **The evidence.** Show {evidence}.
 
 **Judge only this rule.** Another agent checks each of the others. Something that breaks one of them and not this one is a note here, never a broken line. If this rule has nothing to judge in the parts touched, it is not affected. The others: {others}
+
+Check the whole product, filtered to the parts this item touches. They are listed below. Search the rest of the product for the same rule, name or data written anywhere else, and for everything that uses what the item changed. A fault this item caused or added to is a finding, even when it is already on main. A fault it had no part in is a note.
 
 {body}
 
@@ -443,9 +449,40 @@ def worktree_of(item):
 
 
 def done_body(item, tree, head):
-    return (f"Check the finished code of work item #{item}, at commit {head} in the worktree `{tree.as_posix()}`.\n\n"
-            f"The change is `git -C \"{tree.as_posix()}\" diff origin/main...{head}`. Its brief is issue #{item}. Open the changed files in that worktree. "
-            "Something that was already so on main before this change is not a finding.")
+    listed = "\n".join(item_parts.listed(item_parts.parts(tree, item, head))) or "- none found: use the change"
+    body = (f"Check the finished code of work item #{item}, at commit {head} in the worktree `{tree.as_posix()}`.\n\n"
+            f"The change is `git -C \"{tree.as_posix()}\" diff origin/main...{head}`. Its brief is issue #{item}. Open the files in that worktree.\n\n"
+            f"The parts this item touches, from every pull request of it, merged or not:\n\n{listed}")
+    last = last_round(item, tree, head)
+    if last:
+        body += (f"\n\nThe last round was on commit {last['head']}. From the second round on, a new finding in code that has not changed since the last round is a blocker only if it is lost data or a security or privacy hole. "
+                 "Any other goes on the leftovers list once, for the operator to decide. Report each one as broken, and say in its line when it is lost data or a security or privacy hole. The gate sorts them.")
+    return body
+
+
+def last_round(item, tree, head):
+    """The round before this commit's: its commit and its blockers. None for the first. A review recorded before rounds
+    kept their blockers did not cover the whole product, so it is not a round."""
+    r = (board().get(item) or {}).get("archReview") or {}
+    r = r.get("previous") if r.get("head") == head else r
+    if not r or not isinstance(r.get("blocked"), list):
+        return None
+    there = subprocess.run(["git", "-C", str(tree), "merge-base", "--is-ancestor", str(r["head"]), head], capture_output=True)
+    return r if there.returncode == 0 else None
+
+
+SEVERE = re.compile(r"\b(data loss|lost data|los(es|ing) data|security|privacy|personal data)\b", re.I)
+
+
+def is_late(row, last, changed):
+    """A new finding, after the first round, in files that have not changed since the last one and that none of its
+    blockers names. Lost data and a security or privacy hole are never late."""
+    cited = [c[0].replace("\\", "/") for c in CITED.findall(row)]
+    if not last or not cited or SEVERE.search(row):
+        return False
+    before = [c[0].replace("\\", "/") for b in last["blocked"] for c in CITED.findall(b)]
+    is_same = lambda a, b: a == b or a.endswith("/" + b) or b.endswith("/" + a)
+    return not any(is_same(c, f) for c in cited for f in [*changed, *before])
 
 
 def since_of(moves, rid, after):
@@ -494,8 +531,12 @@ def arch_move(call, command):
         steps = Steps(transcript, chat, -1, f"done-{item}-{head[:10]}", done_body(item, tree, head))
         if not steps.complete:
             return f"#{item} at {head[:7]}: {steps.why()}"
-        found = [f"- **blocker** {STEPS[i][0]}: {x}" for i, rows in steps.broken().items() for x in rows]
-        target, tail = tree / f".specify/reviews/arch-review-{item}.md", ["", f"Open blockers: {len(found)}", "Minor findings: 0"]
+        last = last_round(item, tree, head)
+        changed = item_parts.changed(tree, last["head"], head) if last else set()
+        rows = [(is_late(x, last, changed), f"{STEPS[i][0]}: {x}") for i, broken in steps.broken().items() for x in broken]
+        found, late = [f"- **blocker** {x}" for no, x in rows if not no], [f"- **minor** {x}" for no, x in rows if no]
+        tail = (["", "## Leftovers", "", *late] if late else []) + ["", f"Open blockers: {len(found)}", f"Minor findings: {len(late)}"]
+        target = tree / f".specify/reviews/arch-review-{item}.md"
     else:
         ident = re.search(r"-Id[\s:='\"]+(\d+)", command, re.I)
         if not ident:
