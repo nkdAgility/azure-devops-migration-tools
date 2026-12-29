@@ -80,6 +80,7 @@ if (-not $atHead) {
     else { $ok = @($stored['acceptedBlockers'] | Where-Object { $_ } | ForEach-Object { $_['line'] }); $toCheck = @($c.marked | Where-Object { $_ -notin $ok }) }
 }
 if ($Brief) {
+    if ($why = Get-RoundHold $Root $id $head 'blind' (Get-WorkflowConfig -Root $Root)) { [Console]::Error.WriteLine("refused: $why"); exit 1 }
     $in = Get-ReviewInputs
     $back = $atHead -and (Restore-Review $atHead)
     # An earlier report is kept with the others and leaves the worktree, so that no reviewer reads it.

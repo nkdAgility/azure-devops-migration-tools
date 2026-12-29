@@ -324,6 +324,24 @@ function Get-ShellWriteTargets([string]$Command) {
     }
     , $x
 }
+# In a worktree with a work item, the repo's full tests (its e2eProof command) are started only by run-proof.ps1, which
+# holds them until no review has an open blocker. Naming some tests with a filter is not the full run.
+if ("$($call.tool_name)" -match '^(Bash|PowerShell)$') {
+    $topP = "$(git -C $(if ($call.cwd) { "$($call.cwd)" } else { '.' }) rev-parse --show-toplevel 2>$null)".Trim()
+    if ($topP -and (Test-Path (Join-Path $topP '.specify/items/current.json')) -and (Test-Path (Join-Path $topP '.specify/memory/workflow.json'))) {
+        $full = try { "$((Get-Content (Join-Path $topP '.specify/memory/workflow.json') -Raw | ConvertFrom-Json -AsHashtable)['e2eProof'])" } catch { '' }
+        $pm = [regex]::Match($full, '(?<file>[\w.-]+\.ps1)["'']?\s*(?<args>.*)$')
+        if ($pm.Success -and $pm.Groups['file'].Value -ne 'run-proof.ps1') {
+            $startsIt = '(?i)^\s*(&\s*)?((pwsh|powershell)(\.exe)?\s+(-(?!File)\w+\s+)*(-File\s+)?)?["'']?([^\s"'']*[\\/])?' + [regex]::Escape($pm.Groups['file'].Value) + '["'']?(\s|$)'
+            $needs = @($pm.Groups['args'].Value -split '\s+(?=-)' | Where-Object { $_ } | ForEach-Object { '(?i)(^|\s)' + (([regex]::Escape($_.Trim()) -replace '(\\ )+', '\s+')) + '(\s|$)' })
+            foreach ($seg in ("$($inputs.command)" -split '[|;&\r\n]+')) {
+                if ($seg -match $startsIt -and $seg -notmatch '(?i)\s-(Filter|Scenarios?)\b' -and -not @($needs | Where-Object { $seg -notmatch $_ }).Count) {
+                    [Console]::Error.WriteLine("guard: start the full tests with run-proof.ps1. They run once, at the end, when no review has an open blocker. Until then run only the tests for what you changed."); exit 2
+                }
+            }
+        }
+    }
+}
 # The control files are written only by their scripts (move-state, record-approval, the nkda-speckit sync), never by
 # hand: the workflow's definition, the board's own records, and the agent's permissions (settings.json in the agent's
 # dot folder at the repo root) (#182). A change the operator approved goes to the operator to make, or through the sync.
