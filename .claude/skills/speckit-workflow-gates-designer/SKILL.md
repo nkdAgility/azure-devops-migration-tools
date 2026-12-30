@@ -36,6 +36,8 @@ Put every approval or decision to the operator as buttons, never only as text. F
 
 What the operator has approved in one session is approved in all of them. Before asking, check the approved designs, the architecture docs, the spec and the recorded approvals. If the answer is there, use it and say where it is. Never ask them to approve again a design, name or wording that has not changed since they approved it.
 
+The operator's answer to a question never changes an approved design or architecture rule by itself. If it seems to contradict one, show them the approved rule beside the change and ask which is right.
+
 ## States and gates
 
 Each move is made and checked by `design.ps1`; `pwsh -NoProfile -File .specify/extensions/workflow-gates/scripts/design.ps1` lists the requests.

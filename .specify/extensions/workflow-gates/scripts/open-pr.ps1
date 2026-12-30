@@ -51,6 +51,12 @@ if ($LASTEXITCODE -ne 0) { Write-Error "could not list the open pull requests to
 $local = git symbolic-ref --short -q HEAD 2>$null
 $other = @(Get-OtherItemPrs @($pulls) $id $head | Where-Object { $Wp -or "$($_.head.ref)" -ne "$local" })
 if ($other) { Write-Error "#$id already has an open pull request on another branch: $(($other | ForEach-Object { "#$($_.number) ($($_.head.ref))" }) -join ', '). One item has one PR: close it, or work on its branch."; exit 1 }
+# Nothing more is pushed to an open pull request until the app says Auto-fix is on for it.
+$mine = @($pulls | Where-Object { $_ -and "$($_.head.ref)" -eq $head }) | Select-Object -First 1
+if ($mine) {
+    $afRepo = "$(gh repo view --json nameWithOwner --jq .nameWithOwner 2>$null)".Trim()
+    if ((Test-AutoFixOn '.' $afRepo ([int]$mine.number)) -eq $false) { Write-Error "Turn Auto-fix on for this pull request first. If the app refuses, tell your manager. Nothing was pushed."; exit 1 }
+}
 # Work committed on the local main and not on GitHub is another chat's: it never travels in an item's pull request.
 $notMine = @(git rev-list --no-merges origin/main..HEAD 2>$null)
 if ($notMine.Count -and (git rev-parse -q --verify refs/heads/main 2>$null)) {
@@ -60,6 +66,10 @@ if ($notMine.Count -and (git rev-parse -q --verify refs/heads/main 2>$null)) {
 }
 $theirs = @(Get-OtherItemCommits '.' $id @('origin/main..HEAD') $ad)
 if ($theirs.Count) { Write-Error "nothing was pushed: this branch carries another item's unmerged work: $(@($theirs | Select-Object -First 5) -join '; '). Each item is separate: take it out first."; exit 1 }
+# Only the designer and the architect change docs, and theirs reach main in their own pull request.
+$dcfg = if (Test-Path .specify/memory/workflow.json) { Get-Content .specify/memory/workflow.json -Raw | ConvertFrom-Json -AsHashtable } else { $null }
+$docsBy = if ($dcfg) { @(Get-BranchDocs '.' $dcfg) } else { @() }
+if ($docsBy.Count) { Write-Error "The branch changes docs, which only the designer and the architect change: $($docsBy -join ', '). Put them back as they are on origin/main, and send the architect (or, for the design folder, the designer) a request. Nothing was pushed."; exit 1 }
 # Each step says what it is doing, so a slow step is never mistaken for a hang.
 "open-pr: pushing to $head"
 git push -u origin "HEAD:refs/heads/$head"

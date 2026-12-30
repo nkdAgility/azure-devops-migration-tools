@@ -14,6 +14,8 @@ $item = try { & (Get-BoardAdapter (Get-WorkflowConfig)).GetItem $id } catch { $n
 # speckit route was refused only at its end, for missing the Bug sections).
 $wrong = if ($Route -and $item) { Get-RouteMismatch $Route $item.type } else { $null }
 if ($wrong) { Write-Error "#$($id): $wrong"; exit 1 }
+# No spec is written for an item of a parent: the parent's one spec covers it.
+if ($item -and $Route -in 'speckit', 'bugfix') { $one = Get-OneSpecProblem $null (Get-BoardAdapter (Get-WorkflowConfig)) $id; if ($one) { Write-Error "$one."; exit 1 } }
 New-Item -ItemType Directory -Force .specify/items | Out-Null
 @{ number = [int]$id } | ConvertTo-Json | Set-Content .specify/items/current.json -Encoding utf8
 # The item's folder, specs/<issue>-<name>/, holds its record (item.md) and Spec Kit's spec, plan and tasks.

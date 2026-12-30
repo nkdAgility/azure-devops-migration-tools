@@ -76,6 +76,10 @@ if (-not $shownHash) { Write-Error "#$id records no presented spec version, so t
 $found = Resolve-SpecPath '.' $shownPath
 if (-not $found) { Write-Error "The working spec $shownPath is missing."; exit 1 }
 $path = [IO.Path]::GetRelativePath((Get-Location), $found).Replace('\', '/')
+# One spec for a parent and every item under it, approved once.
+$ocfg = Get-WorkflowConfig -Root '.'
+$one = Get-OneSpecProblem $ocfg (Get-BoardAdapter $ocfg '.') $id (Get-Content $found -Raw)
+if ($one) { Write-Error "The approval is not recorded: $one."; exit 1 }
 $prior = if ($stored) { $stored.approval } else { $null }
 # Every assumption in the spec presented is listed and checked once: "## Assumptions" lists each with "Validated: <how>" or
 # "Not validated: <why>" (or says None). A "Not validated:" line passes: the operator saw it and approved. Only a new
