@@ -367,6 +367,21 @@ $inMain = $gd3 -and $cd3 -and ([IO.Path]::GetFullPath($(if ([IO.Path]::IsPathRoo
 $top3 = "$(git -C $base3 rev-parse --show-toplevel 2>$null)".Trim()
 $hit = @($hand | Where-Object { $n = "$_" -replace '\\', '/'; $n -match $controlFiles -and "$_" -notmatch '[\\/]\.vscode[\\/]' -and -not ($inMain -and $n -match '(^|/)\.specify/memory/workflow\.json$' -and $(if ([IO.Path]::IsPathRooted($n)) { $top3 -and [IO.Path]::GetFullPath($n).StartsWith([IO.Path]::GetFullPath($top3), [StringComparison]::OrdinalIgnoreCase) } else { $true })) }) | Select-Object -First 1
 if ($hit) { [Console]::Error.WriteLine("guard: $hit is a control file, written only by its own script (move-state.ps1, record-approval.ps1, the nkda-speckit sync). Never give the operator the change: tell your manager what was refused and why you need it, and wait."); exit 2 }
+# No workflow step edits the spec the operator approved (NKDA_STEP marks every agent a workflow run starts). A version
+# presented to him since and not yet approved is not the approved one, so a step may still write to it.
+if ($env:NKDA_STEP -and $top3 -and $hand.Count -and (Test-Path (Join-Path $top3 '.specify/items/current.json'))) {
+    Import-Module (Join-Path $PSScriptRoot '..\workflow\Workflow.psm1') -Force
+    $idS = (Get-Content (Join-Path $top3 '.specify/items/current.json') -Raw | ConvertFrom-Json).number
+    $recS = Get-ItemRecordPath $top3 $idS
+    $txtS = if ($recS -and (Test-Path $recS)) { (Get-Content $recS -Raw) -replace "`r`n", "`n" } else { '' }
+    $okS = Get-SpecApproval $txtS $top3 $idS
+    $fileS = if ($okS -and $okS.path -and -not ($okS.presented -and -not $okS.accepted.Contains($okS.presented))) { Resolve-SpecPath $top3 $okS.path } else { $null }
+    if ($fileS) {
+        $fileS = [IO.Path]::GetFullPath($fileS)
+        $sHit = @($hand | Where-Object { $_ } | Where-Object { [IO.Path]::GetFullPath($(if ([IO.Path]::IsPathRooted("$_")) { "$_" } else { Join-Path $base3 "$_" })) -ieq $fileS }) | Select-Object -First 1
+        if ($sHit) { [Console]::Error.WriteLine("guard: $sHit is the approved spec, and no workflow step changes it. List what needs it changed as a remaining finding."); exit 2 }
+    }
+}
 # The design folder (designCanvas in workflow.json) is changed only by the UX designer: the chat named DESIGNER, in the
 # main checkout. Any other agent sends the designer a design request instead.
 $titleD = $null

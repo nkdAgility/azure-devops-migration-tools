@@ -96,7 +96,7 @@ if ($Resume) {
     }
 }
 # A .ps1 run directly always needs approval, whatever the allow list says, so steps run scripts through pwsh -File (#354).
-$scriptRule = 'Run every .ps1 script as pwsh -NoProfile -File <script> <arguments>, never directly (.specify/...ps1, & ..., .\...). Make that call a command on its own, with nothing else in it: no ;, no if, no pipe.'
+$scriptRule = 'Run every .ps1 script as pwsh -NoProfile -File <script> <arguments>, never directly (.specify/...ps1, & ..., .\...). Make that call a command on its own, with nothing else in it: no ;, no if, no pipe. If the build or tests are refused here, carry on and finish your step. The workflow runs them next and sends any failures back.'
 $env:SPECKIT_INTEGRATION_CLAUDE_EXTRA_ARGS = '--allowedTools ' + (($allowed | ForEach-Object { '"' + $_ + '"' }) -join ' ') + " --append-system-prompt '$scriptRule'"
 # Marks every agent the run starts as a workflow step, so chat-only hooks leave it alone.
 $env:NKDA_STEP = '1'
