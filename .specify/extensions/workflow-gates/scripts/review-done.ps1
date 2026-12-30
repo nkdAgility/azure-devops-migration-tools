@@ -91,6 +91,11 @@ if ($Brief) {
     }
     $parts = @(python3 (Join-Path $PSScriptRoot 'item_parts.py') $Root $id $head)
     if ($LASTEXITCODE -ne 0) { Write-Error 'the parts this item touches could not be listed (item_parts.py)'; exit 1 }
+    # What was built is compared with the approved design and docs, whether or not the item changed them.
+    $wcfg = Get-WorkflowConfig -Root $Root
+    $docDirs = @($(if ($wcfg['designer'] -ne $false) { if ($wcfg['designCanvas']) { $wcfg['designCanvas'] } else { 'docs/design-canvas' } }), $(if ($wcfg['docsRoot']) { $wcfg['docsRoot'] } elseif ($wcfg['specRoot']) { $wcfg['specRoot'] } else { 'docs/specs' }) | Where-Object { $_ -and (Test-Path (Join-Path $Root $_)) })
+    if ($docDirs.Count) { $in['the design and docs'] = @{ line = "- the approved design and docs of the parts it touches, in $($docDirs -join ' and ')" } }
+    $in['the deviations'] = @{ line = "- $(Get-DeviationBrief $Root (Get-WholeWorkId (Get-BoardAdapter $wcfg $Root) $id))" }
     $in['the parts'] = @{ line = "- the parts this item touches, from every pull request of it, merged or not:`n$((@($parts | Where-Object { $_ }) | ForEach-Object { "  $_" }) -join "`n")" }
     if ($base) { $in['the last round'] = @{ line = "- the last round: git diff $($base['head'])..HEAD shows what has changed since`n- the blockers to check:$(if ($toCheck.Count) { "`n" + (@($toCheck | ForEach-Object { "  $_" }) -join "`n") } else { ' none' })" } }
     $lines = @($in.Values | ForEach-Object { $_.line })
@@ -132,6 +137,10 @@ if ($Record) {
         Write-Error "the blind review has no 'Open blockers: N' line, so it is not a review: run the blind review step again."
         exit 1
     }
+    if ($count.problem) { [Console]::Error.WriteLine("the blind review $($count.problem). Have its reviewer correct the report, then record it again. Nothing was recorded."); exit 1 }
+    # A report on an earlier commit is not this commit's review: recorded here, it would take its place.
+    $of = [regex]::Match("$(Get-Content $review -TotalCount 1)", '(?i)^\s*#.*\bcommit\s+`?(?<c>[0-9a-f]{7,40})\b').Groups['c'].Value.ToLowerInvariant()
+    if ($of -and -not $head.StartsWith($of) -and -not (Test-NoCodeChange $Root $of $head (Get-WorkflowConfig -Root $Root))) { [Console]::Error.WriteLine("the blind review is of $($of.Substring(0,7)), not the current commit $($head.Substring(0,7)): have its reviewer cover what changed since and name the commit, then record it. Nothing was recorded."); exit 1 }
     if ($count.unread.Count) { Write-Error "the blind review is not complete: these files were not read. Have them reviewed, then record it again: $($count.unread -join '; ')"; exit 1 }
     # The review ends with a 'Read:' section naming each input it read (#284): the issue, the repo's rules and the diff
     # always, and the spec, plan and contracts where the item has them. A review that misses one is not recorded.
@@ -152,6 +161,12 @@ if ($Record) {
     }
     # One review per head commit (#284): a second, different review of a commit already reviewed is refused. The same
     # file recorded again is the same review.
+    # One recorded before the checks above that cannot be counted is no review either, when it names no blocker: the
+    # corrected report takes its place and its round. The old report stays in the store.
+    if ($kept -and "$($kept['hash'])" -ne $hash) {
+        $was = Get-KeptReport $kept; $old = if ($was) { Get-ReviewCount $was }
+        if ($old -and $old.problem -and -not $old.blockers -and -not $old.marked.Count) { $all = @($all | Where-Object { -not ("$($_['hash'])" -eq "$($kept['hash'])" -and "$($_['head'])" -eq $head) }); $kept = $null }
+    }
     if ($kept -and "$($kept['hash'])" -ne $hash) {
         $put = if (Restore-Review $kept -Force) { ' The recorded review is back in blind-review.md.' } else { '' }
         Write-Error "a blind review of $($head.Substring(0,7)) is already recorded, and there is one review per head commit: fix its blockers together in one commit, then review that commit.$put"; exit 1

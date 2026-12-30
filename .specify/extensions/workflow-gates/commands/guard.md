@@ -1,7 +1,7 @@
 ---
 description: "Blocks pushes to main and hand edits to run state"
 scripts:
-  ps: scripts/guard.ps1
+  py: scripts/hook.py guard.ps1 26
 ---
 
 # Guard

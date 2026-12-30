@@ -24,8 +24,9 @@ if ($unseen.Count) { Write-Error "The operator has not been shown change(s) $($u
 $bad = @($Reject | Where-Object { $_ -notin $numbers })
 if ($bad.Count) { Write-Error "$($bad -join ', ') is not a change waiting for the operator ($($numbers -join ', '))."; exit 1 }
 $w = $Words.Trim()
-# Their own words, typed after they were shown the list.
-$said = Test-OperatorSaid '.' $w -Latest:(Test-IsFixedApprovalPhrase $w) -Since $board['at']
+# Their own words, typed after they were shown the list. A short fixed answer is their first reply to it, or the last thing they said.
+$fixed = Test-IsFixedApprovalPhrase $w
+$said = Test-OperatorSaid '.' $w -Latest:$fixed -First:$fixed -Since $board['at']
 if ($null -eq $said) { Write-Error 'No session transcript of this checkout was found, so the operator''s words cannot be checked; nothing was recorded.'; exit 1 }
 if (-not $said) { Write-Error "'$w' is not in anything the operator typed in this checkout's sessions since they were shown the list; quote their words exactly. Nothing was recorded."; exit 1 }
 Set-SmallSpecChangesDecided '.' $id $w $Reject

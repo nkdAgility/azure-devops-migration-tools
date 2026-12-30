@@ -431,8 +431,12 @@ if ("$($call.tool_name)" -match '^(Bash|PowerShell)$') {
             $scoped = @($adds | Where-Object { $_ -match '(^|\s)(-u|-A|--all|--update)\s+[^-\s]' }).Count -and $named.Count -and $opts -notmatch '(^|\s)(--all\b|-[a-zA-Z]*a[a-zA-Z]*(\s|$))' -and -not @($adds | Where-Object { $_ -match '[$@(*]' }).Count
             $files += @($dirty | Where-Object { $f = $_; ($all -and -not $scoped) -or @($named | Where-Object { $_ -eq '.' -or $f -ieq $_ -or $f.StartsWith("$_/", [StringComparison]::OrdinalIgnoreCase) }).Count })
         }
-        # A merge brings in docs from the other side as they are: only a file that differs from both sides is this chat's.
-        if (git -C $r rev-parse -q --verify MERGE_HEAD 2>$null) { $theirs = @(git -C $r diff --name-only MERGE_HEAD 2>$null); $files = @($files | Where-Object { $_ -in $theirs }) }
+        # A merge brings in docs as the other side has them, or as git itself merges the two: only a file that is neither is this chat's.
+        if (git -C $r rev-parse -q --verify MERGE_HEAD 2>$null) {
+            $theirs = @(git -C $r diff --name-only MERGE_HEAD 2>$null); $files = @($files | Where-Object { $_ -in $theirs })
+            $auto = "$(@(git -C $r merge-tree --write-tree HEAD MERGE_HEAD 2>$null)[0])".Trim()
+            if ($files.Count -and $auto -match '^[0-9a-f]{40,64}$') { $byHand = @(git -C $r diff --name-only $auto 2>$null); $files = @($files | Where-Object { $_ -in $byHand }) }
+        }
         foreach ($f in @($files | Where-Object { $_ } | Select-Object -Unique)) { $docHits.Add(@{ root = $r; rel = $f }) }
     }
 }
@@ -465,6 +469,11 @@ if ($isShell) {
     if (($segs | Where-Object { $_ -match '\bgh\s+pr\s+create\b' }) -or $cmd -match '\bcreatePullRequest\b' -or ($segs | Where-Object { $_ -match '\bgh\s+api\b' -and $_ -match '/pulls\s*(["'']|\s|$)' -and $_ -match '(-X\s*|--method[\s=]+)POST\b' })) {
         [Console]::Error.WriteLine('guard: a pull request is opened only through open-pr.ps1, which opens it as a draft on the item''s own branch and refuses a second one for the item. Approved docs that belong to no single item go up with docs-pr.ps1, which the architect and the designer run.')
         exit 2
+    }
+    # A deviation from the design is answered only by the designer's chat, and one from the docs only by the architect's.
+    foreach ($seg in @($segs | Where-Object { $_ -match '\bdeviation\.ps1\b' -and $_ -match '(?i)\s-(Ap\w*|Rej\w*)\b' })) {
+        $as = [regex]::Match($seg, '(?i)\s-As[\s:]+["'']?(designer|architect)\b').Groups[1].Value
+        if (-not (($as -ieq 'designer' -and $isDesigner) -or ($as -ieq 'architect' -and $isArchitect))) { [Console]::Error.WriteLine('guard: a deviation is approved or rejected only by the designer (from the design) or the architect (from the docs), in their own chat in the main checkout. When all of the work is finished, ask them.'); exit 2 }
     }
     # The approved docs have their own pull request, which only the two chats that commit them open.
     if (-not $isArchitect -and -not $isDesigner -and ($segs | Where-Object { $_ -match '\bdocs-pr\.ps1\b' -and $_ -match '^\s*(&|\.\s|pwsh\b|powershell\b|["'']?[^\s"'']*docs-pr\.ps1)' })) {
