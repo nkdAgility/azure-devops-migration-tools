@@ -331,6 +331,35 @@ function Get-ShellWriteTargets([string]$Command) {
     }
     , $x
 }
+# No worker starts while a finished item's worktree still exists (the operator, 2026-12-30).
+if ("$($call.tool_name)" -match 'start_session$' -and "$($inputs.prompt) $($inputs.title)" -match '(?i)\bwkr\s+#\d') {
+    $topW = "$(git -C $(if ($call.cwd) { "$($call.cwd)" } else { '.' }) rev-parse --show-toplevel 2>$null)".Trim()
+    if ($topW -and (Test-Path (Join-Path $topW '.specify/memory/workflow.json'))) {
+        Import-Module (Join-Path $PSScriptRoot '..\workflow\Workflow.psm1') -Force
+        $cfgW = Get-WorkflowConfig -Root $topW
+        $oldW = @(Get-FinishedWorktrees $cfgW (Get-BoardAdapter $cfgW $topW) $topW)
+        if ($oldW.Count) { [Console]::Error.WriteLine("guard: no worker starts while a finished item's worktree still exists: $(@($oldW | ForEach-Object { "$($_.path) (#$($_.id), $($_.state))" }) -join '; '). Run manager.ps1: it deletes them, or says what holds one."); exit 2 }
+    }
+}
+# A worktree is never used for another item: in one left by a finished item, nothing is edited, committed or pushed. Read once
+# per chat, as it asks the board. The chat that finished the item there is not a new worker.
+if ("$($call.tool_name)" -match '^(Write|Edit|MultiEdit|NotebookEdit)$' -or ("$($call.tool_name)" -match '^(Bash|PowerShell)$' -and "$($inputs.command)" -match '(?i)\bgit(\.exe)?\b[^|;&\r\n]*\s(commit|push)\b')) {
+    $topU = "$(git -C $(if ($call.cwd) { "$($call.cwd)" } else { '.' }) rev-parse --show-toplevel 2>$null)".Trim()
+    $gdU = if ($topU) { "$(git -C $topU rev-parse --absolute-git-dir 2>$null)".Trim() }
+    if ($topU -and $gdU -match '[\\/]worktrees[\\/]' -and (Test-Path (Join-Path $topU '.specify/items/current.json')) -and (Test-Path (Join-Path $topU '.specify/memory/workflow.json'))) {
+        $seenU = Join-Path $gdU 'nkda-own-worktree'; $sidU = "$($call.session_id)"
+        if (-not $sidU -or -not (Test-Path $seenU) -or "$(Get-Content $seenU -Raw)".Trim() -ne $sidU) {
+            Import-Module (Join-Path $PSScriptRoot '..\workflow\Workflow.psm1') -Force
+            $cfgU = Get-WorkflowConfig -Root $topU; $adU = Get-BoardAdapter $cfgU $topU
+            $mineU = "$((Get-Content (Join-Path $topU '.specify/items/current.json') -Raw | ConvertFrom-Json).number)"
+            $itU = if ($mineU) { & $adU.GetItem $mineU } else { $null }
+            $whoU = try { "$((Get-Content (Join-Path $topU '.specify/items/worker.json') -Raw -ErrorAction Stop | ConvertFrom-Json).session)" } catch { '' }
+            $usedU = @(if ($itU -and (Test-IsFinished $cfgU $itU.state) -and $whoU -ne $sidU) { "#$mineU ($($itU.state))" }; if ($itU) { Get-WorktreeLeftovers $topU $mineU $cfgU $adU })
+            if ($usedU.Count) { [Console]::Error.WriteLine("guard: a worktree is never used for another item, and this one was used for $($usedU -join ', '). Do no work here; ask the manager to start you in a fresh worktree."); exit 2 }
+            if ($itU -and $sidU) { Set-Content $seenU $sidU }
+        }
+    }
+}
 # Each item is separate: in a worktree with a work item, no command brings another item's unmerged work into its branch,
 # or pushes it.
 if ("$($call.tool_name)" -match '^(Bash|PowerShell)$' -and "$($inputs.command)" -match '(?i)\bgit(\.exe)?\b.*\b(merge|pull|rebase|cherry-pick|checkout|switch|restore|push)\b|\bgh(\.exe)?\s+pr\s+create\b') {

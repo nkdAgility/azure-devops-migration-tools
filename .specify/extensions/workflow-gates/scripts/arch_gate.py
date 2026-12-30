@@ -27,7 +27,8 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import item_parts  # noqa: E402
 
-ROOT = Path(os.environ.get("NKDA_GATE_ROOT") or Path(__file__).resolve().parents[4])
+HOME = Path(os.environ.get("NKDA_GATE_ROOT") or Path(__file__).resolve().parents[4])
+ROOT = HOME  # the checkout the chat works in, set by main(): the app starts this from the main checkout, for every worktree
 GATE = ".specify/manager/arch-gate"
 PROMPT = "Read {path} and do exactly what it says."
 STEPS = [
@@ -82,6 +83,17 @@ def blocks(row):
     return [b for b in content or [] if isinstance(b, dict)]
 
 
+def checkout_of(call):
+    """The checkout the chat works in, when it is one of this repository's worktrees. Otherwise the one this script is in."""
+    def ask(folder, *what):
+        got = subprocess.run(["git", "-C", str(folder), "rev-parse", "--path-format=absolute", *what], capture_output=True, text=True, encoding="utf-8")
+        return got.stdout.strip().splitlines() if got.returncode == 0 else []
+    cwd = str(call.get("cwd") or "")
+    there = ask(cwd, "--show-toplevel", "--git-common-dir") if cwd and os.path.isdir(cwd) else []
+    here = ask(HOME, "--git-common-dir")
+    return Path(there[0]) if len(there) == 2 and here and os.path.samefile(there[1], here[0]) else HOME
+
+
 def config():
     try:
         return json.loads((ROOT / ".specify/memory/workflow.json").read_text(encoding="utf-8-sig"))
@@ -91,7 +103,7 @@ def config():
 
 def is_architect(call):
     sid = re.sub(r"[^\w-]", "", str(call.get("session_id") or ""))
-    marker = ROOT / GATE / f"{sid}.architect"
+    marker = HOME / GATE / f"{sid}.architect"
     if sid and marker.exists():
         return True
     title = str(call.get("session_title") or "")
@@ -109,15 +121,16 @@ def is_architect(call):
     if not re.match(r"\s*ARCHITECT\b", title):
         return False
     if sid:
-        folder()
+        folder(HOME)
         marker.touch()
     return True
 
 
-def folder():
+def folder(root=None):
     """The gate's own folder, never committed."""
-    (ROOT / GATE).mkdir(parents=True, exist_ok=True)
-    ignore = ROOT / GATE / ".gitignore"
+    root = root or ROOT
+    (root / GATE).mkdir(parents=True, exist_ok=True)
+    ignore = root / GATE / ".gitignore"
     if not ignore.exists():
         ignore.write_text("*\n", encoding="utf-8")
 
@@ -750,6 +763,7 @@ def step_start(call, prompt):
 
 
 def main():
+    global ROOT
     call = parse(sys.stdin.buffer.read().decode("utf-8", "replace"))
     event = call.get("hook_event_name") or (sys.argv[1] if len(sys.argv) > 1 else "")
     given = call.get("tool_input") or {}
@@ -759,6 +773,7 @@ def main():
     # Everything else is conversation or other work, and is never held.
     if event != "PreToolUse" or not (moving or f"{GATE}/" in prompt):
         return 0
+    ROOT = checkout_of(call)
     c = config()
     if c is None or c.get("architect") is False:
         return 0

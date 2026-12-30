@@ -16,7 +16,7 @@ $wkr = & (Get-Module Workflow) { param($r, $i) $script:StoreRoot = $r; Get-Store
 $wt = & (Get-Module Workflow) { param($r, $i) $script:StoreRoot = $r; Get-StoredWorktree $i } $full $Id
 $handedBack = $item.state -eq (Get-EntryState $cfg) -and -not $wkr
 if (-not (Test-IsFinished $cfg $item.state) -and -not $handedBack) { "refused: #$Id is in $($item.state); it is not finished or handed back, so its session is not archived and is not offered for archive"; exit 1 }
-$out = @(Get-ItemOutstandingWork -Root $Root -Id $Id -Worktree $wt)
+$out = @(Get-ItemOutstandingWork -Root $Root -Id $Id -Worktree $wt -Finished:(Test-IsFinished $cfg $item.state))
 if ($out.Count) { "refused: #$Id still holds work that is not on main, so its session is not archived and is not offered for archive:"; $out | ForEach-Object { "  - $_" }; exit 1 }
 $common = git -C $Root rev-parse --git-common-dir 2>$null
 $main = if ($LASTEXITCODE -eq 0 -and $common) { Split-Path ([IO.Path]::GetFullPath($(if ([IO.Path]::IsPathRooted($common)) { $common } else { Join-Path $full $common }))) -Parent } else { $full }

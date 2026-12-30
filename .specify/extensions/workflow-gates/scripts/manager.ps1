@@ -16,7 +16,14 @@ if ($ReadOnly) {
 $docsRoot = if ($cfg.ContainsKey('docsRoot') -and $cfg.docsRoot) { "$($cfg.docsRoot)".TrimEnd('/') } elseif ($cfg.ContainsKey('specRoot') -and $cfg.specRoot) { "$($cfg.specRoot)".TrimEnd('/') } else { 'docs/specs' }
 $missing = @(@('.specify/adopt/docs-plan.md', "$docsRoot/systems.md") | Where-Object { -not (Test-Path (Join-Path $Root $_)) })
 if ($missing) { Write-Error "adoption incomplete: $($missing -join ', ') missing. Start a worker to finish adoption (adopt-docs) before any other item."; exit 1 }
+# A finished item's worktree and local branch are deleted at every pass, before anything is started.
+$adW = Get-BoardAdapter $cfg $Root
+$old = if ($WhatIf) { @{ deleted = @(); held = @(Get-FinishedWorktrees $cfg $adW $Root | ForEach-Object { @{ id = $_.id; path = $_.path; ask = $false; why = 'deleted by a pass' } }) } } else { Remove-FinishedWorktrees $cfg $adW $Root }
 $report = Invoke-WorkflowManager -Config $cfg -Root $Root -WhatIf:$WhatIf
+$report['finishedWorktrees'] = $old
+foreach ($h in @($old.held | Where-Object { $_.ask })) { $report.attention += @{ kind = 'finished-worktree'; id = $h.id; path = $h.path; detail = $h.why } }
+# No worker starts while one still exists: the starts are listed again once it is gone.
+if (@($old.held).Count) { $report.actions = @($report.actions | Where-Object { $_.action -ne 'start-wkr' }) }
 $dir = Join-Path $Root '.specify/manager'; New-ManagerDir $dir
 # Staffing is part of the pass: every item in a WIP slot with no live worker is a start-wkr or resume-wkr action,
 # unless it rightly waits (a recorded wait, a blocked tag, a state that waits on the operator).
@@ -33,7 +40,7 @@ $report['archive'] = @(& (Get-Module Workflow) {
     foreach ($i in @(& $ad.GetItems)) {
         $w = Get-StoredWkr $i.id
         if (-not $w -or -not (Test-IsFinished $cfg $i.state)) { continue }
-        if (-not @(Get-ItemOutstandingWork -Root $Root -Id $i.id -Worktree (Get-StoredWorktree $i.id)).Count) { @{ id = $i.id; wkr = "$w"; state = $i.state } }
+        if (-not @(Get-ItemOutstandingWork -Root $Root -Id $i.id -Worktree (Get-StoredWorktree $i.id) -Finished).Count) { @{ id = $i.id; wkr = "$w"; state = $i.state } }
     }
 } $cfg $ad $Root)
 # workers: the facts a check-in asks for, read from git, GitHub and board state rather than judged each pass (#184):
