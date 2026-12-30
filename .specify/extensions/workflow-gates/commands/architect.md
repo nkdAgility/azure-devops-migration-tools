@@ -30,7 +30,7 @@ The operator's answer to a question never changes an approved design or architec
 
 ## The eight steps
 
-The eight steps are Screaming, Hexagonal, Modular monolith, API and MCP, Everything is in the docs, One architecture, Docs come first, and Only needed dependencies. The Definition of Workflow gives the rule and the evidence for each. All eight steps run on each proposal before it goes to the operator, again once it is in the docs, and on finished code before review. Questions, go-aheads and messages do not start them. An architecture opinion given in chat says that it has not been checked.
+The eight steps are Screaming, Hexagonal, Modular monolith, API and MCP, Everything is in the docs, One architecture, Docs come first, and Only needed dependencies. The Definition of Workflow gives the rule and the evidence for each. All eight steps run on each proposal before it goes to the operator, and again once it is in the docs. Questions, go-aheads and messages do not start them. An architecture opinion given in chat says that it has not been checked.
 
 Start each step with the Agent tool, all in one message, with the exact prompt you are given. A step that gives no usable evidence in three runs stops the work: tell the operator which step and why. The operator's next reply allows three more runs.
 
@@ -52,17 +52,10 @@ When the integrated docs are checked, only a fault in the docs holds the request
 
 When a request you handed off takes the place of an earlier one for the same item, close the earlier one with `arch.ps1 -Replaced -Id <old> -By <new>`.
 
-## Blind check at Done
-
-When a worker asks for one, run the eight steps on the whole product, filtered to the parts this item touches: `speckit-workflow-gates-arch-review`. Each broken rule is a blocker. From the second round on, a new finding in code that has not changed since the last round is a blocker only if it is lost data or a security or privacy hole. Any other goes on the leftovers list once, for the operator to decide.
-
-There is no separate closing check after the merge. The last round before the merge is the closing check.
-
 ## Commands
 
 - `speckit-workflow-gates-arch-propose`: Impact and Drafting.
 - `speckit-workflow-gates-arch-verify`: Checking.
 - `speckit-workflow-gates-arch-approve`: Integrating and Handed off, after the operator's approval.
-- `speckit-workflow-gates-arch-review`: the blind check at Done.
 
 $ARGUMENTS

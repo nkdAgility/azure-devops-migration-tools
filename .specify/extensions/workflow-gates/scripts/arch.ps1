@@ -10,7 +10,7 @@
 #   arch.ps1 -Integrated -Id <a>                                          after the architecture docs are committed
 #   arch.ps1 -HandedOff -Id <a> -Told "WKR-1,WKR-2" -Items "12,13"        -Items none when no code is left behind the docs
 #   arch.ps1 -Replaced -Id <old> -By <new>                                closes a request that a later one, handed off for the same item, takes the place of
-#   arch.ps1 -Reviewed [-Item <id>]                                       in the worker's worktree: records the blind check at Done
+#   arch.ps1 -Reviewed [-Item <id>]                                       run by the worker, in its own worktree: records the eight checks at Done
 #   arch.ps1 [-Item <id>]                                                 lists the requests and their states
 param([switch]$Request, [switch]$Impact, [switch]$Drafted, [switch]$Checked, [switch]$Approved, [switch]$Integrated, [switch]$HandedOff, [switch]$Replaced, [string]$By,
       [switch]$Reviewed, [string]$Id, [string]$Item, [string]$What, [string[]]$Parts, [string[]]$Code, [string]$Artifact,
@@ -30,7 +30,7 @@ $write = { param($s) & (Get-Module Workflow) { param($r, $x) $script:StoreRoot =
 # commit. It is used once. Without it the report is not taken: it is an old one, or one written by hand.
 function Assert-GateWrote([string]$File, [string]$Move, [string]$Commit = '', $Since = $null) {
     $proof = Join-Path $Root ".specify/manager/arch-gate/$([IO.Path]::GetFileNameWithoutExtension($File)).pass"
-    $why = "$File was not written by the architecture gate for this move. In the architect's chat, run arch.ps1 by its full path, as a command of its own, so that the gate sees it"
+    $why = "$File was not written by the architecture gate for this move. Run arch.ps1 by its full path, as a command of its own, so that the gate sees it"
     if (-not (Test-Path $proof)) { Stop-Refused $why }
     $p = Get-Content $proof -Raw | ConvertFrom-Json -AsHashtable
     Remove-Item $proof -Force
@@ -39,7 +39,7 @@ function Assert-GateWrote([string]$File, [string]$Move, [string]$Commit = '', $S
 }
 
 if ($Reviewed) {
-    # The blind check at Done, run by the architect from the worker's worktree: keeps the file's hash and the commit.
+    # The eight checks at Done, run by the worker in its own worktree: keeps the file's hash and the commit.
     if (-not $Item) { $Item = "$((Get-Content (Join-Path $Root '.specify/items/current.json') -Raw | ConvertFrom-Json).number)" }
     $file = Join-Path $Root ".specify/reviews/arch-review-$Item.md"
     if (-not (Test-Path $file)) { Stop-Refused "no architecture review: the reviewer writes $file" }

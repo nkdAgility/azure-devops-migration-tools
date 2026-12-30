@@ -2,7 +2,8 @@
 
 The steps are the operator's architecture rules (STEPS below, and "Architecture steps" in the Definition of Workflow). Each
 is checked on its own, by its own agent. They are asked for in two places: for a proposal (arch.ps1 -Checked and
--Integrated), and for finished code (arch.ps1 -Reviewed). The architect's conversation is never held.
+-Integrated), in the architect's chat, and for finished code (arch.ps1 -Reviewed), in the chat of the worker who built it.
+No conversation is held.
 
 A PreToolUse hook, wired by sync-to-repo.ps1. It reads the hook payload on stdin, and refuses with exit 2.
 
@@ -459,7 +460,10 @@ MOVE = re.compile(r"-(Che\w*|In\w*|Rev\w*)", re.I)  # PowerShell takes a shorten
 
 
 def board():
-    path = ROOT / ".specify/manager/board-state.json"
+    # The workflow's records are in the main checkout, whichever worktree this runs in.
+    got = subprocess.run(["git", "-C", str(ROOT), "rev-parse", "--path-format=absolute", "--git-common-dir"], capture_output=True, text=True, encoding="utf-8")
+    common = Path(got.stdout.strip()) if got.returncode == 0 and got.stdout.strip() else None
+    path = (common.parent if common and common.name == ".git" else ROOT) / ".specify/manager/board-state.json"
     return parse(path.read_text(encoding="utf-8-sig").replace("\n", " ")) if path.exists() else {}
 
 
@@ -490,11 +494,23 @@ def worktree_of(item):
     return None, None
 
 
+def deviations_of(item):
+    """The deviations from the docs recorded with deviation.ps1 for this item's work (on its parent, when it has one)."""
+    kept = [d for r in board().values() if isinstance(r, dict) and isinstance(r.get("deviations"), list) for d in r["deviations"]
+            if str(d.get("item")) == item and d.get("owner") == "architect" and d.get("decided") != "rejected"]
+    if not kept:
+        return ""
+    rows = "\n".join(f"- Approved: {d.get('was')} Built: {d.get('now')} Technical reason: {d.get('reason')}" for d in kept)
+    return (f"\n\nThe recorded deviations from the docs, which the architect answers when all of the work is finished:\n\n{rows}\n\n"
+            "One of these is not a fault, unless its reason is not technical or it is lost data or a security or privacy hole.")
+
+
 def done_body(item, tree, head):
     listed = "\n".join(item_parts.listed(item_parts.parts(tree, item, head))) or "- none found: use the change"
     body = (f"Check the finished code of work item #{item}, at commit {head} in the worktree `{tree.as_posix()}`.\n\n"
             f"The change is `git -C \"{tree.as_posix()}\" diff origin/main...{head}`. Its brief is issue #{item}. Open the files in that worktree.\n\n"
             f"The parts this item touches, from every pull request of it, merged or not:\n\n{listed}")
+    body += deviations_of(item)
     last = last_round(item, tree, head)
     if last:
         body += (f"\n\nThe last round was on commit {last['head']}. From the second round on, a new finding in code that has not changed since the last round is a blocker only if it is lost data or a security or privacy hole. "
@@ -655,6 +671,8 @@ def arch_move(call, command):
         tree, head = worktree_of(item)
         if not tree:
             return f"no worktree here is building #{item}"
+        if not os.path.samefile(tree, ROOT):
+            return f"#{item} is checked by its own worker, in {tree.as_posix()}"
         steps = Steps(transcript, chat, -1, f"done-{item}-{head[:10]}", done_body(item, tree, head), "reviewed")
         if not steps.complete:
             return round_hold(item, tree) or f"#{item} at {head[:7]}: {steps.why()}"
@@ -744,9 +762,12 @@ def main():
     c = config()
     if c is None or c.get("architect") is False:
         return 0
-    if not is_architect(call):
-        # These moves record the eight steps, which only the architect's chat runs.
-        return refuse("arch.ps1 -Checked, -Integrated and -Reviewed are run only in the architect's chat, after its eight steps.") if moving else 0
+    # A proposal's steps are the architect's to run. Finished code's are its own worker's, and never the architect's.
+    of_code = moving.group(1).lower().startswith("rev") if moving else f"{GATE}/done-" in prompt
+    if of_code and is_architect(call):
+        return refuse("a worker runs the eight checks on its own finished code. The architect does not run them.")
+    if not of_code and not is_architect(call):
+        return refuse("arch.ps1 -Checked and -Integrated are run only in the architect's chat, after its eight steps.") if moving else 0
     try:
         why = arch_move(call, command) if moving else step_start(call, prompt)
         return refuse(why) if why else 0

@@ -1,7 +1,7 @@
 ---
 description: "Runs next.ps1 at the start of every worker turn and adds the one next step it prints to the turn"
 scripts:
-  ps: scripts/next-hook.ps1
+  py: scripts/hook.py next-hook.ps1 26
 ---
 
 # Next step

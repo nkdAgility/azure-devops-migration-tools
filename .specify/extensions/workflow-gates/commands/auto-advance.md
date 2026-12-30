@@ -1,7 +1,7 @@
 ---
 description: "Moves an item on as soon as its evidence meets the exit policy for its state"
 scripts:
-  ps: scripts/auto-advance.ps1
+  py: scripts/hook.py auto-advance.ps1 55
 ---
 
 # Auto-advance

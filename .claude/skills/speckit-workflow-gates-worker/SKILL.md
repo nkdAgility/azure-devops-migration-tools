@@ -52,6 +52,8 @@ At the WP gate and the spec gate, when `autoApprove` in `workflow.json` covers y
 
 The operator's approval of a spec cannot be recorded while any step in it fails the slice check: `spec-agreed.ps1` refuses it. The plan has no approval of its own: `review-plan` passes on the recorded spec approval only while the spec and its record are unchanged from the version shown. Fix the step that fails. Split a plan only into work packages that each give a user something usable, never by layer. Never ask him to approve a plan that fails.
 
+Build to the approved design and docs. Deviate only when there is a technical reason, and for no other reason. When all of the work is finished, every work package included, get the deviations approved by the designer or the architect. Record each one with `deviation.ps1 -Add` when you make it, and carry on.
+
 After the operator approves a spec, a small change made for a good reason while building does not stop the work. A change is small when the scope and outcome stay as approved, every acceptance check still stands, and it changes no permanent name, data contract or rule for who can see or do what. Write it into the spec with its reason, have a separate reviewer confirm it is small (`Verdict: small change`), record it (`spec-fix.ps1 -Small -Was "<approved>" -Now "<built>" -Reason "<why>"`) and carry on. Ask at once about any other change. A change that alters nothing people can see or do is confirmed the same way (`Verdict: nothing for people`) and recorded with `spec-fix.ps1 -Reviewed`.
 
 At the end, before the item goes to In review (for a parent, after its last work package), show the operator every change together: what was approved, what was built and why (`spec-changes.ps1` prints the list). Ask once for approval of all of them, and record their words with `spec-changes.ps1 -Words "<their words>"`. Nothing merges until they approve, and any change they reject (`-Reject <number>`) is put back.
@@ -119,7 +121,7 @@ If the work needs a permanent name the agreed spec does not list, do not create 
 
 A worker who finds a design conflict, in a repo with a UX designer (`designer` is not false in workflow.json), sends it to the UX designer as a design request (`design.ps1 -Request -Item <id> -What "<the conflict>"`) and goes on with other work. In a repo without one, it asks the operator.
 
-A worker whose item needs a naming or system change (a system, module, seam, interaction, data contract, storage location, authentication or access rule, port, adapter, API route, MCP tool, or permanent name), in a repo with an architect (`architect` is not false in workflow.json), sends it to the architect as a request (`arch.ps1 -Request -Item <id> -What "<what is needed>"`) and goes on with other work. When no architect chat is running, it starts one named `ARCHITECT - <repo>`. Before moving to In review, it asks the architect for the blind check of its diff.
+A worker whose item needs a naming or system change (a system, module, seam, interaction, data contract, storage location, authentication or access rule, port, adapter, API route, MCP tool, or permanent name), in a repo with an architect (`architect` is not false in workflow.json), sends it to the architect as a request (`arch.ps1 -Request -Item <id> -What "<what is needed>"`) and goes on with other work. When no architect chat is running, it starts one named `ARCHITECT - <repo>`. The worker runs the eight architecture checks on its own finished code. It never asks the architect to do them.
 
 ## Never ask about a required step
 

@@ -1,7 +1,7 @@
 ---
 description: "Asks a worker to rename its chat to [<type>#<id>][<state>] - <system> - <topic> when the title does not match"
 scripts:
-  ps: scripts/chat-name.ps1
+  py: scripts/hook.py chat-name.ps1 26
 ---
 
 # Chat name
