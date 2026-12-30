@@ -50,6 +50,11 @@ if (Test-Path .specify/items/current.json) {
     $pr = gh pr view $topic --json number,headRefName,body 2>$null | ConvertFrom-Json
 }
 if (-not $pr) { $pr = gh pr view --json number,headRefName,body 2>$null | ConvertFrom-Json }
+# Auto-fix is on for every open pull request; the app's own answer in this checkout's chats says so.
+if ($pr) {
+    $afRepo = "$(gh repo view --json nameWithOwner --jq .nameWithOwner 2>$null)".Trim()
+    if ((Test-AutoFixOn '.' $afRepo ([int]$pr.number)) -eq $false) { $fail.Add("Turn Auto-fix on for this pull request first. If the app refuses, tell your manager.") }
+}
 # The pull request names its item, so the board links them: a hand-edited description that lost the line is not ready.
 if ($pr -and $cid -and "$($pr.body)" -notmatch "(?i)\brefs?\s+#$cid\b") { $fail.Add("PR #$($pr.number) does not name its item #$cid in its description as 'Refs #$cid': put the line back") }
 # A closing keyword would close the item at merge, before it reaches Closed (the operator, #133).
@@ -131,10 +136,16 @@ if ((Test-Path .specify/items/current.json) -and -not $isSource) {
     }
 }
 
+# Only the designer and the architect change docs, and theirs reach main in their own pull request.
+$dcfg = if (Test-Path .specify/memory/workflow.json) { Get-Content .specify/memory/workflow.json -Raw | ConvertFrom-Json -AsHashtable } else { $null }
+if ($dcfg) { Import-Module (Join-Path $PSScriptRoot '..\workflow\Workflow.psm1') -Force; $docsBy = @(Get-BranchDocs '.' $dcfg)
+    if ($docsBy.Count) { $fail.Add("the branch changes docs, which only the designer and the architect change: $($docsBy -join ', '). Put them back as they are on origin/main, and send the architect (or, for the design folder, the designer) a request") } }
 # Nothing merges until the operator has approved the small changes made to the spec while building, whatever the item's state.
 if (-not $fail.Count -and (Test-Path .specify/items/current.json)) {
     Import-Module (Join-Path $PSScriptRoot '..\workflow\Workflow.psm1') -Force
-    if ($why = Get-SmallSpecChangeProblem '.' (Get-CurrentItemId '.')) { $fail.Add($why) }
+    # A parent's are approved once, after its last package.
+    $sid = Get-CurrentItemId '.'; $batch = try { Test-InBatch (Get-BoardAdapter (Get-WorkflowConfig -Root '.') '.') $sid } catch { $false }
+    if (-not $batch -and ($why = Get-SmallSpecChangeProblem '.' $sid)) { $fail.Add($why) }
 }
 
 # Ready means the item is in In review, or its move there passes.

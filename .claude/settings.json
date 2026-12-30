@@ -133,7 +133,8 @@
       "PowerShell(pwsh *.specify/extensions/workflow-gates/scripts/wake.ps1*)",
       "PowerShell(pwsh *.specify/extensions/workflow-gates/scripts/merge.ps1*)",
       "PowerShell(pwsh *.specify/extensions/workflow-gates/scripts/wake.ps1*)",
-      "PowerShell(pwsh *.specify/extensions/workflow-gates/scripts/open-pr.ps1*)"
+      "PowerShell(pwsh *.specify/extensions/workflow-gates/scripts/open-pr.ps1*)",
+      "mcp__ccd_pr__set_monitor"
     ],
     "deny": [
       "PowerShell(gh pr merge *)",

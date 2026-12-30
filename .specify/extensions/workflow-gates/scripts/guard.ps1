@@ -71,6 +71,11 @@ function Get-DirectToMainRefusal([string]$dir, [string[]]$pa) {
             if ($fromOrigin.Count -eq $parents.Count - 1) { continue }
         }
         $subject0 = git -C $dir log -1 --format=%s $c
+        # Docs go to main only in the commits of the agent that owns them.
+        Import-Module (Join-Path $PSScriptRoot '..\workflow\Workflow.psm1') -Force
+        $ownCfg = if (Test-Path $cfgPath) { try { Get-Content $cfgPath -Raw | ConvertFrom-Json -AsHashtable } catch { $null } } else { $null }
+        $ownWhy = Get-DocCommitProblem $dir $c $ownCfg
+        if ($ownWhy) { return $ownWhy }
         if ($subject0 -match '^workflow(\([^)]*\))?:') {
             Import-Module (Join-Path $PSScriptRoot '..\workflow\Workflow.psm1') -Force
             $top = "$(git -C $dir rev-parse --show-toplevel 2>$null)".Trim()
@@ -100,7 +105,7 @@ function Get-DirectToMainRefusal([string]$dir, [string[]]$pa) {
             Import-Module (Join-Path $PSScriptRoot '..\workflow\Workflow.psm1') -Force
             $drA = if ($wa -and $wa.PSObject.Properties['docsRoot'] -and "$($wa.docsRoot)".Trim()) { "$($wa.docsRoot)".Trim().Trim('/').Replace('\', '/') } elseif ($wa -and $wa.PSObject.Properties['specRoot'] -and "$($wa.specRoot)".Trim()) { "$($wa.specRoot)".Trim().Trim('/').Replace('\', '/') } else { 'docs/specs' }
             foreach ($f in @(git -C $dir diff-tree --no-commit-id --name-only -r --root $c)) {
-                if (-not ((Test-ArchitectureDoc $f $drA) -or $f -like 'specs/*' -or $f -match '(^|/)README\.md$')) { return "commit $($c.Substring(0,8)) is an architecture change but touches $f, outside the architecture docs, specs and READMEs." }
+                if (-not ((Get-DocOwner $f $ownCfg) -eq 'architect' -or $f -like 'specs/*' -or $f -match '(^|/)README\.md$')) { return "commit $($c.Substring(0,8)) is an architecture change but touches $f, outside the docs, specs and READMEs." }
             }
             $sawWorkflow = $true; continue
         }
@@ -283,6 +288,8 @@ function Get-ShellWriteTargets([string]$Command) {
         if ($p -match '^\$?null$|^&' -or (& $notPath $p)) { continue }
         $t.Add($p)
     }
+    # [IO.File]::WriteAllText(<path>, ...) and the like: the first argument, when it is a string or a variable that can be followed.
+    foreach ($m in [regex]::Matches($plain, '(?i)\bFile\]::(WriteAll|AppendAll)\w+\(\s*(?<p>[^\s,()]+)\s*,')) { $p = & $resolve $m.Groups['p'].Value; if (-not (& $notPath $p)) { $t.Add($p) } }
     foreach ($seg in ($plain -split '[|;&\r\n]+')) {
         $toks = @([regex]::Matches($seg, '[^\s]+') | ForEach-Object { $_.Value })
         for ($i = 0; $i -lt $toks.Count; $i++) {
@@ -359,6 +366,18 @@ if ("$($call.tool_name)" -match '^(Bash|PowerShell)$') {
 # dot folder at the repo root) (#182). A change the operator approved goes to the operator to make, or through the sync.
 $controlFiles = '(^|[\\/])(\.specify[\\/]memory[\\/]workflow\.json|\.specify[\\/]manager[\\/]board-state\.json|\.specify[\\/]manager[\\/]arch-gate[\\/].+|\.[A-Za-z]+[\\/]settings(\.local)?\.json)$'
 $hand = if ($call.tool_name -match '^(Write|Edit|MultiEdit|NotebookEdit)$') { @("$($inputs.file_path)$($inputs.notebook_path)") } elseif ($call.tool_name -match '^(Bash|PowerShell)$') { @(Get-ShellWriteTargets "$($inputs.command)") } else { @() }
+# A script the command runs is read too, for the files it writes. One that git tracks, or that nkda-speckit syncs, is not.
+if ($call.tool_name -match '^(Bash|PowerShell)$') {
+    $baseS = if ($call.cwd) { "$($call.cwd)" } else { (Get-Location).Path }
+    foreach ($m in [regex]::Matches("$($inputs.command)", '(?i)"(?<p>[^"\r\n]+\.(ps1|sh))"|''(?<p>[^''\r\n]+\.(ps1|sh))''|(?<p>[^\s"'';|&()]+\.(ps1|sh))(?=[\s;|&)]|$)')) {
+        $sp = [regex]::Replace($m.Groups['p'].Value, '\$\{?env:(\w+)\}?', { param($v) [Environment]::GetEnvironmentVariable($v.Groups[1].Value) })
+        try { $sp = if ([IO.Path]::IsPathRooted($sp)) { $sp } else { Join-Path $baseS $sp }; if (-not (Test-Path -LiteralPath $sp -PathType Leaf) -or (Get-Item -LiteralPath $sp).Length -gt 1MB) { continue } } catch { continue }
+        if ($sp -match '[\\/]\.specify[\\/]extensions[\\/]') { continue }
+        git -C (Split-Path $sp) ls-files --error-unmatch -- (Split-Path $sp -Leaf) 2>$null | Out-Null
+        if ($LASTEXITCODE -eq 0) { continue }
+        $hand += @(Get-ShellWriteTargets (Get-Content -LiteralPath $sp -Raw))
+    }
+}
 # Route 3: the manager edits its repo's workflow.json in the main checkout (never a worker's worktree); the push checks
 # the text against the operator's recorded approval.
 $base3 = if ($call.cwd) { "$($call.cwd)" } else { (Get-Location).Path }
@@ -382,41 +401,54 @@ if ($env:NKDA_STEP -and $top3 -and $hand.Count -and (Test-Path (Join-Path $top3 
         if ($sHit) { [Console]::Error.WriteLine("guard: $sHit is the approved spec, and no workflow step changes it. List what needs it changed as a remaining finding."); exit 2 }
     }
 }
-# The design folder (designCanvas in workflow.json) is changed only by the UX designer: the chat named DESIGNER, in the
-# main checkout. Any other agent sends the designer a design request instead.
+# Only the UX designer and the architect change docs: the design folder is the designer's, every other doc the architect's
+# (Get-DocOwner). Each is the chat of that name, in the main checkout. Any other agent sends them a request instead. An
+# edit, what a command or script writes, and what a commit holds are all checked.
 $titleD = $null
 if ($call.transcript_path -and (Test-Path "$($call.transcript_path)")) { $tl = Select-String -Path "$($call.transcript_path)" -Pattern '"type":"custom-title"' | Select-Object -Last 1; if ($tl) { $titleD = "$(($tl.Line | ConvertFrom-Json).customTitle)" } }
 $isDesigner = $inMain -and "$titleD" -match '^\s*DESIGNER\b'
-if ($top3 -and $hand.Count -and -not $isDesigner) {
-    $wjD = Join-Path $top3 '.specify/memory/workflow.json'
-    # The UX designer is on unless workflow.json says "designer": false; its folder is designCanvas, docs/design-canvas by default.
-    $canvas = if (Test-Path $wjD) { try { $wd = Get-Content $wjD -Raw | ConvertFrom-Json; if ($wd.PSObject.Properties['designer'] -and $wd.designer -eq $false) { '' } elseif ($wd.PSObject.Properties['designCanvas'] -and "$($wd.designCanvas)".Trim()) { "$($wd.designCanvas)".Trim().Trim('/').Replace('\', '/') } else { 'docs/design-canvas' } } catch { '' } } else { '' }
-    if ($canvas) {
-        $dHit = @($hand | Where-Object { $_ } | Where-Object {
-            $full = if ([IO.Path]::IsPathRooted("$_")) { [IO.Path]::GetFullPath("$_") } else { [IO.Path]::GetFullPath((Join-Path $base3 "$_")) }
-            $full.Replace('\', '/').StartsWith(([IO.Path]::GetFullPath((Join-Path $top3 $canvas))).Replace('\', '/') + '/', [StringComparison]::OrdinalIgnoreCase)
-        }) | Select-Object -First 1
-        if ($dHit) { [Console]::Error.WriteLine("guard: $dHit is in the design folder ($canvas), which only the UX designer changes: the chat named DESIGNER - <repo> in the main checkout (/speckit-workflow-gates-designer names it). Otherwise send it a design request: design.ps1 -Request -Item <id> -What `"<what is needed>`"."); exit 2 }
-    }
-}
-# The architecture docs (under docsRoot) are changed only by the architect: the chat named ARCHITECT, in the main
-# checkout. Any other agent sends the architect a request instead.
 $isArchitect = $inMain -and "$titleD" -match '^\s*ARCHITECT\b'
-if ($top3 -and $hand.Count -and -not $isArchitect) {
-    $wjA = Join-Path $top3 '.specify/memory/workflow.json'
-    $wa = if (Test-Path $wjA) { try { Get-Content $wjA -Raw | ConvertFrom-Json } catch { $null } } else { $null }
-    if ($wa -and -not ($wa.PSObject.Properties['architect'] -and $wa.architect -eq $false)) {
-        Import-Module (Join-Path $PSScriptRoot '..\workflow\Workflow.psm1') -Force
-        $drA = if ($wa.PSObject.Properties['docsRoot'] -and "$($wa.docsRoot)".Trim()) { "$($wa.docsRoot)".Trim().Trim('/').Replace('\', '/') } elseif ($wa.PSObject.Properties['specRoot'] -and "$($wa.specRoot)".Trim()) { "$($wa.specRoot)".Trim().Trim('/').Replace('\', '/') } else { 'docs/specs' }
-        $topFull = [IO.Path]::GetFullPath($top3).Replace('\', '/').TrimEnd('/') + '/'
-        $aHit = @($hand | Where-Object { $_ } | Where-Object {
-            $full = $(if ([IO.Path]::IsPathRooted("$_")) { [IO.Path]::GetFullPath("$_") } else { [IO.Path]::GetFullPath((Join-Path $base3 "$_")) }).Replace('\', '/')
-            $full.StartsWith($topFull, [StringComparison]::OrdinalIgnoreCase) -and (Test-ArchitectureDoc $full.Substring($topFull.Length) $drA)
-        }) | Select-Object -First 1
-        if ($aHit) { [Console]::Error.WriteLine("guard: $aHit is an architecture doc, which only the architect changes: the chat named ARCHITECT - <repo> in the main checkout (/speckit-workflow-gates-architect names it; start one if none is running). Otherwise send it a request: arch.ps1 -Request -Item <id> -What `"<what is needed>`"."); exit 2 }
+$docHits = [Collections.Generic.List[object]]::new()   # what is written: @{ root; rel }
+$rootOf = { param([string]$p) $d = Split-Path $p; while ($d) { if (Test-Path -LiteralPath (Join-Path $d '.git')) { return $d }; $up = Split-Path $d; if ($up -eq $d) { break }; $d = $up }; $null }
+foreach ($h in @($hand | Where-Object { $_ })) {
+    $full = try { [IO.Path]::GetFullPath($(if ([IO.Path]::IsPathRooted("$h")) { "$h" } else { Join-Path $base3 "$h" })) } catch { continue }
+    $r = & $rootOf $full
+    if ($r) { $docHits.Add(@{ root = $r; rel = [IO.Path]::GetRelativePath($r, $full) }) }
+}
+if ("$($call.tool_name)" -match '^(Bash|PowerShell)$') {
+    foreach ($m in [regex]::Matches("$($inputs.command)", '(?im)\bgit(\.exe)?(?<g>(\s+-[cC]\s+("[^"]+"|''[^'']+''|\S+))*)\s+commit\b(?<rest>[^\r\n;|&]*)')) {
+        $gc = [regex]::Match($m.Groups['g'].Value, '-C\s+(?<d>"[^"]+"|''[^'']+''|\S+)')
+        $dirC = if ($gc.Success) { $dc = $gc.Groups['d'].Value.Trim('''"'); if ([IO.Path]::IsPathRooted($dc)) { $dc } else { Join-Path $base3 $dc } } else { $base3 }
+        $r = "$(git -C $dirC rev-parse --show-toplevel 2>$null)".Trim(); if (-not $r) { continue }
+        $files = @(git -C $r diff --cached --name-only 2>$null)
+        # What the same command stages first (git add, git commit -a) is not staged yet: the changed docs it could take in count.
+        $adds = @([regex]::Matches("$($inputs.command)", '(?im)\bgit(\.exe)?(\s+-[cC]\s+("[^"]+"|''[^'']+''|\S+))*\s+add\b(?<a>[^\r\n;|&]*)') | ForEach-Object { $_.Groups['a'].Value })
+        $opts = [regex]::Replace($m.Groups['rest'].Value, '"[^"]*"|''[^'']*''', '')
+        $all = $opts -match '(^|\s)(--all\b|-[a-zA-Z]*a[a-zA-Z]*(\s|$))' -or @($adds | Where-Object { $_ -match '(^|\s)(-A|--all|-u|--update|\.|:/)(\s|$)' -or $_ -match '[$@(*]' }).Count
+        if ($all -or $adds.Count) {
+            $dirty = @(@(git -C $r diff --name-only 2>$null) + @(git -C $r ls-files --others --exclude-standard 2>$null))
+            $named = @($adds | ForEach-Object { [regex]::Matches($_, '"[^"]+"|''[^'']+''|\S+') | ForEach-Object { $_.Value.Trim('''"') } } | Where-Object { $_ -notlike '-*' } | ForEach-Object { try { [IO.Path]::GetRelativePath($r, [IO.Path]::GetFullPath($(if ([IO.Path]::IsPathRooted($_)) { $_ } else { Join-Path $dirC $_ }))).Replace('\', '/').TrimEnd('/') } catch { } })
+            $scoped = @($adds | Where-Object { $_ -match '(^|\s)(-u|-A|--all|--update)\s+[^-\s]' }).Count -and $named.Count -and $opts -notmatch '(^|\s)(--all\b|-[a-zA-Z]*a[a-zA-Z]*(\s|$))' -and -not @($adds | Where-Object { $_ -match '[$@(*]' }).Count
+            $files += @($dirty | Where-Object { $f = $_; ($all -and -not $scoped) -or @($named | Where-Object { $_ -eq '.' -or $f -ieq $_ -or $f.StartsWith("$_/", [StringComparison]::OrdinalIgnoreCase) }).Count })
+        }
+        # A merge brings in docs from the other side as they are: only a file that differs from both sides is this chat's.
+        if (git -C $r rev-parse -q --verify MERGE_HEAD 2>$null) { $theirs = @(git -C $r diff --name-only MERGE_HEAD 2>$null); $files = @($files | Where-Object { $_ -in $theirs }) }
+        foreach ($f in @($files | Where-Object { $_ } | Select-Object -Unique)) { $docHits.Add(@{ root = $r; rel = $f }) }
     }
 }
-
+if ($docHits.Count) {
+    Import-Module (Join-Path $PSScriptRoot '..\workflow\Workflow.psm1') -Force
+    $cfgs = @{}
+    foreach ($h in $docHits) {
+        if (-not $cfgs.ContainsKey($h.root)) { $wjD = Join-Path $h.root '.specify/memory/workflow.json'; $cfgs[$h.root] = if (Test-Path $wjD) { try { Get-Content $wjD -Raw | ConvertFrom-Json -AsHashtable } catch { $null } } else { $null } }
+        $owner = Get-DocOwner $h.rel $cfgs[$h.root]
+        if (-not $owner) { continue }
+        # The two chats change the docs of their own repo only.
+        $home3 = $top3 -and [IO.Path]::GetFullPath($h.root).TrimEnd('\', '/') -ieq [IO.Path]::GetFullPath($top3).TrimEnd('\', '/')
+        if ($owner -eq 'designer' -and -not ($isDesigner -and $home3)) { [Console]::Error.WriteLine("guard: $($h.rel) is in the design folder, which only the UX designer changes: the chat named DESIGNER - <repo> in the main checkout (/speckit-workflow-gates-designer names it). Otherwise send it a design request: design.ps1 -Request -Item <id> -What `"<what is needed>`"."); exit 2 }
+        if ($owner -eq 'architect' -and -not ($isArchitect -and $home3)) { [Console]::Error.WriteLine("guard: $($h.rel) is in the docs, which only the architect changes: the chat named ARCHITECT - <repo> in the main checkout (/speckit-workflow-gates-architect names it; start one if none is running). Otherwise send it a request: arch.ps1 -Request -Item <id> -What `"<what is needed>`"."); exit 2 }
+    }
+}
 # Draft until ready: a pull request is marked ready only through pr-ready.ps1, is always opened as a draft,
 # and is marked draft before any edit on its branch. This runs before the scope check below, so an edit that is
 # then approved outside the paths never lands while the pull request is ready.

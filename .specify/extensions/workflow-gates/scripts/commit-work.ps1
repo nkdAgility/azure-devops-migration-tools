@@ -13,6 +13,9 @@ if ((Get-ItemDocsMode '.') -eq 'artifacts') { $skip += 'specs/' }
 $untracked = @(git ls-files --others --exclude-standard | Where-Object { $_ -notmatch '^\.agents/skills/speckit-' })
 $paths = @(@(git diff --name-only HEAD) + $untracked | Where-Object { $p = $_; $_ -and -not ($skip | Where-Object { $p.StartsWith($_) }) } | Sort-Object -Unique)
 if (-not $paths.Count) { "#${Id}: nothing to commit"; exit 0 }
+$dcfg = if (Test-Path .specify/memory/workflow.json) { Get-Content .specify/memory/workflow.json -Raw | ConvertFrom-Json -AsHashtable } else { $null }
+$docsBy = @($paths | Where-Object { Get-DocOwner $_ $dcfg })
+if ($docsBy.Count) { Write-Error "Only the designer and the architect change docs, so nothing was committed: $($docsBy -join ', '). Put them back as they are, and send the architect (or, for the design folder, the designer) a request."; exit 1 }
 git add -A -- @paths
 if ($LASTEXITCODE -ne 0) { Write-Error "git add failed; nothing was committed."; exit 1 }
 $title = try { (gh issue view $Id --json title | ConvertFrom-Json).title } catch { "item $Id" }

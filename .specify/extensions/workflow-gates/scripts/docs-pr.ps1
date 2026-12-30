@@ -23,6 +23,8 @@ $other = @($commits | Where-Object { (git -C $Root log -1 --format=%s $_) -notma
 if ($other.Count) { Stop-Refused "these commits on the local main are not architecture: or design: commits: $((@($other) | ForEach-Object { git -C $Root log -1 --format='%h %s' $_ }) -join '; ')" }
 $cfgPath = Join-Path $Root '.specify/memory/workflow.json'
 $c = if (Test-Path $cfgPath) { Get-Content $cfgPath -Raw | ConvertFrom-Json -AsHashtable } else { @{} }
+$cross = @($commits | ForEach-Object { Get-DocCommitProblem $Root $_ $c } | Where-Object { $_ })
+if ($cross.Count) { Stop-Refused ($cross -join '; ') }
 $folders = @('docs', $c['docsRoot'], $c['designCanvas'] | Where-Object { "$_".Trim() } | ForEach-Object { "$_".Trim().Replace('\', '/').Trim('/') + '/' })
 # Each commit's own files, and what the merges among them leave changed.
 $files = @(@($commits | ForEach-Object { git -C $Root diff-tree --no-commit-id --name-only -r --root $_ }) + @(git -C $Root diff --name-only origin/main...main) | Select-Object -Unique)

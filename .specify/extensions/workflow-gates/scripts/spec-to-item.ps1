@@ -10,6 +10,10 @@ $own = Get-ItemFolder '.' $id
 $spec = if ($own -and (Test-Path (Join-Path $own 'spec.md'))) { Get-Item (Join-Path $own 'spec.md') } else { Get-ChildItem specs -Recurse -Filter spec.md -ErrorAction SilentlyContinue | Sort-Object LastWriteTime | Select-Object -Last 1 }
 if (-not $spec) { Write-Error 'No spec.md under specs/.'; exit 1 }
 $rel = [IO.Path]::GetRelativePath((Get-Location), $spec.FullName).Replace('\', '/')
+# One spec for a parent and every item under it.
+$ocfg = Get-WorkflowConfig -Root '.'
+$one = Get-OneSpecProblem $ocfg (Get-BoardAdapter $ocfg '.') $id (Get-Content $spec.FullName -Raw)
+if ($one) { Write-Error "$one."; exit 1 }
 & $rec -Section 'Spec' -Body "Working spec: ``$rel`` (deleted once reconciled into $root/)."
 # The version the operator is shown at the review gate; spec-agreed.ps1 binds his approval to exactly this.
 # A spec already presented and unchanged is not presented again, so an approval the operator has given still stands.

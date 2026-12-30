@@ -32,6 +32,8 @@ Put every approval or decision to the operator as buttons, never only as text. F
 
 What the operator has approved in one session is approved in all of them. Before asking, check the approved designs, the architecture docs, the spec and the recorded approvals. If the answer is there, use it and say where it is. Never ask them to approve again a design, name or wording that has not changed since they approved it.
 
+The operator's answer to a question never changes an approved design or architecture rule by itself. If it seems to contradict one, show them the approved rule beside the change and ask which is right.
+
 ## The eight steps
 
 The eight steps are Screaming, Hexagonal, Modular monolith, API and MCP, Everything is in the docs, One architecture, Docs come first, and Only needed dependencies. The Definition of Workflow gives the rule and the evidence for each. All eight steps run on each proposal before it goes to the operator, again once it is in the docs, and on finished code before review. Questions, go-aheads and messages do not start them. An architecture opinion given in chat says that it has not been checked.
