@@ -708,7 +708,8 @@ function Get-DuplicateCandidates([object[]]$Items, [string]$Title, [double]$Thre
 # a pushed topic/<id> branch with commits not on origin/main, an open pull request for the item, and in its worktree
 # uncommitted changes or commits not pushed. Returns one line per thing found; none means nothing is outstanding.
 # An archive or a hand-back is refused while anything is outstanding (the operator, 2026-12-07, nkda-speckit #178).
-function Get-ItemOutstandingWork([string]$Root = '.', $Id, [object[]]$Pulls, [string]$Worktree) {
+# -Finished: the item is Closed or Removed, and the workflow's own files left in its worktree do not hold it.
+function Get-ItemOutstandingWork([string]$Root = '.', $Id, [object[]]$Pulls, [string]$Worktree, [switch]$Finished) {
     $found = [Collections.Generic.List[string]]::new()
     git -C $Root fetch -q origin main 2>$null
     if ($LASTEXITCODE -ne 0) { $found.Add('could not fetch origin/main to compare against'); return @($found) }
@@ -727,7 +728,8 @@ function Get-ItemOutstandingWork([string]$Root = '.', $Id, [object[]]$Pulls, [st
     foreach ($p in @($Pulls | Where-Object { $_ -and ("$($_.head.ref)" -match "^topic/$Id(-|$)" -or "$($_.body)" -match "(?i)\b(close[sd]?|fix(e[sd])?|resolve[sd]?|refs?)\s*:?\s+#$Id\b") })) {
         $found.Add("pull request #$($p.number) ($($p.head.ref)) is open")
     }
-    if ($Worktree -and (Test-Path $Worktree)) {
+    if ($Worktree -and (Test-Path $Worktree) -and $Finished) { foreach ($c in @(Get-WorktreeCode $Worktree)) { $found.Add("worktree $Worktree $c") } }
+    elseif ($Worktree -and (Test-Path $Worktree)) {
         # The skills the sync generates (untracked .<agent>/skills/speckit-*) and the session's own .specify/items/worker.json,
         # which a hook writes on every turn, are not the item's work.
         if (@(git -C $Worktree status --porcelain --untracked-files=all 2>$null | Where-Object { $_ -notmatch '^\?\? "?(\.[^/]+/skills/speckit-|\.specify/items/worker\.json)' })) { $found.Add("worktree $Worktree has uncommitted changes") }
@@ -1799,6 +1801,67 @@ function Get-NextStep($Config, $Item, $Adapter, [string]$Root = '.') {
     }
 }
 
+# ---------------------------------------------------------------- finished items' worktrees
+# When an item is Closed or Removed, its worktree and local branch are deleted. A worktree is never used for another item, and
+# no worker starts while a finished item's worktree still exists (the operator, 2026-12-30).
+# What a worktree holds that is not on main, one line each; none when it may go. The workflow's own files (the item's
+# records, reviews and runs, the generated skills) are not code.
+$script:RecordPath = '^"?(\.[^/]+/skills/|\.specify/|specs/)'
+function Get-WorktreeCode([string]$Path) {
+    $changed = @(git -C $Path status --porcelain --untracked-files=all 2>$null); if ($LASTEXITCODE -ne 0) { return @('could not be read') }
+    $changed = @($changed | Where-Object { $_.Length -gt 3 -and $_.Substring(3) -notmatch $script:RecordPath })
+    if ($changed.Count) { "has uncommitted changes: $(@($changed | Select-Object -First 3 | ForEach-Object { $_.Substring(3) }) -join ', ')$(if ($changed.Count -gt 3) { " and $($changed.Count - 3) more" })" }
+    $n = git -C $Path rev-list --count origin/main..HEAD 2>$null; if ($LASTEXITCODE -ne 0) { return 'could not be compared with main' }
+    if ([int]$n -eq 0 -or (Test-AllMerged $Path @())) { return }
+    # Squash-merged, and main has changed the same files since: the pull request that holds its last commit has merged.
+    Push-Location $Path
+    try { $head = git rev-parse HEAD; $prs = @(gh api "repos/{owner}/{repo}/commits/$head/pulls" 2>$null | ConvertFrom-Json); $ok = $LASTEXITCODE -eq 0 } catch { $ok = $false } finally { Pop-Location }
+    if (-not $ok -or -not @($prs | Where-Object { $_.merged_at }).Count) { "has $n commit(s) not on main" }
+}
+# The worktrees whose item is finished: path, branch, id, state. One that board state gives to an open item too is that
+# item's. The main checkout is never one.
+function Get-FinishedWorktrees($Config, $Adapter, [string]$Root = '.') {
+    $full = (Resolve-Path $Root).Path; $lines = @(git -C $full worktree list --porcelain 2>$null)
+    $main = [IO.Path]::GetFullPath("$(@($lines | Where-Object { $_ -match '^worktree ' })[0])".Substring(9))
+    $script:StoreRoot = $full; $bs = Read-BoardState
+    $state = @{}; $get = { param($n) if (-not $state.ContainsKey("$n")) { $state["$n"] = "$((& $Adapter.GetItem "$n").state)" }; $state["$n"] }
+    $trees = Get-ItemWorktrees $full
+    foreach ($id in $trees.Keys) {
+        if (-not (Test-IsFinished $Config (& $get $id))) { continue }
+        foreach ($p in $trees[$id]) {
+            if ($p -eq $main) { continue }
+            $also = @($bs.Keys | Where-Object { $_ -match '^\d+$' -and $_ -ne $id -and $bs[$_] -is [System.Collections.IDictionary] -and $bs[$_]['worktree'] -and [IO.Path]::GetFullPath($bs[$_]['worktree']).TrimEnd('\', '/') -eq $p } | Where-Object { $s = & $get $_; $s -and -not (Test-IsFinished $Config $s) })
+            if ($also.Count) { continue }
+            @{ id = $id; state = $state["$id"]; path = $p; branch = "$(git -C $p branch --show-current 2>$null)".Trim() }
+        }
+    }
+}
+# Deletes each finished item's worktree and local branch, and returns the ones still there with why. The workflow's own files in
+# it are kept in the main checkout's .specify/manager/finished/<item>. One still open in a chat is left whole.
+function Remove-FinishedWorktrees($Config, $Adapter, [string]$Root = '.') {
+    $done = @(); $held = @(); $full = (Resolve-Path $Root).Path
+    git -C $full fetch -q origin main 2>$null
+    foreach ($t in @(Get-FinishedWorktrees $Config $Adapter $full)) {
+        $code = @(Get-WorktreeCode $t.path)
+        if ($code.Count) { $held += @{ id = $t.id; path = $t.path; ask = $true; why = $code -join '; ' }; continue }
+        # Renamed first: Windows refuses that whole while anything runs in the folder, where a delete would stop half way.
+        $away = "$($t.path)-finished"; git -C $full worktree unlock $t.path 2>$null
+        $e = "$(git -C $full worktree move $t.path $away 2>&1)"
+        if ($LASTEXITCODE -ne 0) { $held += @{ id = $t.id; path = $t.path; ask = $false; why = "it is still in use (archive its chat): $e" }; continue }
+        $keep = Join-Path (Split-Path (Get-BoardStatePath)) "finished/$($t.id)"; New-ManagerDir (Split-Path (Get-BoardStatePath))
+        $bad = $null
+        foreach ($f in @(git -C $away -c core.quotepath=off ls-files --others -- specs .specify 2>$null)) {
+            try { $to = Join-Path $keep $f; New-Item -ItemType Directory -Force (Split-Path $to) | Out-Null; Copy-Item -LiteralPath (Join-Path $away $f) $to -Force -ErrorAction Stop } catch { $bad = "$_" }
+        }
+        if ($bad) { git -C $full worktree move $away $t.path 2>$null; $held += @{ id = $t.id; path = $t.path; ask = $false; why = "its records could not be copied: $bad" }; continue }
+        $e = "$(git -C $full -c core.longpaths=true worktree remove --force $away 2>&1)"
+        if (Test-Path $away) { $held += @{ id = $t.id; path = $away; ask = $false; why = "it could not be deleted: $e" }; continue }
+        if ($t.branch -and $t.branch -notin 'main', 'master') { git -C $full branch -D $t.branch 2>$null | Out-Null }
+        $done += @{ id = $t.id; path = $t.path; branch = $t.branch }
+    }
+    @{ deleted = $done; held = $held }
+}
+
 # ---------------------------------------------------------------- staffing
 # The worktrees on this machine whose .specify/items/current.json names each item, from git's own list (#188: a
 # restarted worker works in a new worktree while board state still names the old one).
@@ -1853,6 +1916,7 @@ function Get-StaffingRows($Config, [string]$Root = '.', $Items, [int]$IdleMinute
 function Get-StaffingActions($Config, [string]$Root = '.', $Adapter, $Items, [int]$IdleMinutes = 30) {
     if (-not $Items) { $Items = @(& $Adapter.GetItems) }
     $blocked = if ($Config.tags) { $Config.tags.blocked } else { $null }
+    $old = $null
     foreach ($r in @(Get-StaffingRows $Config $Root $Items $IdleMinutes | Where-Object { $_.action -ne 'ok' })) {
         $it = @($Items | Where-Object { "$($_.id)" -eq "$($r.id)" }) | Select-Object -First 1
         if (-not $it) { continue }
@@ -1860,6 +1924,8 @@ function Get-StaffingActions($Config, [string]$Root = '.', $Adapter, $Items, [in
         # A state that waits on the operator is left alone until he has acted (an approval recorded since it entered).
         if ((Get-StateDef $Config $it.state).kind -eq 'wait-martin') { continue }
         if (Get-ItemWait $Config $it $Adapter $Root -NoWrite) { continue }
+        # No worker starts while a finished item's worktree still exists.
+        if ($r.action -eq 'start') { if ($null -eq $old) { $old = @(Get-FinishedWorktrees $Config $Adapter $Root).Count }; if ($old) { continue } }
         @{ action = $(if ($r.action -eq 'start') { 'start-wkr' } else { 'resume-wkr' }); id = $r.id; wkr = $r.wkr; state = $r.state; worktree = $r.worktree; why = $r.why; staffing = $true }
     }
 }
@@ -2122,7 +2188,7 @@ function Get-WorktreeLeftovers([string]$Root = '.', $Id, $Config, $Adapter) {
     $nums = [Collections.Generic.List[string]]::new()
     $cur = Join-Path $Root '.specify/items/current.json'
     if (Test-Path $cur) { try { $n = "$((Get-Content $cur -Raw | ConvertFrom-Json).number)"; if ($n) { $nums.Add($n) } } catch { } }
-    foreach ($d in @(git -C $Root ls-files --others --directory -- specs 2>$null)) { $m = [regex]::Match("$d", '^specs/(\d+)-'); if ($m.Success) { $nums.Add($m.Groups[1].Value) } }
+    foreach ($d in @(git -C $Root ls-files --others -- specs 2>$null)) { $m = [regex]::Match("$d", '^specs/(\d+)-'); if ($m.Success -and -not $nums.Contains($m.Groups[1].Value)) { $nums.Add($m.Groups[1].Value) } }
     $ends = @((Get-CategoryState $Config 'Completed'), (Get-CategoryState $Config 'Removed'))
     # The same family is not a leftover: a parent's own items share its worktree.
     $parentOf = { param($x) if ($x -is [System.Collections.IDictionary] -and $x.Contains('parent') -and $x['parent']) { "$($x['parent'])" } else { $null } }
@@ -2228,8 +2294,8 @@ function Get-ReviewCount([string]$File) {
     if (-not $r.problem -and $after) { $r.problem = "lists a finding after its count; the count must come after every finding" }
     $r
 }
-# The item's escrow (escrow.ps1), or $null. It covers only the work package it was given for, and ends when a pull request
-# of the item merges, whatever state the item is in: work may go on in Validating, where no shift is recorded.
+# The item's escrow (escrow.ps1), or $null. It covers only the work package it was given for, and ends when that has merged
+# and the item has moved to In review. After the merge it covers only that move: code that is not on main ends it.
 function Get-ItemEscrow([string]$Root = '.', $Id) {
     $e = (Get-StoredItem $Root $Id)['escrow']
     if ($e -and [int]$e['wp'] -eq (Get-BuildPackage $Root $Id) -and -not (Get-EscrowEnd $Root $Id)) { $e } else { $null }
@@ -2242,12 +2308,24 @@ function Get-EscrowEnd([string]$Root = '.', $Id) {
     $at = $(if ($e['at'] -is [datetime]) { $e['at'] } else { [datetime]::Parse("$($e['at'])", [Globalization.CultureInfo]::InvariantCulture) }).ToUniversalTime()
     $here = "$(git -C $Root branch --show-current 2>$null)".Trim(); $max = 200
     Push-Location $Root
-    try { $raw = gh pr list --state merged --search "merged:>=$($at.ToString('yyyy-MM-ddTHH:mm:ssZ'))" --json number,headRefName --limit $max 2>$null; $code = $LASTEXITCODE } catch { $code = 1 } finally { Pop-Location }
+    try { $raw = gh pr list --state merged --search "merged:>=$($at.ToString('yyyy-MM-ddTHH:mm:ssZ'))" --json number,headRefName,headRefOid --limit $max 2>$null; $code = $LASTEXITCODE } catch { $code = 1 } finally { Pop-Location }
     $prs = @(if ($code -eq 0) { $raw | ConvertFrom-Json })
     if ($code -ne 0 -or $prs.Count -ge $max) { return 'GitHub could not be read to check that no pull request has merged since' }
     # Its own branches only: a docs or sync pull request that names the item is not its work package.
     $pr = @($prs | Where-Object { "$($_.headRefName)" -match "^topic/$Id(-|$)" -or ($here -notin '', 'main', 'master' -and $_.headRefName -eq $here) })
-    if ($pr.Count) { "pull request #$($pr[-1].number) has merged since" } else { $null }
+    if (-not $pr.Count) { return $null }
+    $moved = @((Get-StoredItem $Root $Id)['moves'] | Where-Object { $_ -and $_['shift'] -eq 'OutputDone' }).Count
+    if (-not $moved -and (Test-AllMerged $Root @($pr | Select-Object -ExpandProperty headRefOid -ErrorAction Ignore))) { return $null }
+    "pull request #$($pr[-1].number) has merged since"
+}
+# Whether a checkout holds nothing that is not on main: HEAD is in a merged pull request ($Heads: their last commits), or
+# every file its commits change is as main has it.
+function Test-AllMerged([string]$Root, [string[]]$Heads) {
+    foreach ($h in @($Heads | Where-Object { $_ })) { git -C $Root merge-base --is-ancestor HEAD $h 2>$null; if ($LASTEXITCODE -eq 0) { return $true } }
+    git -C $Root fetch -q origin main 2>$null; if ($LASTEXITCODE -ne 0) { return $false }
+    $mb = git -C $Root merge-base origin/main HEAD 2>$null; if (-not $mb) { return $false }
+    $files = @(git -C $Root diff --name-only $mb HEAD 2>$null | Where-Object { $_ }); if ($LASTEXITCODE -ne 0) { return $false }
+    -not $files.Count -or -not (git -C $Root diff --name-only HEAD origin/main -- $files 2>$null)
 }
 # Why this review of the diff holds the item, or $null. A blocker the operator has accepted (escrow.ps1 -Accept) does not.
 # In escrow only an open one for lost data, security or privacy does, and one whose kind cannot be told as it has no mark.
@@ -3027,6 +3105,7 @@ function Format-AttentionList($Report) {
             'expedite-unapproved' { "- #$($a.id) is tagged Expedite without the operator's recorded approval; it is pulled in the usual order." }
             'not-ready'    { "- #$($a.id) waits in $($a.state) and is not pulled until: $($a.detail)." }
             'pull-refused' { "- #$($a.id) could not be pulled from $($a.state): $($a.detail)." }
+            'finished-worktree' { "- #$($a.id) is finished and its worktree holds code that is not on main: $($a.path) $($a.detail). Delete it?" }
             default        { "- #$($a.id): $($a.kind)" }
         }
     }
@@ -3155,6 +3234,6 @@ function Test-IsFixedApprovalPhrase([string]$Words) {
     $w -match '^(?:(?:yes|ok|okay|sure)\s)?(?:yes|y|ok|okay|sure|lgtm|go|go ahead|proceed|continue|confirm(?:ed)?|approve[ds]?|accept(?:ed)?|agree[ds]?)(?:\s(?:it|this|that|all|now|the\s)?\s?(?:revised\s)?(?:spec|plan|package|work package|wp|changes?)?(?:\s?as written|\sas is|\sand build)?)?$'
 }
 
-Export-ModuleMember -Function Get-WholeWorkId, Get-Deviations, Get-DeviationProblem, Get-UnfinishedWork, Get-DeviationBrief, Get-DocCommitProblem, Get-DocOwner, Get-BranchDocs, Get-OneSpecProblem, Test-InBatch, Test-AutoFixOn, Get-OtherItemWait, Get-OtherItemCommits, Get-OtherItemWork, Test-LaterPackage, Test-OperatorAsked, Get-FalseWait, Get-BackgroundRuns, Get-SpecChangeProblem, Get-SmallSpecChanges, Get-SmallSpecChangeProblem, Set-SmallSpecChangesShown, Set-SmallSpecChangesDecided, Set-SmallSpecChangePutBack, Test-PathHeld, Get-OperatorWaits, Get-ReviewCount, Test-IsParent, Get-ReviewProblem, Get-ItemEscrow, Get-EscrowEnd, Get-FullTestsHold, Get-RoundHold, Get-BuildPackage, Get-CurrentPackage, Get-StoredItem, Set-StoredItemValue, Get-Leftovers, Get-LeftoversProblem, Set-StoredLeftovers, Get-UnansweredLeftovers, Get-PersonalDataProblems, Test-InReviewOrPast, Test-ReadyByItems, Get-ParentPackageProblems, Set-StoredItemConfig, Get-StoredItemConfigHash, Get-ItemConfig, Get-RunGate, Test-GateApproved, Test-AtGate, Get-WorktreeLeftovers, Get-ItemPackages, Update-RunOldPaths, Get-GateTextProblem, Get-ApprovalWordingProblems, Get-WipCount,Get-E2EProofProblem, Test-ArchitectureDoc, Test-RepoRuleFile, Add-StoredChange, Get-StoredChange, Test-ApprovedChangeBlob, Add-StoredTargetedRun, Test-NoCodeChange, Test-CodeFile, Get-CodeOnly, Get-StoredCodeVerdict, Set-StoredCodeVerdict, Get-StoredProof, Set-StoredRepro, Get-StoredRepro, Set-StoredProof, Get-RecordTermsHash, Test-GateVerdict, Get-StoredGate, Set-StoredGate, Test-OperatorActed, Get-OperatorQuestions, Test-QuestionsNeedReview, Set-StoredWait, Clear-StoredWait, Get-StoredWait, Get-WaitGone, Get-ItemWait, Format-Wait, Get-NextStep, Get-ItemWorktrees, Get-StaffingRows, Get-StaffingActions, Test-OperatorSaid, Get-ItemOutstandingWork, Get-BuildState, Test-BeforeBuilding, Test-IsFixedApprovalPhrase, Get-WorkerPrefix, Get-RouteMismatch, Get-OtherItemPrs, Get-TitleWords, Get-DuplicateCandidates, Test-IsSyncedPath, Get-SyncedChangeRefusal, New-ManagerDir, Set-StoredApproval, Get-StoredConfidence, Set-StoredConfidence, Get-BuildCommands, Get-EvidenceItem, Get-TopicBranch, Get-SupportedState, Get-AdoptionPlan, Format-AdoptionPlan, Invoke-AdoptionApply, Test-IsParent, Get-ItemOrder, Get-WorkflowConfig, Get-WorkflowConfigProblem, Get-OperatorOnlyMatch, Get-StateIndex, Get-PullOrder, Test-IsExpedited, Get-AssumptionProblem, Get-SharedDriftAt, Get-SliceLayers, Get-SliceProblem, Get-CategoryState, Get-EntryState, Test-StateFlag, Test-IsFinished, Get-StateDef, New-FileBoardAdapter, New-GitHubBoardAdapter, Get-BoardAdapter,
+Export-ModuleMember -Function Get-FinishedWorktrees, Remove-FinishedWorktrees, Get-WholeWorkId, Get-Deviations, Get-DeviationProblem, Get-UnfinishedWork, Get-DeviationBrief, Get-DocCommitProblem, Get-DocOwner, Get-BranchDocs, Get-OneSpecProblem, Test-InBatch, Test-AutoFixOn, Get-OtherItemWait, Get-OtherItemCommits, Get-OtherItemWork, Test-LaterPackage, Test-OperatorAsked, Get-FalseWait, Get-BackgroundRuns, Get-SpecChangeProblem, Get-SmallSpecChanges, Get-SmallSpecChangeProblem, Set-SmallSpecChangesShown, Set-SmallSpecChangesDecided, Set-SmallSpecChangePutBack, Test-PathHeld, Get-OperatorWaits, Get-ReviewCount, Test-IsParent, Get-ReviewProblem, Get-ItemEscrow, Get-EscrowEnd, Get-FullTestsHold, Get-RoundHold, Get-BuildPackage, Get-CurrentPackage, Get-StoredItem, Set-StoredItemValue, Get-Leftovers, Get-LeftoversProblem, Set-StoredLeftovers, Get-UnansweredLeftovers, Get-PersonalDataProblems, Test-InReviewOrPast, Test-ReadyByItems, Get-ParentPackageProblems, Set-StoredItemConfig, Get-StoredItemConfigHash, Get-ItemConfig, Get-RunGate, Test-GateApproved, Test-AtGate, Get-WorktreeLeftovers, Get-ItemPackages, Update-RunOldPaths, Get-GateTextProblem, Get-ApprovalWordingProblems, Get-WipCount,Get-E2EProofProblem, Test-ArchitectureDoc, Test-RepoRuleFile, Add-StoredChange, Get-StoredChange, Test-ApprovedChangeBlob, Add-StoredTargetedRun, Test-NoCodeChange, Test-CodeFile, Get-CodeOnly, Get-StoredCodeVerdict, Set-StoredCodeVerdict, Get-StoredProof, Set-StoredRepro, Get-StoredRepro, Set-StoredProof, Get-RecordTermsHash, Test-GateVerdict, Get-StoredGate, Set-StoredGate, Test-OperatorActed, Get-OperatorQuestions, Test-QuestionsNeedReview, Set-StoredWait, Clear-StoredWait, Get-StoredWait, Get-WaitGone, Get-ItemWait, Format-Wait, Get-NextStep, Get-ItemWorktrees, Get-StaffingRows, Get-StaffingActions, Test-OperatorSaid, Get-ItemOutstandingWork, Get-BuildState, Test-BeforeBuilding, Test-IsFixedApprovalPhrase, Get-WorkerPrefix, Get-RouteMismatch, Get-OtherItemPrs, Get-TitleWords, Get-DuplicateCandidates, Test-IsSyncedPath, Get-SyncedChangeRefusal, New-ManagerDir, Set-StoredApproval, Get-StoredConfidence, Set-StoredConfidence, Get-BuildCommands, Get-EvidenceItem, Get-TopicBranch, Get-SupportedState, Get-AdoptionPlan, Format-AdoptionPlan, Invoke-AdoptionApply, Test-IsParent, Get-ItemOrder, Get-WorkflowConfig, Get-WorkflowConfigProblem, Get-OperatorOnlyMatch, Get-StateIndex, Get-PullOrder, Test-IsExpedited, Get-AssumptionProblem, Get-SharedDriftAt, Get-SliceLayers, Get-SliceProblem, Get-CategoryState, Get-EntryState, Test-StateFlag, Test-IsFinished, Get-StateDef, New-FileBoardAdapter, New-GitHubBoardAdapter, Get-BoardAdapter,
     Get-ItemEvidence, Get-Section, Get-ItemMoves, Get-StateSince, Test-Check, Test-Move, Move-WorkItem, Invoke-WorkflowManager, Format-AttentionList, Get-OpenQuestions, Sync-ItemWatch,
     Get-SpecAgreed, Get-SpecApprovalProblem, Get-SpecApproval, Get-StoredSpec, Set-StoredSpecPresented, Set-StoredSpecApproval, Add-StoredSpecFix, Get-CurrentItemId, Get-StoredApproval,Resolve-SpecPath, Get-SharedSource, Get-RetroNote, Get-TextHash, Test-TextHash, Get-ItemFolder, Get-ItemRecordPath, New-ItemFolder, Get-ItemDocsMode, Get-ArtifactName, Get-ItemArtifacts, Get-ItemArtifactText, Get-ItemArtifactVersions, Get-ItemDocFiles, Publish-ItemDocs, Get-ItemDocsDrift, Restore-ItemDocs, Get-ItemDocsRepoArgs, Get-LastActivity, Get-StoredWkr, Get-ItemRoot, Get-StoredWorktree, Set-StoredWorktree, Get-FrontMatter, Get-SkillText, Get-SkillCopies, Resolve-SkillsFolder, Get-SharedDrift

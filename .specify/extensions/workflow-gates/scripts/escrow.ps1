@@ -1,7 +1,8 @@
 # Escrow: the operator tells a worker to get its work package merged with findings still open. Only the operator gives it,
 # by typing 'escrow #<id>' in the worker's session. pr-ready.ps1 and merge.ps1 then pass with open findings, an unfinished
 # hand check and part of the spec not built, listed under '## Leftovers' in the completion report. The build, the tests, CI,
-# the end-to-end proof, and a blocker for lost data, security or privacy still hold it. It ends when the package merges.
+# the end-to-end proof, and a blocker for lost data, security or privacy still hold it. It ends when the
+# package has merged and the item has moved to In review.
 #   escrow.ps1 -Id <n> -Words "<his words>"                                   puts the item in escrow; the words are the whole
 #                                                                             of his latest turn and start 'escrow #<n>'
 #   escrow.ps1 -Id <n> -Accept "<part of the blocker's line>" -Words "<his words>"   records that he accepts that one blocker,

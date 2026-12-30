@@ -143,7 +143,7 @@ Only the operator puts an item in escrow, by typing `escrow #<id>` in your sessi
 - Stop all other work. Change only what a failing build, test, CI check or end-to-end proof needs.
 - `pr-ready.ps1` and `merge.ps1` then pass with open findings, an unfinished hand check and part of the spec not built. Those are listed under `## Leftovers`.
 - Escrow never passes a failing build, test, CI check or end-to-end proof, or personal data in the change. An open blocker for lost data or a security or privacy hole is shown to the operator by name, and holds the merge until it is fixed or he accepts it.
-- Escrow ends when the work package merges. The operator then says where each leftover goes: a second work package, the backlog or drop.
+- Escrow ends when the work package has merged and its item has moved to In review. After the merge it covers only that move. The operator then says where each leftover goes: a second work package, the backlog or drop.
 
 ## An item's work packages
 
