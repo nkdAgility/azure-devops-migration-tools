@@ -24,7 +24,6 @@ namespace MigrationTools.Host.Commands
     {
         private readonly IServiceProvider _services;
         private readonly Microsoft.Extensions.Logging.ILogger _logger;
-        private readonly IHostApplicationLifetime _appLifetime;
 
 
         private readonly ITelemetryLogger Telemetery;
@@ -43,7 +42,6 @@ namespace MigrationTools.Host.Commands
             Telemetery = telemetryLogger;
             _services = services;
             _logger = logger;
-            _appLifetime = appLifetime;
         }
 
         internal override Task<int> ExecuteInternalAsync(CommandContext context, ExecuteMigrationCommandSettings settings)
@@ -86,11 +84,6 @@ namespace MigrationTools.Host.Commands
                 _logger.LogCommandFailure(context.Name, ex);
 
                 _exitCode = 1;
-            }
-            finally
-            {
-                // Stop the application once the work is done
-                _appLifetime.StopApplication();
             }
             return Task.FromResult(_exitCode);
         }

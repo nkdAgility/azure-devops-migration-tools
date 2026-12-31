@@ -76,11 +76,6 @@ namespace MigrationTools.Host.Commands
                 _logger.LogCommandFailure(context.Name, ex);
                 _exitCode = 1;
             }
-            finally
-            {
-                // Stop the application once the work is done
-                Lifetime.StopApplication();
-            }
             return Task.FromResult(_exitCode);
         }
     }
