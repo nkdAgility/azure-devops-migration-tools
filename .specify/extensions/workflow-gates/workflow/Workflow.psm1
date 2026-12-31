@@ -287,6 +287,28 @@ function New-GitHubBoardAdapter {
             $par = gh api "repos/$nwo/issues/$id/parent" --jq '.number' 2>$null; if ($LASTEXITCODE -eq 0 -and $par) { $it.parent = [int]$par }
             $it
         }.GetNewClosure()
+        # The state and the parent of many items in one read, by number: a read of each takes 2 seconds. A number with no
+        # item has no entry. A failed read throws.
+        GetStates  = {
+            param([string[]]$ids)
+            $out = @{}; $want = @($ids | Where-Object { $_ -match '^\d+$' -and [int]$_ -gt 0 } | Select-Object -Unique)
+            for ($at = 0; $at -lt $want.Count; $at += 50) {
+                $q = ($want[$at..([Math]::Min($at + 50, $want.Count) - 1)] | ForEach-Object { "i$($_): issueOrPullRequest(number:$_){... on Issue{number title state parent{number} status{name} issueFieldValues(first:30){nodes{... on IssueFieldSingleSelectValue{name field{... on IssueFieldSingleSelect{name}}}}}}}" }) -join ' '
+                # One number with no item makes gh fail, with the others still in its answer.
+                $raw = gh api graphql -f query="{repository(owner:`"$owner`",name:`"$name`"){$q}}" 2>$null
+                $res = try { (@($raw) -join "`n") | ConvertFrom-Json } catch { $null }
+                $data = if ($res -and $res.PSObject.Properties['data'] -and $res.data) { $res.data.repository }
+                if (-not $data) { throw 'board read failed: the states of the items could not be read' }
+                if ($res.PSObject.Properties['errors'] -and @($res.errors | Where-Object { "$($_.type)" -ne 'NOT_FOUND' }).Count) { throw "board read failed: $(@($res.errors | ForEach-Object { $_.message }) -join '; ')" }
+                foreach ($p in $data.PSObject.Properties) {
+                    $i = $p.Value; if (-not $i -or -not $i.PSObject.Properties['number']) { continue }
+                    $fv = if ($StateField) { @($i.issueFieldValues.nodes | Where-Object { $_.PSObject.Properties['field'] -and $_.field -and $_.field.name -eq $StateField } | ForEach-Object { $_.name }) | Select-Object -First 1 }
+                    $s = if ($StateField) { if ($fv -in $States) { $fv } } elseif ($i.status) { & $fromStatus $i.status.name }
+                    $out["$($i.number)"] = @{ id = $i.number; state = $(if ($s) { $s } elseif ($i.state -eq 'CLOSED') { $DoneState } else { $EntryState }); parent = $(if ($i.parent) { [int]$i.parent.number }) }
+                }
+            }
+            $out
+        }.GetNewClosure()
         # The built-in Status a state is shown as: the state's category, unless the state is listed by name.
         StatusFor  = { param($state) if (-not $StateField) { & $toStatus $state } elseif ($CategoryStatus.ContainsKey($state)) { $CategoryStatus[$state] } else { $CategoryStatus[$StateCategory[$state]] } }.GetNewClosure()
         SetState   = {
@@ -1826,6 +1848,8 @@ function Get-FinishedWorktrees($Config, $Adapter, [string]$Root = '.') {
     $script:StoreRoot = $full; $bs = Read-BoardState
     $state = @{}; $get = { param($n) if (-not $state.ContainsKey("$n")) { $state["$n"] = "$((& $Adapter.GetItem "$n").state)" }; $state["$n"] }
     $trees = Get-ItemWorktrees $full
+    $read = Get-ItemStates $Adapter @($trees.Keys; $bs.Keys | Where-Object { $_ -match '^\d+$' -and $bs[$_] -is [System.Collections.IDictionary] -and $bs[$_]['worktree'] })
+    foreach ($k in $read.Keys) { $state["$k"] = "$($read[$k].state)" }
     foreach ($id in $trees.Keys) {
         if (-not (Test-IsFinished $Config (& $get $id))) { continue }
         foreach ($p in $trees[$id]) {
@@ -2181,6 +2205,13 @@ function Get-ShiftKey($Config, [string]$From, [string]$To) {
     "$From>$To"
 }
 
+# The state and the parent of each of these items, by number, in one read where the board has one.
+function Get-ItemStates($Adapter, [string[]]$Ids) {
+    if ($Adapter.ContainsKey('GetStates')) { try { return & $Adapter.GetStates $Ids } catch { } }
+    $out = @{}
+    foreach ($n in @($Ids | Select-Object -Unique)) { $it = try { & $Adapter.GetItem $n } catch { $null }; if ($it) { $out["$n"] = $it } }
+    $out
+}
 # Another item's leftovers in a worktree (#3385, #3505): the item .specify/items/current.json names and each untracked
 # specs/<n>-* folder, when that item is not $Id and is finished or removed on the board. A new worker started in an old
 # item's worktree finds them. Returns "#<n> (<state>)" for each.
@@ -2193,10 +2224,13 @@ function Get-WorktreeLeftovers([string]$Root = '.', $Id, $Config, $Adapter) {
     # The same family is not a leftover: a parent's own items share its worktree.
     $parentOf = { param($x) if ($x -is [System.Collections.IDictionary] -and $x.Contains('parent') -and $x['parent']) { "$($x['parent'])" } else { $null } }
     $self = "$Id".TrimStart('#')
-    $mine = if ($self -and $self -ne '0') { try { & $Adapter.GetItem $self } catch { $null } } else { $null }
+    $others = @($nums | Select-Object -Unique | Where-Object { "$_" -ne $self })
+    if (-not $others.Count) { return }
+    $read = Get-ItemStates $Adapter @($others; if ($self -and $self -ne '0') { $self })
+    $mine = $read[$self]
     $family = @($self, (& $parentOf $mine)) | Where-Object { $_ -and $_ -ne '0' }
-    @(foreach ($n in @($nums | Select-Object -Unique | Where-Object { "$_" -ne $self })) {
-        $it = try { & $Adapter.GetItem $n } catch { $null }
+    @(foreach ($n in $others) {
+        $it = $read["$n"]
         if ($it -and $it.state -in $ends -and (& $parentOf $it) -notin $family -and $n -notin $family) { "#$n ($($it.state))" }
     })
 }
@@ -2658,6 +2692,8 @@ function Get-GateTextProblem([string]$Text) {
     if ($q.Success) { return "it asks a question ('$($q.Value.Trim())')" }
     # "(a) this, (b) that and (c) the other" states things that are all so. Its marks are not those of a choice.
     $t = [regex]::Replace($t, '(?im)^[^\n]*\band[ \t]+\(?(?:\d|[b-z])[.)][ \t][^\n]*$', { param($l) if ($l.Value -match '(?i)\bor[ \t]+\(?(?:\d|[b-z])[.)][ \t]') { $l.Value } else { [regex]::Replace($l.Value, '(?i)(?<=^|\s)\(?(?:\d|[a-z])[.)](?=[ \t])', '') } })
+    # So does a requirement, "it MUST fill: (a) this; (b) that", unless the line has a word of choice.
+    $t = [regex]::Replace($t, '(?m)^[^\n]*\b(?:MUST|SHALL)\b[^\n]*?\s\((?:1|a)\)[ \t][^\n]*$', { param($l) if ($l.Value -match '(?i)\bor[ \t]+\(?(?:\d|[b-z])[.)][ \t]|\beither\b|\bone of\b|\b(?:choos\w*|choice|pick|options?|alternatives?|decide|undecided|which of|we can|we could)\b') { $l.Value } else { [regex]::Replace($l.Value, '(?<=\s)\((?:\d|[a-z])\)(?=[ \t])', '') } })
     $o = [regex]::Match($t, '(?im)^[^\n]*(?:^[ \t]*(?:[-*][ \t]*|#+[ \t]*)?(?:\*\*)?(?:option|choice|alternative)[ \t]+(?:\d+|[a-z])\b|\beither\b(?:[^\n.]|\.(?=\S))+\bor\b|(?:^|\s)\(?(?:1|a)[.)][ \t][^\n]+[ \t]\(?(?:2|b)[.)][ \t]|(?:(?:^|[.:][ \t]+|\bplease[ \t]+)(?:[-*][ \t]+)?(?:\*\*)?(?:choose|pick|reply|answer|say)\b|\b(?:choose|pick|reply|answer|say)[ \t]+["'']?(?:yes|no|option)\b)[^\n.]*\bor\b)[^\n]*$')
     if ($o.Success) { return "it offers a list of choices ('$($o.Value.Trim())')" }
     $null
