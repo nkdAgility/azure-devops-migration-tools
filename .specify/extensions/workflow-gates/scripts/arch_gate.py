@@ -145,15 +145,22 @@ def is_operator(text):
     return not (start.startswith("Another ") and re.search(r"<(agent|cross-session)-message from", start[:400]))
 
 
+# The time of a row of the chat, after its own id: one inside a message is not it.
+STAMP = re.compile(r'"uuid":"[\w-]+","timestamp":"([^"]+)"')
+
+
 def read_chat(path):
     """The checks started, the arch.ps1 moves, and where the operator last spoke, each by its place in the transcript.
 
-    Only the rows of the chat itself count. The app also keeps copies of what it sent to the model, which repeat them."""
-    agents, moves, spoke, seen = [], [], -1, set()
+    The rows of the chat itself come first. The app also keeps copies of what it sent to the model, which repeat them, and
+    sometimes writes only the copy: that one counts where no row has it."""
+    agents, moves, spoke, seen, copies, times = [], [], -1, set(), {}, []
     DELIVERED.clear()
     for n, line in enumerate(lines_of(path)):
         if '"type":"queue-operation"' in line:
             continue  # queued, not yet read by the architect
+        if (stamp := STAMP.search(line)):
+            times.append((when({"timestamp": stamp.group(1)}), n))
         if "<task-id>" in line or "<agent-message from=" in line:
             for i in re.findall(r'(?:<task-id>|<agent-message from=\\")(\w+)', line):
                 DELIVERED.setdefault(i, n)
@@ -176,6 +183,10 @@ def read_chat(path):
                 spoke = n
         elif '"tool_use"' in line and ('"Agent"' in line or '"Task"' in line or "arch.ps1" in line):
             row = parse(line)
+            if row.get("type") == "api-request-blob" and (row.get("message") or {}).get("role") == "assistant":
+                for b in blocks(row):
+                    if b.get("type") == "tool_use":
+                        copies.setdefault(b.get("id"), (n, b, times[-1][0] if times else 0))
             if row.get("type") != "assistant":
                 continue
             for b in blocks(row):
@@ -187,7 +198,28 @@ def read_chat(path):
                     agents.append((n, b.get("id"), str(i.get("prompt", "")).strip(), when(row)))
                 elif "arch.ps1" in str(i.get("command", "")):
                     moves.append((n, str(i["command"]), when(row)))
-    return agents, moves, spoke
+    copies = {k: v for k, v in copies.items() if k not in seen}
+    started = started_at(path) if any(b.get("name") in ("Agent", "Task") for _, b, _ in copies.values()) else {}
+    for i, (n, b, at) in copies.items():
+        given = b.get("input") or {}
+        if b.get("name") in ("Agent", "Task"):
+            # A copy may be written late, so its place is just after the last row from before the agent itself started.
+            if started.get(i):
+                agents.append((max([k for t, k in times if t <= started[i]], default=-1) + 0.5, i, str(given.get("prompt", "")).strip(), started[i]))
+        elif "arch.ps1" in str(given.get("command", "")):
+            moves.append((n, str(given["command"]), at))
+    return sorted(agents, key=lambda a: a[0]), sorted(moves, key=lambda m: m[0]), spoke
+
+
+def started_at(transcript):
+    """When each agent of the chat started, from its own transcript, by the call that started it."""
+    out = {}
+    for meta in (Path(re.sub(r"\.jsonl$", "", str(transcript))) / "subagents").glob("*.meta.json"):
+        log = Path(str(meta).replace(".meta.json", ".jsonl"))
+        call = parse(meta.read_text(encoding="utf-8", errors="replace")).get("toolUseId")
+        if call and log.exists():
+            out[call] = next((t for t in (when(parse(x)) for x in lines_of(log)) if t), 0)
+    return out
 
 
 def same(a, b):
@@ -197,9 +229,10 @@ def same(a, b):
 # What a checker ends each broken line with, for the gate to sort them by. A line without its mark holds the work.
 SEVERE = 'end its line with "severe: yes" if it is lost data or a security or privacy hole, or "severe: no" if it is not. The gate sorts them.'
 PLACE = 'Before that, write "fault: docs" if it is in the docs, or "fault: code" if it is only in the code.'
-MARKS = {"checked": "", "integrated": ", fault: <docs or code>, severe: <yes or no>", "reviewed": ", severe: <yes or no>"}
+LISTED = 'After it, write "listed: yes" if the approved proposal lists it for this item to fix, or "listed: no" if it does not.'
+MARKS = {"checked": "", "integrated": ", fault: <docs or code>, severe: <yes or no>, listed: <yes or no>", "reviewed": ", severe: <yes or no>"}
 TAIL = r"\W*(?:\(unverified: .*\))?\s*$"
-ENDING = r"((?:\b(?:severe|fault)\s*:\s*\w+\W{0,3})+)"
+ENDING = r"((?:\b(?:severe|fault|listed)\s*:\s*\w+\W{0,3})+)"
 
 
 def is_marked(row, mark, value):
@@ -489,12 +522,14 @@ def proposal_body(rid):
 
 def integrated_body(rid):
     return (f"{proposal_body(rid)}\n\nWhen the integrated docs are checked, only a fault in the docs holds the request. A fault that is only in the code goes on the leftovers list once, for the operator to decide, "
-            f"unless it is lost data or a security or privacy hole. Report each one as broken, and {SEVERE} {PLACE}")
+            f"unless it is lost data or a security or privacy hole. A fault in the code that the approved proposal lists for the same item to fix doesn't hold the request, even if it is lost data or a security or privacy hole. "
+            f"It goes on the leftovers list, and still blocks that item's finished-code check. Report each one as broken, and {SEVERE} {PLACE} {LISTED}")
 
 
 def is_leftover(row):
-    """A fault only in the code, found once the docs are integrated. A line without both marks holds the request."""
-    return is_marked(row, "fault", "code") and is_marked(row, "severe", "no")
+    """A fault only in the code, found once the docs are integrated, that is not severe or that the approved proposal lists for
+    this item to fix. The item's own finished-code check still holds on it. A line without its marks holds the request."""
+    return is_marked(row, "fault", "code") and (is_marked(row, "severe", "no") or is_marked(row, "severe", "yes") and is_marked(row, "listed", "yes"))
 
 
 def worktree_of(item):
@@ -769,7 +804,9 @@ def main():
     given = call.get("tool_input") or {}
     command = str(given.get("command", "")) if call.get("tool_name") in ("PowerShell", "Bash") else ""
     prompt = str(given.get("prompt", "")).strip() if call.get("tool_name") in ("Agent", "Task") else ""
-    moving = re.search(r"(?<!\w)arch\.ps1\b[^|;&\r\n]*\s" + MOVE.pattern, command, re.I)
+    # A quoted text that only names a move is not one. A move run from inside quotes is refused by arch.ps1 itself.
+    bare = re.sub(r"""(["'])((?:(?!\1)[^\r\n])*)\1""", lambda m: "''" if re.search(r"arch\.ps1[ \t]", m.group(2), re.I) else m.group(0), command)
+    moving = re.search(r"(?<!\w)arch\.ps1\b[^|;&\r\n]*\s" + MOVE.pattern, bare, re.I)
     # Everything else is conversation or other work, and is never held.
     if event != "PreToolUse" or not (moving or f"{GATE}/" in prompt):
         return 0
